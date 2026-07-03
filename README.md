@@ -19,17 +19,23 @@ A Python package for running hybrid machine learning/molecular mechanics (ML/MM)
 
 ## Installation
 
-First, create a conda environment with all of the required dependencies:
+First, create a Conda environment with all required dependencies:
 
 ```bash
 conda env create -f environment.yaml
 conda activate fes-ml
 ```
 
-Finally, install `fes-ml` in interactive mode within the activated environment:
+Next, install `fes-ml` in editable mode within the activated environment:
 
 ```bash
 pip install -e .
+```
+
+For GPU functionality, you must have the appropriate CUDA drivers installed on your host system. On HPC login nodes without GPU drivers, set the `CONDA_OVERRIDE_CUDA` environment variable to the desired CUDA version before creating the Conda environment. For example:
+
+```bash
+CONDA_OVERRIDE_CUDA=12.6 conda env create -f environment.yaml
 ```
 
 ## Alchemical Modifications
