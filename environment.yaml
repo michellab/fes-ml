@@ -1,30 +1,30 @@
-name: fes-ml-aev
+name: fes-ml
 
 channels:
   - conda-forge
-  - openbiosim/label/emle
+  - openbiosim
 
 dependencies:
   - ambertools
   - compilers
-  - cudatoolkit=11.8
   - eigen
   - loguru
-  - openmm>=8.1
+  - openmm>=8.5
   - openmm-torch
-  - openmm-ml
+  - openmm-ml>=1.7
   - openmmforcefields
   - openff-toolkit
   - openff-interchange
   - nnpops
   - pip
   - pybind11
-  - pytorch=*=*cuda*
+  - pytorch
   - python
   - pyyaml
   - sire
   - torchani
   - pygit2
+  - setuptools<82.0
   - pip:
     - git+https://github.com/chemle/emle-engine.git
     - coloredlogs
