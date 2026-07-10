@@ -25,6 +25,7 @@ dependencies:
   - torchani
   - pygit2
   - setuptools<82.0
+  - pymbar
   - pip:
     - git+https://github.com/chemle/emle-engine.git
     - coloredlogs
