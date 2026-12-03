@@ -1,0 +1,208 @@
+"""
+LJSoftCore and ChargeScaling on small toy systems, checked against independent references.
+
+The modifications are applied through the real Alchemist and entry points, but the
+expected energies come only from ``tests/reference/oracle.py`` (plain OpenMM on the
+unmodified system plus textbook pair sums).
+"""
+
+import numpy as np
+import openmm as mm
+import openmm.unit as unit
+import pytest
+
+from fes_ml.alchemical.alchemist import Alchemist
+
+from ..reference import oracle
+
+LIGAND = [0, 1, 2]
+# (charge e, sigma nm, epsilon kJ/mol)
+PARTICLES = [
+    (0.40, 0.32, 0.65),  # ligand
+    (-0.25, 0.30, 0.45),  # ligand
+    (-0.15, 0.25, 0.10),  # ligand
+    (-0.80, 0.315, 0.64),  # environment
+    (0.40, 0.11, 0.08),  # environment
+    (0.40, 0.11, 0.08),  # environment
+    (0.25, 0.34, 0.36),  # environment (lone ion)
+]
+POSITIONS = [
+    (1.00, 1.00, 1.00),
+    (1.14, 1.02, 1.00),
+    (1.20, 1.15, 1.05),
+    (1.45, 1.30, 1.20),
+    (1.52, 1.36, 1.25),
+    (1.40, 1.38, 1.14),
+    (0.70, 0.72, 0.95),
+]
+BOX = 3.0
+
+
+def _toy_system(periodic: bool, cutoff: float = 1.2, switching: bool = False) -> mm.System:
+    system = mm.System()
+    for _ in PARTICLES:
+        system.addParticle(12.0)
+    nb = mm.NonbondedForce()
+    for q, s, e in PARTICLES:
+        nb.addParticle(q, s, e)
+    # Ligand: 0-1 excluded (bonded), 0-2 scaled 1-4-like pair, 1-2 excluded.
+    nb.addException(0, 1, 0.0, 1.0, 0.0)
+    nb.addException(1, 2, 0.0, 1.0, 0.0)
+    nb.addException(0, 2, 0.5 * PARTICLES[0][0] * PARTICLES[2][0], 0.285, 0.5 * np.sqrt(0.65 * 0.10))
+    # Environment water-like molecule: all internal pairs excluded.
+    for i, j in [(3, 4), (3, 5), (4, 5)]:
+        nb.addException(i, j, 0.0, 1.0, 0.0)
+    if periodic:
+        system.setDefaultPeriodicBoxVectors(mm.Vec3(BOX, 0, 0), mm.Vec3(0, BOX, 0), mm.Vec3(0, 0, BOX))
+        nb.setNonbondedMethod(mm.NonbondedForce.PME)
+        nb.setCutoffDistance(cutoff)
+        nb.setEwaldErrorTolerance(1e-6)
+        nb.setUseDispersionCorrection(False)
+        nb.setUseSwitchingFunction(switching)
+        if switching:
+            nb.setSwitchingDistance(cutoff - 0.2)
+    else:
+        nb.setNonbondedMethod(mm.NonbondedForce.NoCutoff)
+    system.addForce(nb)
+    bond = mm.HarmonicBondForce()
+    bond.addBond(0, 1, 0.14, 2e5)
+    bond.addBond(1, 2, 0.15, 2e5)
+    system.addForce(bond)
+    return system
+
+
+def _positions():
+    return [mm.Vec3(*p) for p in POSITIONS] * unit.nanometer
+
+
+def _box_vectors():
+    return (mm.Vec3(BOX, 0, 0), mm.Vec3(0, BOX, 0), mm.Vec3(0, 0, BOX)) * unit.nanometer
+
+
+def _apply(system: mm.System, schedule) -> mm.System:
+    system = oracle.copy_system(system)
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph(schedule)
+    alchemist.apply_modifications(system, LIGAND, {})
+    return system
+
+
+def _schedule(lambda_q, lambda_lj):
+    schedule = {}
+    if lambda_q is not None:
+        schedule["ChargeScaling"] = lambda_q
+    if lambda_lj is not None:
+        schedule["LJSoftCore"] = lambda_lj
+    return schedule
+
+
+LAMBDA_GRID = [
+    (1.0, None),
+    (0.5, None),
+    (0.0, None),
+    (None, 1.0),
+    (None, 0.6),
+    (None, 0.2),
+    (None, 0.0),
+    (1.0, 1.0),
+    (0.0, 0.5),
+    (0.0, 0.0),
+    (0.3, 0.8),
+]
+
+
+# --------------------------------------------------------------------------- #
+# The references themselves
+# --------------------------------------------------------------------------- #
+def test_oracle_nocutoff_reproduces_full_coupling(reference_platform):
+    system = _toy_system(periodic=False)
+    e_base = oracle.potential_energy(system, _positions(), reference_platform)
+
+    e_ref = oracle.decoupling_reference_nocutoff(system, _positions(), LIGAND, 1.0, 1.0, reference_platform)
+
+    assert e_ref == pytest.approx(e_base, rel=1e-7, abs=1e-6)
+
+
+@pytest.mark.parametrize("switching", [False, True])
+def test_oracle_pme_reproduces_full_coupling(reference_platform, switching):
+    system = _toy_system(periodic=True, switching=switching)
+    e_base = oracle.potential_energy(system, _positions(), reference_platform, _box_vectors())
+
+    e_ref = oracle.decoupling_reference_pme(system, _positions(), _box_vectors(), LIGAND, 1.0, 1.0, reference_platform)
+
+    assert e_ref == pytest.approx(e_base, rel=1e-6, abs=1e-4)
+
+
+def test_softcore_reduces_to_lj_at_full_coupling():
+    xyz = np.asarray(POSITIONS)
+    q, s, e = (np.array(c) for c in zip(*PARTICLES))
+    r = np.linalg.norm(xyz[3] - xyz[0])
+    sigma, eps = 0.5 * (s[0] + s[3]), np.sqrt(e[0] * e[3])
+
+    assert oracle.softcore_lj_between(xyz, s, e, [0], [3], 1.0) == pytest.approx(4 * eps * ((sigma / r) ** 12 - (sigma / r) ** 6), rel=1e-12)
+
+
+def test_softcore_is_finite_at_zero_distance_and_zero_when_decoupled():
+    xyz = np.zeros((2, 3))
+    s, e = np.array([0.3, 0.3]), np.array([0.5, 0.5])
+    assert np.isfinite(oracle.softcore_lj_between(xyz, s, e, [0], [1], 0.5))
+    assert oracle.softcore_lj_between(xyz + [[0, 0, 0], [0.2, 0, 0]], s, e, [0], [1], 0.0) == 0.0
+
+
+# --------------------------------------------------------------------------- #
+# fes-ml against the references
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(("lambda_q", "lambda_lj"), LAMBDA_GRID)
+def test_decoupling_nocutoff(reference_platform, lambda_q, lambda_lj):
+    base = _toy_system(periodic=False)
+    modified = _apply(base, _schedule(lambda_q, lambda_lj))
+
+    energy = oracle.potential_energy(modified, _positions(), reference_platform)
+    reference = oracle.decoupling_reference_nocutoff(
+        base, _positions(), LIGAND, 1.0 if lambda_q is None else lambda_q, 1.0 if lambda_lj is None else lambda_lj, reference_platform
+    )
+
+    assert energy == pytest.approx(reference, rel=1e-6, abs=1e-5)
+
+
+@pytest.mark.parametrize("switching", [False, True])
+@pytest.mark.parametrize(("lambda_q", "lambda_lj"), LAMBDA_GRID)
+def test_decoupling_pme(reference_platform, lambda_q, lambda_lj, switching):
+    base = _toy_system(periodic=True, switching=switching)
+    modified = _apply(base, _schedule(lambda_q, lambda_lj))
+
+    energy = oracle.potential_energy(modified, _positions(), reference_platform, _box_vectors())
+    reference = oracle.decoupling_reference_pme(
+        base,
+        _positions(),
+        _box_vectors(),
+        LIGAND,
+        1.0 if lambda_q is None else lambda_q,
+        1.0 if lambda_lj is None else lambda_lj,
+        reference_platform,
+    )
+
+    assert energy == pytest.approx(reference, rel=1e-6, abs=1e-4)
+
+
+def test_fully_decoupled_equals_separated_molecules(reference_platform):
+    """Physical check: at lambda = 0 the ligand does not feel the environment at all."""
+    base = _toy_system(periodic=False)
+    modified = _apply(base, _schedule(0.0, 0.0))
+    far = oracle.translate(_positions(), LIGAND)
+
+    assert oracle.potential_energy(modified, _positions(), reference_platform) == pytest.approx(
+        oracle.potential_energy(base, far, reference_platform), rel=1e-7, abs=1e-6
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=mm.OpenMMException,
+    reason="B31: softcore CustomNonbondedForce lacks the NonbondedForce exclusions; OpenMM's CPU platform rejects it",
+)
+@pytest.mark.parametrize("periodic", [False, True])
+def test_softcore_system_runs_on_cpu_platform(periodic):
+    modified = _apply(_toy_system(periodic=periodic), _schedule(None, 0.5))
+
+    mm.Context(modified, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("CPU"))

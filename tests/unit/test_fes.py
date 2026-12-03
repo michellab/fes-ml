@@ -1,0 +1,154 @@
+"""
+Unit tests for fes_ml.FES using toy states with closed-form energies.
+
+The toy states are two harmonic bonds with force constants k_0 and k_1 and the
+same equilibrium length. The reduced potential of a sample with bond length r
+at state l is u_l = 0.5 * k_l * (r - r0)^2 / (R T), so for every sample
+u_1 / u_0 = k_1 / k_0, whichever state it was sampled at.
+"""
+
+import numpy as np
+import pytest
+
+import fes_ml.fes as fes_module
+from fes_ml import FES
+
+from .toy_systems import distance, harmonic_pair, harmonic_pair_energy, kT, pair_positions, toy_alchemical_state
+
+K = [1000.0, 3000.0]
+T = 300.0
+
+
+@pytest.fixture
+def states(reference_platform):
+    return [
+        toy_alchemical_state(harmonic_pair(k), reference_platform, pair_positions(0.12), modifications={"Toy": i}, temperature=T)
+        for i, k in enumerate(K)
+    ]
+
+
+def _new_fes(tmp_path, states, **kwargs):
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=False, **kwargs)
+    fes.alchemical_states = states
+    return fes
+
+
+def test_reduced_potentials_match_closed_form(tmp_path, states):
+    fes = _new_fes(tmp_path, states, checkpoint_frequency=100)
+
+    u_kln = np.asarray(fes.run_production_batch(niterations=4, nsteps=5), dtype=float)
+
+    assert u_kln.shape == (2, 2, 4)
+    # Every sample, from either state, obeys u_1 / u_0 = k_1 / k_0.
+    np.testing.assert_allclose(u_kln[:, 1, :] / u_kln[:, 0, :], K[1] / K[0], rtol=1e-6)
+    # The last sample matches the closed form exactly.
+    r = distance(fes._positions)
+    np.testing.assert_allclose(u_kln[-1, :, -1], [harmonic_pair_energy(k, r) / kT(T) for k in K], rtol=1e-6)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="B6: checkpoints every (frequency - 1) iterations")
+def test_checkpoint_frequency(tmp_path, states, monkeypatch):
+    fes = _new_fes(tmp_path, states, checkpoint_frequency=3)
+    saved_at = []
+    monkeypatch.setattr(fes, "_save_state", lambda: saved_at.append(fes._iter))
+
+    fes.run_single_state(niterations=6, nsteps=1, window=0)
+
+    assert saved_at == [3, 6]
+
+
+@pytest.mark.xfail(strict=True, raises=ZeroDivisionError, reason="B6: checkpoint_frequency=1 raises ZeroDivisionError")
+def test_checkpoint_frequency_one(tmp_path, states):
+    fes = _new_fes(tmp_path, states, checkpoint_frequency=1)
+    fes.run_single_state(niterations=2, nsteps=1, window=0)
+
+
+def test_restart_after_crash_completes_all_samples(tmp_path, states):
+    niterations = 6
+    fes = _new_fes(tmp_path, states, checkpoint_frequency=3)
+
+    # Make the second state crash during its 5th iteration.
+    original_step = states[1].simulation.step
+    calls = {"n": 0}
+
+    def crashing_step(nsteps):
+        calls["n"] += 1
+        if calls["n"] == 5:
+            raise RuntimeError("simulated crash")
+        original_step(nsteps)
+
+    states[1].simulation.step = crashing_step
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        fes.run_production_batch(niterations=niterations, nsteps=2)
+    states[1].simulation.step = original_step
+
+    restarted = FES(output_prefix=str(tmp_path / "fes"), checkpoint_frequency=3, restart=True)
+    restarted.alchemical_states = states
+    u_kln = np.asarray(restarted.run_production_batch(niterations=niterations, nsteps=2), dtype=float)
+
+    assert u_kln.shape == (2, 2, niterations)
+    np.testing.assert_allclose(u_kln[:, 1, :] / u_kln[:, 0, :], K[1] / K[0], rtol=1e-6)
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="B5: restart with recreate_alchemical_states drops strategy_name and modifications_kwargs"
+)
+def test_recreate_uses_original_strategy_and_kwargs(tmp_path, states, monkeypatch):
+    calls = []
+
+    def fake_create(strategy_name="sire", *args, **kwargs):
+        calls.append({"strategy_name": strategy_name, "modifications_kwargs": kwargs.get("modifications_kwargs")})
+        return states[len(calls) % len(states) - 1]
+
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
+    fes.create_alchemical_states(
+        lambda_schedule={"Toy": [0.0, 1.0]},
+        alchemical_atoms=[0],
+        modifications_kwargs={"Toy": {"opt": 1}},
+        strategy_name="openff",
+    )
+    fes._positions = states[0].context.getState(getPositions=True).getPositions()
+    fes._pbc = states[0].context.getState().getPeriodicBoxVectors()
+    fes._save_state()
+    original_calls = list(calls)
+    calls.clear()
+
+    FES(output_prefix=str(tmp_path / "fes"), restart=True, recreate_alchemical_states=True)
+
+    assert calls == original_calls
+
+
+def test_lambda_schedule_lengths_must_match(tmp_path):
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
+    with pytest.raises(ValueError):
+        fes.create_alchemical_states(lambda_schedule={"A": [0.0, 1.0], "B": [1.0]}, alchemical_atoms=[0])
+
+
+def _velocities(state):
+    return np.asarray(state.context.getState(getVelocities=True).getVelocities()._value)
+
+
+def test_set_velocities_single_window(states, tmp_path):
+    fes = _new_fes(tmp_path, states)
+    before = _velocities(states[0])
+
+    fes.set_velocities(T, window=1)
+
+    np.testing.assert_array_equal(_velocities(states[0]), before)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="B11: window=0 is treated as 'all windows'")
+def test_set_velocities_window_zero_only_touches_window_zero(states, tmp_path):
+    fes = _new_fes(tmp_path, states)
+    before = _velocities(states[1])
+
+    fes.set_velocities(T, window=0)
+
+    np.testing.assert_array_equal(_velocities(states[1]), before)
+
+
+@pytest.mark.xfail(strict=True, raises=ValueError, reason="B29: integer temperatures are rejected")
+def test_set_velocities_accepts_int_temperature(states, tmp_path):
+    _new_fes(tmp_path, states).set_velocities(300)
