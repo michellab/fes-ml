@@ -387,3 +387,84 @@ def test_builtin_modifications_follow_the_phases(registry):
         assert phases == sorted(phases)
         orders.add(tuple(order))
     assert len(orders) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Declared alchemical groups
+# --------------------------------------------------------------------------- #
+def test_declared_groups_give_atoms_to_modifications_and_dependencies(make_mod):
+    make_mod("Pre")
+    make_mod("A", pre=["Pre"])
+
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"A:l1": 1.0, "A:l2": 0.5}, alchemical_groups={"l1": [1, 2], "l2": [5]})
+    alchemist.apply_modifications(object(), [1, 2, 5], {})
+
+    assert {call[0]: call[3] for call in make_mod.calls} == {"Pre:l1": [1, 2], "A:l1": [1, 2], "Pre:l2": [5], "A:l2": [5]}
+
+
+def test_undeclared_group_raises(make_mod):
+    make_mod("A")
+    with pytest.raises(ValueError, match="'ligand2' .* not declared"):
+        Alchemist().create_alchemical_graph({"A:ligand1": 1.0, "A:ligand2": 1.0}, alchemical_groups={"ligand1": [0]})
+
+
+def test_a_list_of_atoms_is_the_default_group(make_mod):
+    make_mod("A")
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"A": 1.0}, alchemical_groups=[3, 4])
+    alchemist.apply_modifications(object(), [3, 4, 9], {})
+
+    assert make_mod.calls[0][3] == [3, 4]
+
+
+@pytest.mark.parametrize(
+    ("groups", "match"),
+    [
+        ({"a": [0, 1], "b": [1, 2]}, "partly overlap"),
+        ({"a": []}, "no atoms"),
+        ({"a": [0, 0]}, "more than once"),
+        ({"a:b": [0]}, "Invalid"),
+    ],
+)
+def test_invalid_groups_raise(make_mod, groups, match):
+    make_mod("A")
+    with pytest.raises(ValueError, match=match):
+        Alchemist().create_alchemical_graph({"A:a": 1.0}, alchemical_groups=groups)
+
+
+def test_same_kind_on_identical_groups_raises(make_mod):
+    """Two groups may share atoms only if they are used by different kinds of modification."""
+    make_mod("A")
+    make_mod("B")
+    groups = {"x": [0, 1], "y": [0, 1]}
+
+    Alchemist().create_alchemical_graph({"A:x": 1.0, "B:y": 1.0}, alchemical_groups=groups)
+    with pytest.raises(ValueError, match="same atoms"):
+        Alchemist().create_alchemical_graph({"A:x": 1.0, "A:y": 1.0}, alchemical_groups=groups)
+
+
+def test_per_modification_atoms_must_match_the_declared_group(make_mod):
+    make_mod("A")
+    with pytest.raises(ValueError, match="differ from the atoms of alchemical group"):
+        Alchemist().create_alchemical_graph(
+            {"A:g": 1.0}, modifications_kwargs={"A:g": {"alchemical_atoms": [7]}}, alchemical_groups={"g": [0, 1]}
+        )
+
+
+def test_context_lists_every_modification_with_its_group(make_mod):
+    seen = {}
+    cls = make_mod("A")
+    original = cls.apply
+
+    def apply(self, system, *args, **kwargs):
+        seen[self.modification_name] = {g: (m.lambda_value, m.alchemical_atoms) for g, m in self.alchemical_context.of_kind("A").items()}
+        return original(self, system, *args, **kwargs)
+
+    cls.apply = apply
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"A:l1": 0.2, "A:l2": 0.7}, alchemical_groups={"l1": [0], "l2": [1, 2]})
+    alchemist.apply_modifications(object(), [0, 1, 2], {})
+
+    expected = {"l1": (0.2, (0,)), "l2": (0.7, (1, 2))}
+    assert seen == {"A:l1": expected, "A:l2": expected}

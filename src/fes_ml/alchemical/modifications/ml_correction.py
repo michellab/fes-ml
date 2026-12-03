@@ -79,7 +79,10 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
         This code is heavily inspired on this https://github.com/openmm/openmm-ml/blob/main/openmmml/mlpotential.py#L190-L351.
         """
         # Create the CustomCVForce
-        cv, mm_vars, ml_vars, _, ml_forces = self.create_cv(system, alchemical_atoms, lambda_value, *args, **kwargs)
+        lam = self.lambda_parameter_name
+        cv, mm_vars, ml_vars, _, ml_forces = self.create_cv(
+            system, alchemical_atoms, lambda_value, lam, *args, ml_force_names=self.ml_force_names, **kwargs
+        )
 
         # Remove all ML forces from the system as we are interested in the correction
         forces_to_remove = sorted([force_id for force_id, _ in ml_forces], reverse=True)
@@ -89,7 +92,7 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
         # Set the energy function
         ml_sum = "+".join(ml_vars) if len(ml_vars) > 0 else "0"
         mm_sum = "+".join(mm_vars) if len(mm_vars) > 0 else "0"
-        ml_interpolation_function = f"lambda_interpolate*({ml_sum} - ({mm_sum}))"
+        ml_interpolation_function = f"{lam}*({ml_sum} - ({mm_sum}))"
         cv.setEnergyFunction(ml_interpolation_function)
         cv.setName(self.modification_name)
         system.addForce(cv)

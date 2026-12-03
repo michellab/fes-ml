@@ -256,3 +256,65 @@ def test_per_group_alchemical_atoms(reference_platform):
     reference = oracle.decoupling_reference_nocutoff(base, _positions(), LIGAND, 0.3, 0.4, reference_platform)
 
     assert energy == pytest.approx(reference, rel=1e-6, abs=1e-5)
+
+
+# --------------------------------------------------------------------------- #
+# Several alchemical groups: ligand and ion decoupled independently
+# --------------------------------------------------------------------------- #
+ION = [6]
+GROUP_GRID = [
+    # (lambda_q ligand, lambda_lj ligand, lambda_q ion, lambda_lj ion)
+    (1.0, 1.0, 1.0, 1.0),
+    (1.0, 1.0, 0.0, 0.0),
+    (0.0, 0.0, 1.0, 1.0),
+    (0.5, 0.7, 0.3, 0.4),
+    (0.0, 0.6, 0.8, 0.0),
+]
+
+
+def _apply_groups(base, names, lambdas):
+    """Decouple LIGAND as group names[0] and ION as group names[1], through the real Alchemist."""
+    (lig, ion), (q_l, lj_l, q_i, lj_i) = names, lambdas
+    schedule = {f"ChargeScaling:{lig}": q_l, f"LJSoftCore:{lig}": lj_l, f"ChargeScaling:{ion}": q_i, f"LJSoftCore:{ion}": lj_i}
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph(schedule, alchemical_groups={lig: LIGAND, ion: ION})
+    return alchemist.apply_modifications(oracle.copy_system(base), LIGAND + ION, {})
+
+
+def _group_reference(base, lambdas, platform, periodic):
+    q_l, lj_l, q_i, lj_i = lambdas
+    groups = {"ligand": (LIGAND, q_l, lj_l), "ion": (ION, q_i, lj_i)}
+    if periodic:
+        return oracle.decoupling_reference_groups_pme(base, _positions(), _box_vectors(), groups, platform)
+    return oracle.decoupling_reference_groups_nocutoff(base, _positions(), groups, platform)
+
+
+def test_group_oracle_reduces_to_single_group(reference_platform):
+    base = _toy_system(periodic=False)
+    two = oracle.decoupling_reference_groups_nocutoff(base, _positions(), {"l": (LIGAND, 0.4, 0.3), "i": (ION, 1.0, 1.0)}, reference_platform)
+    one = oracle.decoupling_reference_nocutoff(base, _positions(), LIGAND, 0.4, 0.3, reference_platform)
+    assert two == pytest.approx(one, rel=1e-7, abs=1e-6)
+
+
+@pytest.mark.parametrize("names", [("ligand", "ion"), ("aaa", "zzz"), ("zzz", "aaa")])
+@pytest.mark.parametrize("lambdas", GROUP_GRID)
+def test_two_groups_nocutoff(reference_platform, names, lambdas):
+    """Pairs between the groups use lambda_ligand * lambda_ion, whatever the groups are called."""
+    base = _toy_system(periodic=False)
+    energy = oracle.potential_energy(_apply_groups(base, names, lambdas), _positions(), reference_platform)
+
+    assert energy == pytest.approx(_group_reference(base, lambdas, reference_platform, periodic=False), rel=1e-6, abs=1e-5)
+
+
+@pytest.mark.parametrize(("switching", "dispersion"), [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize("lambdas", GROUP_GRID)
+def test_two_groups_pme(reference_platform, lambdas, switching, dispersion):
+    base = _toy_system(periodic=True, switching=switching, dispersion=dispersion)
+    energy = oracle.potential_energy(_apply_groups(base, ("ligand", "ion"), lambdas), _positions(), reference_platform, _box_vectors())
+
+    assert energy == pytest.approx(_group_reference(base, lambdas, reference_platform, periodic=True), rel=1e-6, abs=1e-4)
+
+
+def test_two_groups_run_on_cpu_platform():
+    modified = _apply_groups(_toy_system(periodic=True), ("ligand", "ion"), (0.5, 0.5, 0.5, 0.5))
+    mm.Context(modified, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("CPU"))

@@ -88,6 +88,9 @@ class CustomLJModification(BaseModification):
         if non_alchemical_atoms_only and alchemical_atoms_only:
             raise ValueError("Cannot set both alchemical_atoms_only and non_alchemical_atoms_only to True.")
 
+        if self.alchemical_context is not None and len(self.alchemical_context.of_kind("LJSoftCore")) > 1:
+            raise NotImplementedError("CustomLJ is not supported with more than one LJSoftCore group.")
+
         # Find the related LJSoftCore force based on instance naming
         alchemical_group = self.alchemical_group
         group_forces = self.find_forces_by_group(system, self.alchemical_group)

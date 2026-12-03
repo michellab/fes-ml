@@ -5,7 +5,7 @@ import os as _os
 import re as _re
 import shutil as _shutil
 from copy import deepcopy as _deepcopy
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 # OpenMM imports
 import openmm as _mm
@@ -27,6 +27,7 @@ from openff.units import unit as _offunit
 # FES-ML imports
 from ...utils import is_number
 from ..alchemical_state import AlchemicalState
+from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
 from .base_strategy import AlchemicalStateCreationStrategy
 
 logger = logging.getLogger(__name__)
@@ -425,7 +426,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
     def create_alchemical_state(
         self,
-        alchemical_atoms: List[int],
+        alchemical_atoms: Optional[AlchemicalAtoms],
         lambda_schedule: Dict[str, Union[float, int]],
         sdf_file_ligand: Optional[str] = None,
         sdf_file_solvent: Optional[str] = None,
@@ -456,8 +457,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         Parameters
         ----------
-        alchemical_atoms : list of int
-            A list of atom indices to be alchemically modified.
+        alchemical_atoms : list of int or dict of str to list of int
+            Atom indices to be alchemically modified, or a dictionary mapping alchemical
+            group names (the ``group`` in ``"Name:group"`` schedule keys) to atom indices.
         lambda_schedule : dict
             A dictionary mapping the name of the alchemical modification to the λ value.
         sdf_file_ligand : str, optional, default=None
@@ -625,8 +627,12 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             if force is not None:
                 system.addForce(force)
 
-        # Infer the alchemical atoms if not provided
-        alchemical_atoms = self._get_alchemical_atoms(topology, alchemical_atoms)
+        # Infer the alchemical atoms if not provided; a dict gives several alchemical groups
+        if isinstance(alchemical_atoms, Mapping):
+            alchemical_groups = alchemical_atoms
+            alchemical_atoms = all_alchemical_atoms(normalise_alchemical_groups(alchemical_groups))
+        else:
+            alchemical_atoms = alchemical_groups = self._get_alchemical_atoms(topology, alchemical_atoms)
 
         # Report the energy decomposition before applying the alchemical modifications
         positions = _to_openmm_positions(interchange, include_virtual_sites=True)
@@ -721,7 +727,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Run the Alchemist
         self._run_alchemist(
             system,
-            alchemical_atoms,
+            alchemical_groups,
             lambda_schedule,
             modifications_kwargs=modifications_kwargs,
         )

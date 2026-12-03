@@ -156,7 +156,7 @@ class FES:
     def create_alchemical_states(
         self,
         lambda_schedule: Dict[str, List[Union[float, None]]],
-        alchemical_atoms: List[int] = None,
+        alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         strategy_name: str = "sire",
         *args,
@@ -169,8 +169,9 @@ class FES:
         ----------
         lambda_schedule : dict
             Dictionary with the λ values for the alchemical states.
-        alchemical_atoms : list
-            List of atom indices to be alchemically modified.
+        alchemical_atoms : list of int or dict of str to list of int
+            Atom indices to be alchemically modified, or a dictionary mapping alchemical
+            group names (the ``group`` in ``"Name:group"`` schedule keys) to atom indices.
         modifications_kwargs : dict
             A dictionary of keyword arguments for the modifications.
             It is structured as follows:

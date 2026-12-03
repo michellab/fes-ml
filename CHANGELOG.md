@@ -6,6 +6,15 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- **Alchemical groups are declared once**: pass `alchemical_atoms={"ligand1": [...], "ligand2": [...]}`
+  (a list is still the `default` group). Undeclared groups, partly overlapping groups, and one kind
+  of modification acting twice on an atom raise `ValueError`.
+- **Interactions between two decoupled groups use the product of their lambdas.** Before, the LJ
+  between two LJSoftCore groups took the lambda of whichever group was applied first, so renaming a
+  group could change the energy. Single-group energies are unchanged.
+- **Each ML group has its own ML forces and its own `lambda_interpolate_<group>` parameter (B14).**
+  The default group keeps `TorchForce`, `PythonForce` and `lambda_interpolate`.
+- EMLEPotential without a lambda takes it from the MLInterpolation of its own group (B2).
 - **Modification order is deterministic.** Each modification declares a `phase`, and modifications
   with no dependency between them are ordered by phase, then by name, instead of by the order of
   the keys in the lambda schedule. `Alchemist.application_order()` returns the order.

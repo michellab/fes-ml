@@ -9,6 +9,7 @@ import openmm as _mm
 from ...utils import energy_decomposition as energy_decomposition
 from ..alchemical_state import AlchemicalState
 from ..alchemist import Alchemist
+from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ class AlchemicalStateCreationStrategy(ABC):
     def _run_alchemist(
         self,
         system: _mm.System,
-        alchemical_atoms: List[int],
+        alchemical_atoms: AlchemicalAtoms,
         lambda_schedule: Dict[str, Union[float, int]],
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         *args,
@@ -46,8 +47,8 @@ class AlchemicalStateCreationStrategy(ABC):
             A dicitonary containing a mapping of the alchemical modifications to the λ values.
         system : openmm.System
             The system to be modified.
-        alchemical_atoms : list of int
-            The list of alchemical atoms.
+        alchemical_atoms : list of int or dict of str to list of int
+            The alchemical atoms, or the atoms of each alchemical group (see ``fes_ml.alchemical.groups``).
         modifications_kwargs : dict, optional
             A dictionary of keyword arguments for the modifications.
             It is structured as follows:
@@ -65,14 +66,14 @@ class AlchemicalStateCreationStrategy(ABC):
             Additional keyword arguments to be passed to the Alchemist ``apply_modifications`` method.
         """
         alchemist = Alchemist()
-        alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs)
+        alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=alchemical_atoms)
 
         if modifications_kwargs is None:
             modifications_kwargs = {}
 
         alchemist.apply_modifications(
             system,
-            alchemical_atoms,
+            all_alchemical_atoms(normalise_alchemical_groups(alchemical_atoms)),
             modifications_kwargs,
             *args,
             **kwargs,

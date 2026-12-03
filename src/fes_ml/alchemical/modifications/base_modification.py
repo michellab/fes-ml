@@ -1,8 +1,9 @@
 """Module for the BaseModification abstract class and its factory."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from enum import IntEnum
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import openmm as _mm
 
@@ -47,6 +48,31 @@ class ModificationName(str):
         obj = super().__new__(cls, f"{base}:{group}")
         obj.base, obj.group = base, group
         return obj
+
+
+@dataclass(frozen=True)
+class GroupModification:
+    """One modification instance as the Alchemist resolved it."""
+
+    name: ModificationName
+    lambda_value: Optional[float]
+    alchemical_atoms: Tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class AlchemicalContext:
+    """
+    What a modification may need to know about the other modifications being applied.
+
+    The Alchemist sets it as ``modification.alchemical_context`` before calling ``apply``.
+    It is ``None`` when a modification is applied on its own.
+    """
+
+    modifications: Tuple[GroupModification, ...]
+
+    def of_kind(self, base_name: str) -> Dict[str, GroupModification]:
+        """The modifications of one kind (e.g. ``"LJSoftCore"``), by alchemical group."""
+        return {m.name.group: m for m in self.modifications if m.name.base == base_name}
 
 
 class BaseModification(ABC):
@@ -95,6 +121,7 @@ class BaseModification(ABC):
     post_dependencies: Tuple[str, ...] = ()
     excludes: Tuple[str, ...] = ()
     skip_dependencies: Tuple[str, ...] = ()  # old name of ``excludes``
+    alchemical_context: Optional[AlchemicalContext] = None
 
     def __init__(self, modification_name: str = None):
         """

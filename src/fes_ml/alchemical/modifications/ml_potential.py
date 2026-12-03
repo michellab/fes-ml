@@ -87,5 +87,12 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         del kwargs_copy["lambda_value"]
 
         mlp = MLPotential(name=name, modelPath=modelPath)
+        n_forces = system.getNumForces()
         mlp._impl.addForces(topology, system, alchemical_atoms, forceGroup, *args, **kwargs_copy)
+
+        # Give the new forces this group's names, so that each group's CV only takes its own
+        for index in range(n_forces, system.getNumForces()):
+            force = system.getForce(index)
+            if force.getName() in self.ML_FORCE_NAMES and force.getName() not in self.ml_force_names:
+                force.setName(self.ml_force_names[self.ML_FORCE_NAMES.index(force.getName())])
         return system

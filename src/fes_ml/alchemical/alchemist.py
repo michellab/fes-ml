@@ -3,12 +3,19 @@
 import logging
 from dataclasses import dataclass, field
 from importlib.metadata import entry_points
-from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 import networkx as nx
 import openmm as _mm
 
-from .modifications.base_modification import BaseModification, BaseModificationFactory, ModificationName
+from .groups import AlchemicalAtoms, normalise_alchemical_groups
+from .modifications.base_modification import (
+    AlchemicalContext,
+    BaseModification,
+    BaseModificationFactory,
+    GroupModification,
+    ModificationName,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -153,12 +160,15 @@ class Alchemist:
         requested: Dict[ModificationName, Optional[float]],
         kwargs: Dict[str, Dict[str, Any]],
         excluded: Set[ModificationName],
+        groups: Mapping[str, List[int]],
     ) -> Dict[str, _Node]:
         """Step 1: the requested modifications and everything they require, without the excluded ones."""
         nodes: Dict[str, _Node] = {}
 
         def explicit_atoms(name):
             atoms = kwargs.get(name, {}).get("alchemical_atoms")
+            if atoms is None:
+                atoms = groups.get(name.group)
             return None if atoms is None else frozenset(atoms)
 
         def visit(name: ModificationName, lambda_value, inherited_atoms, requested_here: bool) -> bool:
@@ -198,6 +208,35 @@ class Alchemist:
         return nodes
 
     @staticmethod
+    def _check_groups(requested: Dict[ModificationName, Optional[float]], kwargs, groups: Mapping[str, List[int]], strict: bool) -> None:
+        """Group names must be declared (when groups were given as a dict) and agree with any per-modification atoms."""
+        for name in requested:
+            if strict and name.group not in groups:
+                raise ValueError(f"Alchemical group '{name.group}' of '{name}' is not declared; declared groups: {sorted(groups)}.")
+        for name, entry in kwargs.items():
+            if not isinstance(entry, Mapping) or entry.get("alchemical_atoms") is None:
+                continue
+            group = ModificationName(name).group if ":" in name else None
+            if group in groups and set(entry["alchemical_atoms"]) != set(groups[group]):
+                raise ValueError(f"'alchemical_atoms' of '{name}' differ from the atoms of alchemical group '{group}'.")
+
+    @staticmethod
+    def _check_same_kind_disjoint(nodes: Dict[str, _Node]) -> None:
+        """One kind of modification must not act twice on the same atom (e.g. two LJSoftCore groups sharing atoms)."""
+        seen: Dict[str, List[Tuple[str, FrozenSet[int]]]] = {}
+        for name, node in nodes.items():
+            if not node.requested or node.alchemical_atoms is None:
+                continue
+            base = ModificationName(name).base
+            for other, atoms in seen.get(base, []):
+                if not atoms.isdisjoint(node.alchemical_atoms):
+                    raise ValueError(
+                        f"'{other}' and '{name}' act on the same atoms ({sorted(atoms & node.alchemical_atoms)}); "
+                        "the groups of one kind of modification must be disjoint."
+                    )
+            seen.setdefault(base, []).append((name, node.alchemical_atoms))
+
+    @staticmethod
     def _excluded_by(nodes: Dict[str, _Node]) -> Set[ModificationName]:
         excluded = set()
         for name, node in nodes.items():
@@ -234,6 +273,7 @@ class Alchemist:
         lambda_schedule: Dict[str, float],
         additional_modifications: Optional[List[str]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
+        alchemical_groups: Optional[AlchemicalAtoms] = None,
     ):
         """
         Create a graph of alchemical modifications to apply.
@@ -247,7 +287,10 @@ class Alchemist:
         modifications_kwargs : dict
             A dictionary of keyword arguments for the modifications. It is not changed.
             An ``alchemical_atoms`` entry sets the atoms of that modification and of the
-            dependencies it brings in.
+            dependencies it brings in (prefer ``alchemical_groups``).
+        alchemical_groups : list of int or dict of str to list of int, optional
+            The atoms of each alchemical group (a list is the ``default`` group). When a
+            dictionary is given, every group used in ``lambda_schedule`` must be declared.
 
         Returns
         -------
@@ -262,14 +305,19 @@ class Alchemist:
         for name in additional_modifications:
             requested.setdefault(ModificationName(name), None)
 
+        groups = normalise_alchemical_groups(alchemical_groups)
+        self._check_groups(requested, kwargs, groups, strict=isinstance(alchemical_groups, Mapping))
+
         # Step 1: inclusion, repeated until the set of excluded modifications is stable
         excluded: Set[ModificationName] = set()
         while True:
-            nodes = self._include(requested, kwargs, excluded)
+            nodes = self._include(requested, kwargs, excluded, groups)
             now_excluded = self._excluded_by(nodes)
             if now_excluded <= excluded:
                 break
             excluded |= now_excluded
+
+        self._check_same_kind_disjoint(nodes)
 
         # Step 2: merging
         merged = self._merge_duplicates(nodes)
@@ -344,7 +392,20 @@ class Alchemist:
             The modified system.
         """
         modifications_kwargs = modifications_kwargs or {}
-        for name in self.application_order():
+        order = self.application_order()
+        context = AlchemicalContext(
+            tuple(
+                GroupModification(
+                    ModificationName(name),
+                    self._graph.nodes[name]["lambda_value"],
+                    tuple(
+                        alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
+                    ),
+                )
+                for name in order
+            )
+        )
+        for name in order:
             node = self._graph.nodes[name]
             modification = node["modification"]
             lambda_value = node["lambda_value"]
@@ -352,6 +413,7 @@ class Alchemist:
             mod_kwargs.pop("alchemical_atoms", None)  # resolved into the node when the graph was built (B34)
             atoms = alchemical_atoms if node["alchemical_atoms"] is None else node["alchemical_atoms"]
 
+            modification.alchemical_context = context
             if lambda_value is None:
                 logger.debug(f"Applying {name} modification")
             else:
