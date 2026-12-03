@@ -1,6 +1,13 @@
 """Module with utility functions."""
 
+import numbers
+
 import openmm as _mm
+
+
+def is_number(value) -> bool:
+    """Return True for real numbers (int, float, NumPy scalars), but not for booleans."""
+    return isinstance(value, numbers.Real) and not isinstance(value, bool)
 
 
 def energy_decomposition(system: _mm.System, context: _mm.Context) -> dict:

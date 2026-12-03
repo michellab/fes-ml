@@ -7,6 +7,7 @@ import openmm as _mm
 import openmm.unit as _unit
 
 from .alchemical import AlchemicalState
+from .utils import is_number
 
 logger = logging.getLogger(__name__)
 
@@ -58,12 +59,12 @@ class MTS:
             MTS integrator.
         """
         if type.lower() == "langevin":
-            if isinstance(temperature, float):
+            if is_number(temperature):
                 temperature = temperature * _unit.kelvin
             elif not isinstance(temperature, _unit.Quantity):
                 raise ValueError("Temperature must be a float or a Quantity.")
 
-            if isinstance(friction, float):
+            if is_number(friction):
                 friction = friction / _unit.picosecond
             elif not isinstance(friction, _unit.Quantity):
                 raise ValueError("Friction must be a float or a Quantity.")

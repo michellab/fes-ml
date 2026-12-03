@@ -58,3 +58,12 @@ def test_write_system_to_xml_round_trip(tmp_path):
     p1, p2, r0, k = loaded.getForce(0).getBondParameters(0)
     assert (p1, p2) == (0, 1)
     assert np.isclose(k.value_in_unit(unit.kilojoule_per_mole / unit.nanometer**2), 500.0)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(300, True), (300.0, True), (np.float32(1), True), (np.int64(1), True), (True, False), ("300", False)]
+)
+def test_is_number(value, expected):
+    from fes_ml.utils import is_number
+
+    assert is_number(value) is expected

@@ -20,3 +20,9 @@ All notable changes to fes-ml are listed here.
 - `create_alchemical_graph` no longer changes the caller's `modifications_kwargs` (B16). Keyword
   arguments given under both `Name` and `Name:group` now raise `ValueError`.
 - Modifications can be created without a name (B24), and `repr(Alchemist())` works (B25).
+- **Checkpoints were written every `checkpoint_frequency - 1` iterations (B6)**, and
+  `checkpoint_frequency=1` raised `ZeroDivisionError`. A value of 0 now turns checkpoints off.
+- **Restarts with `recreate_alchemical_states=True` used the `sire` strategy and no
+  modification arguments (B5).** They now reuse the original ones.
+- `FES.set_velocities(window=0)` changed every state instead of state 0 (B11).
+- Integer temperatures, frictions, timesteps, pressures and hydrogen masses are accepted (B29).
