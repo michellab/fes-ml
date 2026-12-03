@@ -221,13 +221,24 @@ def test_fully_decoupled_equals_separated_molecules(reference_platform):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=mm.OpenMMException,
-    reason="B31: softcore CustomNonbondedForce lacks the NonbondedForce exclusions; OpenMM's CPU platform rejects it",
-)
 @pytest.mark.parametrize("periodic", [False, True])
 def test_softcore_system_runs_on_cpu_platform(periodic):
     modified = _apply(_toy_system(periodic=periodic), _schedule(None, 0.5))
 
     mm.Context(modified, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("CPU"))
+
+
+def test_softcore_skips_excluded_ligand_environment_pairs(reference_platform):
+    """A ligand-environment pair excluded in the NonbondedForce (e.g. a covalent link) must get no softcore LJ."""
+    base = _toy_system(periodic=False)
+    oracle.nonbonded_force(base).addException(2, 3, 0.0, 1.0, 0.0)
+    xyz = np.asarray(POSITIONS)
+    _, sig, eps = oracle.particle_parameters(base)
+    included = [(i, j) for i in LIGAND for j in range(len(PARTICLES)) if j not in LIGAND and (i, j) != (2, 3)]
+
+    def softcore(lam):
+        return sum(oracle.softcore_lj_between(xyz, sig, eps, [i], [j], lam) for i, j in included)
+
+    energies = {lam: oracle.potential_energy(_apply(base, _schedule(None, lam)), _positions(), reference_platform) for lam in (1.0, 0.4)}
+
+    assert energies[1.0] - energies[0.4] == pytest.approx(softcore(1.0) - softcore(0.4), rel=1e-7, abs=1e-7)

@@ -26,3 +26,13 @@ All notable changes to fes-ml are listed here.
   modification arguments (B5).** They now reuse the original ones.
 - `FES.set_velocities(window=0)` changed every state instead of state 0 (B11).
 - Integer temperatures, frictions, timesteps, pressures and hydrogen masses are accepted (B29).
+- **Bonded-term removal failed or was incomplete for `CustomAngleForce`, `CustomTorsionForce`,
+  `RBTorsionForce`, `CMAPTorsionForce` and `CustomCompoundBondForce` (B3).** This affected
+  `IntraMolecularBondedRemoval` and every ML modification. Custom expressions are now removed
+  exactly; unsupported bonded forces raise `NotImplementedError` instead of failing silently.
+- **Softcore systems failed on OpenMM's CPU platform (B31)**, and a ligand-environment pair
+  excluded in the `NonbondedForce` still got softcore LJ.
+- `energy_decomposition` failed on duplicate force names or more than 32 forces, and left the
+  force groups changed (B10).
+- `MTS.set_force_groups` crashed without a `force_group_dict`, only set the reciprocal-space group
+  if the `NonbondedForce` was the last force, and failed on duplicate force names (B7-B9).

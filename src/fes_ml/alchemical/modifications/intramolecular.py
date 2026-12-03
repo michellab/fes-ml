@@ -226,6 +226,57 @@ class IntraMolecularBondedRemovalModification(BaseModification):
         """
         return all(a in atom_set for a in term_atoms) == remove_in_set
 
+    _KEEP_PARAMETER = "fes_ml_keep"
+
+    @staticmethod
+    def _remove_custom_terms(force: _mm.Force, remove) -> None:
+        """
+        Remove terms of a custom bonded force by multiplying its energy by a per-term 0/1 parameter.
+
+        Zeroing the term's own parameters does not remove a general energy expression, so the
+        expression becomes ``fes_ml_keep * (E)``. The force is only changed if a term is removed.
+        """
+        if isinstance(force, _mm.CustomCompoundBondForce):
+            n_terms, get, set_, add = force.getNumBonds(), force.getBondParameters, force.setBondParameters, force.addPerBondParameter
+            n_params, get_name = force.getNumPerBondParameters, force.getPerBondParameterName
+
+            def split(term):
+                return [list(term[0])], list(term[1])
+        else:
+            if isinstance(force, _mm.CustomBondForce):
+                n_terms, get, set_, add = force.getNumBonds(), force.getBondParameters, force.setBondParameters, force.addPerBondParameter
+                n_params, get_name = force.getNumPerBondParameters, force.getPerBondParameterName
+            elif isinstance(force, _mm.CustomAngleForce):
+                n_terms, get, set_, add = force.getNumAngles(), force.getAngleParameters, force.setAngleParameters, force.addPerAngleParameter
+                n_params, get_name = force.getNumPerAngleParameters, force.getPerAngleParameterName
+            else:
+                n_terms, get, set_ = force.getNumTorsions(), force.getTorsionParameters, force.setTorsionParameters
+                add, n_params, get_name = force.addPerTorsionParameter, force.getNumPerTorsionParameters, force.getPerTorsionParameterName
+
+            def split(term):
+                return list(term[:-1]), list(term[-1])
+
+        terms = [split(get(i)) for i in range(n_terms)]
+        to_remove = [remove(atoms[0] if isinstance(force, _mm.CustomCompoundBondForce) else atoms) for atoms, _ in terms]
+        if not any(to_remove):
+            return
+
+        names = [get_name(j) for j in range(n_params())]
+        keep_name = IntraMolecularBondedRemovalModification._KEEP_PARAMETER
+        if keep_name in names:
+            keep_index = names.index(keep_name)
+        else:
+            main, _, definitions = force.getEnergyFunction().partition(";")
+            force.setEnergyFunction(f"{keep_name}*({main})" + (f";{definitions}" if definitions else ""))
+            add(keep_name)
+            keep_index = len(names)
+            terms = [(atoms, params + [1.0]) for atoms, params in terms]
+
+        for i, ((atoms, params), drop) in enumerate(zip(terms, to_remove)):
+            if drop:
+                params[keep_index] = 0.0
+            set_(i, *atoms, params)
+
     @staticmethod
     def _remove_bonded_interactions(force: _mm.Force, alchemical_atoms: List[int], remove_in_set: bool) -> _mm.System:
         """
@@ -248,30 +299,42 @@ class IntraMolecularBondedRemovalModification(BaseModification):
         """
         atom_set = set(alchemical_atoms)
 
-        if hasattr(force, "addBond"):
+        def remove(atoms) -> bool:
+            return IntraMolecularBondedRemovalModification._should_remove(tuple(atoms), atom_set, remove_in_set)
+
+        if isinstance(force, _mm.HarmonicBondForce):
             for i in range(force.getNumBonds()):
-                try:
-                    # HarmonicBondForce
-                    p1, p2, length, k = force.getBondParameters(i)
-                    if IntraMolecularBondedRemovalModification._should_remove((p1, p2), atom_set, remove_in_set):
-                        force.setBondParameters(i, p1, p2, length, 0)
-                except ValueError:
-                    # CustomBondForce
-                    p1, p2, params = force.getBondParameters(i)
-                    if IntraMolecularBondedRemovalModification._should_remove((p1, p2), atom_set, remove_in_set):
-                        zero_params = [0 for _ in params]
-                        force.setBondParameters(i, p1, p2, zero_params)
-        if hasattr(force, "addAngle"):
+                p1, p2, length, k = force.getBondParameters(i)
+                if remove((p1, p2)):
+                    force.setBondParameters(i, p1, p2, length, 0)
+        elif isinstance(force, _mm.HarmonicAngleForce):
             for i in range(force.getNumAngles()):
                 p1, p2, p3, angle, k = force.getAngleParameters(i)
-                if IntraMolecularBondedRemovalModification._should_remove((p1, p2, p3), atom_set, remove_in_set):
+                if remove((p1, p2, p3)):
                     force.setAngleParameters(i, p1, p2, p3, angle, 0)
-
-        if hasattr(force, "addTorsion"):
+        elif isinstance(force, _mm.PeriodicTorsionForce):
             for i in range(force.getNumTorsions()):
                 p1, p2, p3, p4, periodicity, phase, k = force.getTorsionParameters(i)
-                if IntraMolecularBondedRemovalModification._should_remove((p1, p2, p3, p4), atom_set, remove_in_set):
+                if remove((p1, p2, p3, p4)):
                     force.setTorsionParameters(i, p1, p2, p3, p4, periodicity, phase, 0)
+        elif isinstance(force, _mm.RBTorsionForce):
+            for i in range(force.getNumTorsions()):
+                p1, p2, p3, p4, *_ = force.getTorsionParameters(i)
+                if remove((p1, p2, p3, p4)):
+                    force.setTorsionParameters(i, p1, p2, p3, p4, 0, 0, 0, 0, 0, 0)
+        elif isinstance(force, _mm.CMAPTorsionForce):
+            zero_maps = {}
+            for i in range(force.getNumTorsions()):
+                map_index, *atoms = force.getTorsionParameters(i)
+                if remove(atoms):
+                    size = force.getMapParameters(map_index)[0]
+                    if size not in zero_maps:
+                        zero_maps[size] = force.addMap(size, [0.0] * size * size)
+                    force.setTorsionParameters(i, zero_maps[size], *atoms)
+        elif isinstance(force, (_mm.CustomBondForce, _mm.CustomAngleForce, _mm.CustomTorsionForce, _mm.CustomCompoundBondForce)):
+            IntraMolecularBondedRemovalModification._remove_custom_terms(force, remove)
+        elif hasattr(force, "addBond") or hasattr(force, "addAngle") or hasattr(force, "addTorsion"):
+            raise NotImplementedError(f"Removing bonded terms from a {type(force).__name__} ('{force.getName()}') is not supported.")
 
         return force
 

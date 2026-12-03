@@ -66,7 +66,6 @@ def test_named_forces_get_their_group_and_others_the_fastest(state):
     assert _groups(state) == {"NonbondedForce": 0, "Restraint": 1, "HarmonicBondForce": 2}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="B7: reciprocal-space group is only set if the NonbondedForce is the last force")
 def test_reciprocal_space_group_is_set(state):
     mts = MTS([state])
     mts.create_integrator(0.004 * unit.picoseconds, [(0, 1), (1, 4)])
@@ -77,7 +76,6 @@ def test_reciprocal_space_group_is_set(state):
     assert nb.getReciprocalSpaceForceGroup() == 0
 
 
-@pytest.mark.xfail(strict=True, raises=UnboundLocalError, reason="B8: set_force_groups without force_group_dict raises UnboundLocalError")
 def test_set_force_groups_without_dict(state):
     mts = MTS([state])
     mts.create_integrator(0.004 * unit.picoseconds, [(0, 1), (1, 4)])
@@ -87,7 +85,6 @@ def test_set_force_groups_without_dict(state):
     assert isinstance(result, dict)
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError, reason="B9: duplicate force names raise ValueError")
 def test_duplicate_force_names(reference_platform):
     system = _system_with_nonbonded_not_last()
     extra = mm.CustomBondForce("0.5*5*r^2")
@@ -112,3 +109,8 @@ def test_energy_is_unchanged_by_regrouping(state):
 
     after = state.context.getState(getEnergy=True).getPotentialEnergy()
     assert after.value_in_unit(unit.kilojoule_per_mole) == pytest.approx(before.value_in_unit(unit.kilojoule_per_mole), rel=1e-6)
+
+
+def test_set_force_groups_before_create_integrator_raises(state):
+    with pytest.raises(RuntimeError, match="create_integrator"):
+        MTS([state]).set_force_groups(force_group_dict={"NonbondedForce": 0})

@@ -6,7 +6,7 @@ import openmm.unit as _unit
 from openff.toolkit.topology import Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, copy_nonbonded_exclusions
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +179,7 @@ class ChargeTransferModification(BaseModification):
         # Set the custom force to occur between just the alchemical particle and the other particles
         mm_atoms = set(range(system.getNumParticles())) - set(alchemical_atoms)
         charge_transfer_force.addInteractionGroup(alchemical_atoms, mm_atoms)
+        copy_nonbonded_exclusions(system, charge_transfer_force)
 
         # Add the CustomNonbondedForce to the System
         system.addForce(charge_transfer_force)

@@ -116,33 +116,38 @@ class MTS:
         else:
             assert self.alchemical_states is not None, "alchemical_states must be provided to set the force groups."
 
-        if force_group_dict is not None:
-            # get the fastest force group for the unassigned forces
-            fastest_group = max(self._groups, key=lambda fg_dt: fg_dt[1])[0]
+        if self._groups is None:
+            raise RuntimeError("Call create_integrator before set_force_groups: the fastest force group comes from its groups.")
+        force_group_dict = force_group_dict or {}
 
-            for state in self.alchemical_states:
-                unassigned_dict_forces = list(force_group_dict.keys())
+        # Forces not in force_group_dict go to the fastest force group
+        fastest_group = max(self._groups, key=lambda fg_dt: fg_dt[1])[0]
 
-                for force in state.system.getForces():
-                    try:
-                        force.setForceGroup(force_group_dict[force.getName()])
-                        unassigned_dict_forces.remove(force.getName())
-                    except KeyError:
-                        force.setForceGroup(fastest_group)
+        force_groups: Dict[str, int] = {}
+        for state_index, state in enumerate(self.alchemical_states):
+            assigned_names = set()
 
-                if unassigned_dict_forces:
-                    logger.warning(f"Warning: the following forces {unassigned_dict_forces} were not found in {state}.")
+            for force in state.system.getForces():
+                name = force.getName()
+                if name in force_group_dict:
+                    force.setForceGroup(force_group_dict[name])
+                    assigned_names.add(name)
+                else:
+                    force.setForceGroup(fastest_group)
 
                 # set the reciprocal force group to the defined group
-                if set_reciprocal_space_force_groups is not None:
-                    if isinstance(force, _mm.NonbondedForce):
-                        force.setReciprocalSpaceForceGroup(set_reciprocal_space_force_groups)
+                if set_reciprocal_space_force_groups is not None and isinstance(force, _mm.NonbondedForce):
+                    force.setReciprocalSpaceForceGroup(set_reciprocal_space_force_groups)
 
-                state.context.reinitialize(preserveState=True)
+            unassigned_dict_forces = [name for name in force_group_dict if name not in assigned_names]
+            if unassigned_dict_forces:
+                logger.warning(f"Warning: the following forces {unassigned_dict_forces} were not found in {state}.")
+
+            state.context.reinitialize(preserveState=True)
 
             force_groups = {force.getName(): force.getForceGroup() for force in state.system.getForces()}
-            logger.info(f"Force groups for state index {self.alchemical_states.index(state)} set to:")
-            for force, group in force_groups.items():
-                logger.info(f"{force}: {group}")
+            logger.info(f"Force groups for state index {state_index} set to:")
+            for force_name, group in force_groups.items():
+                logger.info(f"{force_name}: {group}")
 
         return force_groups

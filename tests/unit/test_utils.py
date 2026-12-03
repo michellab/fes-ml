@@ -31,7 +31,6 @@ def test_energy_decomposition_matches_closed_form(reference_platform):
     assert _kj(decomposition["Restraint"]) == pytest.approx(0.5 * 10.0 * r**2, rel=1e-6)
 
 
-@pytest.mark.xfail(strict=True, raises=KeyError, reason="B10: duplicate force names raise KeyError")
 def test_energy_decomposition_with_duplicate_force_names(reference_platform):
     k, r = 1000.0, 0.13
     system = harmonic_pair(k, name="Bond")
@@ -67,3 +66,29 @@ def test_is_number(value, expected):
     from fes_ml.utils import is_number
 
     assert is_number(value) is expected
+
+
+def test_energy_decomposition_restores_force_groups(reference_platform):
+    system = harmonic_pair(1000.0)
+    system.getForce(0).setForceGroup(5)
+    context, _ = make_context(system, reference_platform, pair_positions(0.12))
+
+    energy_decomposition(system, context)
+
+    assert system.getForce(0).getForceGroup() == 5
+
+
+def test_energy_decomposition_with_more_than_32_forces(reference_platform):
+    k, r, n = 10.0, 0.13, 40
+    system = harmonic_pair(k)
+    for i in range(n - 1):
+        force = mm.HarmonicBondForce()
+        force.addBond(0, 1, 0.1, k)
+        force.setName(f"Bond{i}")
+        system.addForce(force)
+    context, _ = make_context(system, reference_platform, pair_positions(r))
+
+    decomposition = energy_decomposition(system, context)
+
+    assert len(decomposition) == n
+    assert sum(_kj(e) for e in decomposition.values()) == pytest.approx(n * harmonic_pair_energy(k, r), rel=1e-6)

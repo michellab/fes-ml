@@ -242,3 +242,21 @@ class BaseModificationFactory(ABC):
             Instance of the modification to be applied.
         """
         pass
+
+
+def copy_nonbonded_exclusions(system: _mm.System, force: _mm.CustomNonbondedForce) -> None:
+    """
+    Exclude from ``force`` every pair that has an exception in the system's NonbondedForce.
+
+    OpenMM requires all nonbonded forces to share the same exclusions on some platforms (CPU),
+    and excluded pairs (e.g. bonded neighbours) must not get a second nonbonded interaction.
+    """
+    existing = {tuple(sorted(force.getExclusionParticles(i))) for i in range(force.getNumExclusions())}
+    for nonbonded in system.getForces():
+        if not isinstance(nonbonded, _mm.NonbondedForce):
+            continue
+        for i in range(nonbonded.getNumExceptions()):
+            pair = tuple(sorted(nonbonded.getExceptionParameters(i)[:2]))
+            if pair not in existing:
+                force.addExclusion(*pair)
+                existing.add(pair)
