@@ -31,6 +31,34 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         "perturbable_constraint": None,
     }
 
+    @staticmethod
+    def _use_nonbonded_dispersion_correction(context: _mm.Context, system: _mm.System) -> None:
+        """
+        Replace Sire's background dispersion correction with the NonbondedForce one.
+
+        Recent Sire releases put the long-range dispersion correction in a ``CustomVolumeForce``
+        (``lrc_background / v``) whose value lives in a *context* parameter. A new ``Simulation``
+        built from the system would see ``lrc_background = 0`` and lose the correction, and the
+        value would not depend on lambda anyway. Instead, remove that force and switch on the
+        ``NonbondedForce`` dispersion correction, as older Sire releases did. The modifications
+        then make the correction lambda-dependent (LJSoftCore follows the NonbondedForce setting).
+        """
+        for index in reversed(range(system.getNumForces())):
+            force = system.getForce(index)
+            if not isinstance(force, _mm.CustomVolumeForce):
+                continue
+            names = [force.getGlobalParameterName(i) for i in range(force.getNumGlobalParameters())]
+            if "lrc_background" not in names:
+                continue
+
+            system.removeForce(index)
+            if context.getParameter("lrc_background") != 0.0:
+                nonbonded = [f for f in system.getForces() if isinstance(f, _mm.NonbondedForce)]
+                if len(nonbonded) != 1:
+                    raise ValueError(f"Expected one NonbondedForce to carry the dispersion correction, found {len(nonbonded)}")
+                nonbonded[0].setUseDispersionCorrection(True)
+                logger.info("Moved Sire's background dispersion correction to the NonbondedForce")
+
     def create_alchemical_state(
         self,
         top_file: str,
@@ -160,6 +188,9 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
                 p1, p2, _ = omm_system.getConstraintParameters(i)
                 if p1 in alchemical_atoms or p2 in alchemical_atoms:
                     omm_system.removeConstraint(i)
+
+        # Recent Sire keeps the dispersion correction in a context parameter, which the new Simulation would lose
+        self._use_nonbonded_dispersion_correction(omm_context, omm_system)
 
         # Run the Alchemist
         self._run_alchemist(

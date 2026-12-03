@@ -24,7 +24,7 @@ tests/
   reference/oracle.py      independent reference energies (no fes-ml imports)
   unit/                    fast; OpenMM only; toy systems on the Reference platform
   integration/             full benzene-in-water systems via the Sire strategy (GPU if available)
-  test_alchemical_states.py  original tests (currently xfail: B33)
+  test_alchemical_states.py  original tests (energies recorded with older Sire)
 ```
 
 ## Known bugs

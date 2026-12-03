@@ -38,7 +38,7 @@ POSITIONS = [
 BOX = 3.0
 
 
-def _toy_system(periodic: bool, cutoff: float = 1.2, switching: bool = False) -> mm.System:
+def _toy_system(periodic: bool, cutoff: float = 1.2, switching: bool = False, dispersion: bool = False) -> mm.System:
     system = mm.System()
     for _ in PARTICLES:
         system.addParticle(12.0)
@@ -57,7 +57,7 @@ def _toy_system(periodic: bool, cutoff: float = 1.2, switching: bool = False) ->
         nb.setNonbondedMethod(mm.NonbondedForce.PME)
         nb.setCutoffDistance(cutoff)
         nb.setEwaldErrorTolerance(1e-6)
-        nb.setUseDispersionCorrection(False)
+        nb.setUseDispersionCorrection(dispersion)
         nb.setUseSwitchingFunction(switching)
         if switching:
             nb.setSwitchingDistance(cutoff - 0.2)
@@ -142,6 +142,16 @@ def test_softcore_reduces_to_lj_at_full_coupling():
     assert oracle.softcore_lj_between(xyz, s, e, [0], [3], 1.0) == pytest.approx(4 * eps * ((sigma / r) ** 12 - (sigma / r) ** 6), rel=1e-12)
 
 
+@pytest.mark.parametrize("cutoff", [0.9, 1.2])
+def test_softcore_long_range_correction_reduces_to_lj_tail(cutoff):
+    """At lambda = 1 the quadrature must give the analytic LJ tail, 4 pi / V * 4 eps (s^12 / 9 rc^9 - s^6 / 3 rc^3)."""
+    s, e = np.array([0.32, 0.30]), np.array([0.65, 0.45])
+    sigma, eps, volume = 0.31, np.sqrt(0.65 * 0.45), 27.0
+    analytic = 4 * np.pi / volume * 4 * eps * (sigma**12 / (9 * cutoff**9) - sigma**6 / (3 * cutoff**3))
+
+    assert oracle.softcore_long_range_correction(s, e, [0], [1], 1.0, volume, cutoff) == pytest.approx(analytic, rel=1e-10)
+
+
 def test_softcore_is_finite_at_zero_distance_and_zero_when_decoupled():
     xyz = np.zeros((2, 3))
     s, e = np.array([0.3, 0.3]), np.array([0.5, 0.5])
@@ -180,6 +190,21 @@ def test_decoupling_pme(reference_platform, lambda_q, lambda_lj, switching):
         1.0 if lambda_q is None else lambda_q,
         1.0 if lambda_lj is None else lambda_lj,
         reference_platform,
+    )
+
+    assert energy == pytest.approx(reference, rel=1e-6, abs=1e-4)
+
+
+@pytest.mark.parametrize("switching", [False, True])
+@pytest.mark.parametrize(("lambda_q", "lambda_lj"), [g for g in LAMBDA_GRID if g[1] is not None])
+def test_decoupling_pme_with_dispersion_correction(reference_platform, lambda_q, lambda_lj, switching):
+    """The long-range correction must follow lambda: E-E from the NonbondedForce, L-E from the softcore tail."""
+    base = _toy_system(periodic=True, switching=switching, dispersion=True)
+    modified = _apply(base, _schedule(lambda_q, lambda_lj))
+
+    energy = oracle.potential_energy(modified, _positions(), reference_platform, _box_vectors())
+    reference = oracle.decoupling_reference_pme(
+        base, _positions(), _box_vectors(), LIGAND, 1.0 if lambda_q is None else lambda_q, lambda_lj, reference_platform
     )
 
     assert energy == pytest.approx(reference, rel=1e-6, abs=1e-4)

@@ -229,12 +229,13 @@ def decoupling_reference_pme(
     back as a vacuum pair sum with the original parameters. L-E LJ is added as a
     minimum-image softcore pair sum with the system's cutoff and switching.
 
-    Only valid with the dispersion correction off.
+    With the dispersion correction on, the NonbondedForce correction (computed by OpenMM with
+    the ligand epsilon zeroed) covers E-E pairs, and the L-E softcore correction is added from
+    :func:`softcore_long_range_correction`. L-L pairs get no correction (they are a vacuum sum).
     """
     system = copy_system(base_system)
     nb = nonbonded_force(system)
     assert nb.getNonbondedMethod() in (mm.NonbondedForce.PME, mm.NonbondedForce.Ewald)
-    assert not nb.getUseDispersionCorrection(), "switch the dispersion correction off for this reference"
     assert_no_cross_exceptions(base_system, region)
     region = list(region)
     in_region = set(region)
@@ -259,7 +260,65 @@ def decoupling_reference_pme(
     e_rest = potential_energy(system, positions, platform, box_vectors)
     e_intra = intramolecular_nonbonded_vacuum(base_system, positions, region)
     e_lj = softcore_lj_between(xyz, sig, eps, region, environment, lambda_lj, box=box, cutoff=cutoff, switch_distance=switch)
-    return e_rest + e_intra + e_lj
+    e_lrc = 0.0
+    if nb.getUseDispersionCorrection():
+        volume = float(np.prod(box))
+        e_lrc = softcore_long_range_correction(
+            sig, eps, region, environment, lambda_lj, volume, cutoff, switch, n_particles=system.getNumParticles()
+        )
+    return e_rest + e_intra + e_lj + e_lrc
+
+
+def softcore_long_range_correction(
+    sig,
+    eps,
+    a,
+    b,
+    lam: float,
+    volume: float,
+    cutoff: float,
+    switch_distance: Optional[float] = None,
+    alpha: float = SOFTCORE_ALPHA,
+    n_particles: Optional[int] = None,
+) -> float:
+    """
+    Long-range correction of the softcore LJ between groups ``a`` and ``b`` (uniform density beyond the cutoff).
+
+        E = sum_{i in a, j in b} (4 pi / V) [ int_rs^rc U_ij(r) (1 - S(r)) r^2 dr + int_rc^inf U_ij(r) r^2 dr ]
+
+    The integrals are evaluated with Gauss-Legendre quadrature (the tail after substituting x = rc / r).
+
+    If ``n_particles`` is given, the result is multiplied by N / (N + 1). That is OpenMM's convention for
+    ``CustomNonbondedForce`` (``CustomNonbondedForceImpl::calcLongRangeCorrection`` divides the pair sum by
+    N (N + 1) / 2 and multiplies by N^2 / 2), and differs from the exact pair count by 1 / (N + 1).
+    """
+    if lam == 0.0:
+        return 0.0
+    sigma = 0.5 * (sig[list(a)][:, None] + sig[list(b)][None, :])
+    epsilon = np.sqrt(eps[list(a)][:, None] * eps[list(b)][None, :])
+    pairs, counts = np.unique(np.stack([sigma.ravel(), epsilon.ravel()], axis=1), axis=0, return_counts=True)
+
+    nodes, weights = np.polynomial.legendre.leggauss(400)
+    x = 0.5 * (nodes + 1.0)  # (0, 1)
+    w = 0.5 * weights
+
+    def u(r, s_ij, e_ij):
+        s = alpha * (1.0 - lam) + (r / s_ij) ** 6
+        return lam * 4.0 * e_ij * (1.0 / s**2 - 1.0 / s)
+
+    total = 0.0
+    for (s_ij, e_ij), n in zip(pairs, counts):
+        if e_ij == 0.0:
+            continue
+        r = cutoff / x
+        integral = np.sum(w * u(r, s_ij, e_ij) * cutoff**3 / x**4)
+        if switch_distance is not None and switch_distance < cutoff:
+            r = switch_distance + (cutoff - switch_distance) * x
+            one_minus_s = 1.0 - _switch(r, cutoff, switch_distance)
+            integral += (cutoff - switch_distance) * np.sum(w * u(r, s_ij, e_ij) * one_minus_s * r**2)
+        total += n * integral
+    convention = 1.0 if n_particles is None else n_particles / (n_particles + 1.0)
+    return float(4.0 * np.pi * total / volume * convention)
 
 
 def without_dispersion_correction(system: mm.System) -> mm.System:
