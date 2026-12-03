@@ -3,7 +3,7 @@
 import logging
 from copy import deepcopy as _deepcopy
 from importlib.metadata import entry_points
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import networkx as nx
 import openmm as _mm
@@ -41,7 +41,7 @@ class Alchemist:
 
     def __repr__(self) -> str:
         """Return the string representation of the Alchemist object."""
-        return nx.to_dict_of_lists(self._graph)
+        return f"{type(self).__name__}({nx.to_dict_of_lists(self._graph)})"
 
     @property
     def graph(self) -> nx.DiGraph:
@@ -155,6 +155,31 @@ class Alchemist:
         """
         self._graph.remove_node(modification)
 
+    @classmethod
+    def _split_modification_name(cls, name: str) -> Tuple[str, str]:
+        """Return ``(base_name, modification_name)``; names without a group get the default group."""
+        if ":" in name:
+            return name.split(":", 1)[0], name
+        return name, name + cls._DEFAULT_ALCHEMICAL_GROUP
+
+    @staticmethod
+    def _rename_kwargs_key(modifications_kwargs: Dict[str, Dict[str, Any]], name: str, modification_name: str) -> None:
+        """Key the keyword arguments given for ``name`` by the full ``modification_name``."""
+        if name == modification_name or name not in modifications_kwargs:
+            return
+        if modification_name in modifications_kwargs:
+            raise ValueError(f"Keyword arguments given for both '{name}' and '{modification_name}': use only one of them.")
+        modifications_kwargs[modification_name] = modifications_kwargs.pop(name)
+
+    def _merge_nodes(self, keep: str, remove: str) -> None:
+        """Give node ``keep`` all the ordering edges of node ``remove``, which is about to be removed."""
+        for predecessor in list(self._graph.predecessors(remove)):
+            if predecessor != keep:
+                self._graph.add_edge(predecessor, keep)
+        for successor in list(self._graph.successors(remove)):
+            if successor != keep:
+                self._graph.add_edge(keep, successor)
+
     def create_alchemical_graph(
         self,
         lambda_schedule: Dict[str, float],
@@ -179,47 +204,20 @@ class Alchemist:
             The graph of the modifications to apply.
         """
         logger.debug("Creating graph of alchemical modifications.")
-        for name, lambda_value in lambda_schedule.items():
-            if ":" in name:
-                base_name, modification_name = name.split(":", 1)[0], name
-            else:
-                base_name, modification_name = (
-                    name,
-                    name + self._DEFAULT_ALCHEMICAL_GROUP,
-                )
+        # Work on a copy so that the caller's dictionary is never changed
+        modifications_kwargs = {key: value for key, value in (modifications_kwargs or {}).items()}
 
-            if modifications_kwargs is not None and name in modifications_kwargs:
-                if modification_name not in modifications_kwargs:
-                    modifications_kwargs[modification_name] = modifications_kwargs.pop(name)
+        requested = [(name, lambda_value) for name, lambda_value in lambda_schedule.items()]
+        requested += [(name, None) for name in additional_modifications or []]
+        for name, lambda_value in requested:
+            base_name, modification_name = self._split_modification_name(name)
+            self._rename_kwargs_key(modifications_kwargs, name, modification_name)
 
-            if base_name in Alchemist._modification_factories:
-                factory = self._modification_factories[base_name]
-                modification = factory.create_modification(modification_name=modification_name)
-                self.add_modification_to_graph(modification, lambda_value=lambda_value)
-            else:
+            if base_name not in Alchemist._modification_factories:
                 raise ValueError(f"Modification {base_name} not found in the factories.")
-
-        if additional_modifications is not None:
-            for name in additional_modifications:
-                if ":" in name:
-                    base_name, modification_name = name.split(":", 1)[0], name
-                else:
-                    base_name, modification_name = (
-                        name,
-                        name + self._DEFAULT_ALCHEMICAL_GROUP,
-                    )
-
-                if modifications_kwargs is not None and name in modifications_kwargs:
-                    if modification_name in modifications_kwargs:
-                        raise ValueError(f"Cannot rename '{name}' to '{modification_name}': key already exists in modifications_kwargs.")
-                    modifications_kwargs[modification_name] = modifications_kwargs.pop(name)
-
-                if base_name in Alchemist._modification_factories:
-                    factory = self._modification_factories[base_name]
-                    modification = factory.create_modification(modification_name=modification_name)
-                    self.add_modification_to_graph(modification, lambda_value=None)
-                else:
-                    raise ValueError(f"Modification {base_name} not found in the factories.")
+            factory = self._modification_factories[base_name]
+            modification = factory.create_modification(modification_name=modification_name)
+            self.add_modification_to_graph(modification, lambda_value=lambda_value)
 
         # After constructing the graph, remove dependencies to skip
         ref_graph = _deepcopy(self._graph)
@@ -227,7 +225,9 @@ class Alchemist:
             modification = data["modification"]
             if modification.skip_dependencies:
                 for skip_dependency in modification.skip_dependencies:
-                    self.remove_modification_from_graph(skip_dependency)
+                    skip_name = f"{skip_dependency}:{modification.alchemical_group}"
+                    if skip_name in self._graph.nodes:
+                        self.remove_modification_from_graph(skip_name)
 
         # After constructing the graph, remove redundant modifications
         # Redundancy is determined using a binary overlap principle:
@@ -235,7 +235,6 @@ class Alchemist:
         # - No overlap: if the alchemical atoms are disjoint, keep both modifications
         # - Partial overlap: if the alchemical atoms partially overlap, raise an error
         #   (this behavior may be implemented in the future)
-        modifications_kwargs = modifications_kwargs or {}
         redundant_modifications = [name for name in self._graph.nodes if name not in lambda_schedule]
         mod_atoms = {name: set(modifications_kwargs.get(name, {}).get("alchemical_atoms", [])) for name in redundant_modifications}
         to_remove = set()
@@ -250,6 +249,8 @@ class Alchemist:
                 set_b = mod_atoms[other_name]
                 if set_a == set_b:
                     # If both modifications have the same alchemical atoms, keep only one
+                    if other_name not in to_remove and name not in to_remove:
+                        self._merge_nodes(keep=name, remove=other_name)
                     to_remove.add(other_name)
                 elif not set_a.isdisjoint(set_b):
                     # Partial overlap detected, raise an error
@@ -261,8 +262,8 @@ class Alchemist:
         for name in to_remove:
             self.remove_modification_from_graph(name)
 
-        for _, data in list(self._graph.nodes.data()):
-            modification = data["modification"]
+        if not nx.is_directed_acyclic_graph(self._graph):
+            raise ValueError(f"The modifications have circular dependencies: {nx.find_cycle(self._graph)}")
 
         logger.debug("Created graph of alchemical modifications:\n")
         for line in nx.generate_network_text(self._graph, vertical_chains=False, ascii_only=True):
