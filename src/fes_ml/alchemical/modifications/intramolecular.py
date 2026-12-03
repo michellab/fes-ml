@@ -6,7 +6,7 @@ from typing import List
 import openmm as _mm
 import openmm.unit as _unit
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,7 @@ class IntraMolecularNonBondedExceptionsModification(BaseModification):
     """Class to add zeroed exceptions between alchemical atoms."""
 
     NAME = "IntraMolecularNonBondedExceptions"
+    phase = Phase.CLEANUP
 
     def apply(self, system: _mm.System, alchemical_atoms: List[int], *args, **kwargs) -> _mm.System:
         """
@@ -101,6 +102,7 @@ class IntraMolecularNonBondedForcesModification(BaseModification):
     """Class to add intramolecular nonbonded forces as a CustomBondForce."""
 
     NAME = "IntraMolecularNonBondedForces"
+    phase = Phase.PREPARE
 
     def apply(
         self,
@@ -192,6 +194,7 @@ class IntraMolecularBondedRemovalModification(BaseModification):
     """Class to remove bonded interactions (by zeroing them) between alchemical atoms."""
 
     NAME = "IntraMolecularBondedRemoval"
+    phase = Phase.CLEANUP
 
     def __init__(self, modification_name: str = None):
         """

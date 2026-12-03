@@ -148,6 +148,8 @@ modifications_kwargs = {
 }
 ```
 
+Modifications that a group needs (for example `IntraMolecularNonBondedForces:ligand1` for `LJSoftCore:ligand1`) use the same `alchemical_atoms` as that group. Modifications are applied in dependency order; modifications with no dependency between them are applied in a fixed order of stages (preparation, parameter changes, potentials, interpolation, clean-up), so the result does not depend on the order of the keys in `lambda_schedule`.
+
 ## Dynamics and EMLE Settings
 
 In fes-ml, the default strategy for creating OpenMM systems is through [Sire](https://sire.openbiosim.org). Additionally, fes-ml supports the OpenFF strategy. You can select the desired creation strategy (`'sire'` or `'openff'`) using the `strategy_name` argument when calling the `fes.create_alchemical_states` method. Most simulation configurations can also be customized by passing additional arguments to this method. For details on available options, refer to the definitions of the `SireCreationStrategy` and `OpenFFCreationStrategy` classes.

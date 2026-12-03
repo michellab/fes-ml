@@ -6,7 +6,7 @@ import openmm.unit as _unit
 from openff.toolkit.topology import Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 
-from .base_modification import BaseModification, BaseModificationFactory, copy_nonbonded_exclusions
+from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,7 @@ class ChargeTransferModification(BaseModification):
     """Class to create a charge transfer potential based on a CustomNonbondedForce."""
 
     NAME = "ChargeTransfer"
+    phase = Phase.PARAMETERS
 
     pre_dependencies: List[str] = []
     post_dependencies: List[str] = []

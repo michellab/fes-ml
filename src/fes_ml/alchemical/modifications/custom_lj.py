@@ -6,7 +6,7 @@ import openmm.unit as _unit
 from openff.toolkit.topology import Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .lj_softcore import LJSoftCoreModification
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,7 @@ class CustomLJModification(BaseModification):
     """Class to modify the Lennard-Jones parameters of the CustomNonbondedForce."""
 
     NAME = "CustomLJ"
+    phase = Phase.PARAMETERS
 
     pre_dependencies: List[str] = [LJSoftCoreModification.NAME]
     post_dependencies: List[str] = []

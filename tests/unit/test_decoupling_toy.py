@@ -242,3 +242,17 @@ def test_softcore_skips_excluded_ligand_environment_pairs(reference_platform):
     energies = {lam: oracle.potential_energy(_apply(base, _schedule(None, lam)), _positions(), reference_platform) for lam in (1.0, 0.4)}
 
     assert energies[1.0] - energies[0.4] == pytest.approx(softcore(1.0) - softcore(0.4), rel=1e-7, abs=1e-7)
+
+
+def test_per_group_alchemical_atoms(reference_platform):
+    """B34: the README's per-group ``alchemical_atoms`` must be used for the group and its dependencies."""
+    base = _toy_system(periodic=False)
+    kwargs = {"LJSoftCore:lig": {"alchemical_atoms": LIGAND}, "ChargeScaling:lig": {"alchemical_atoms": LIGAND}}
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"LJSoftCore:lig": 0.4, "ChargeScaling:lig": 0.3}, modifications_kwargs=kwargs)
+    modified = alchemist.apply_modifications(oracle.copy_system(base), [6], kwargs)  # the global atoms must not be used
+
+    energy = oracle.potential_energy(modified, _positions(), reference_platform)
+    reference = oracle.decoupling_reference_nocutoff(base, _positions(), LIGAND, 0.3, 0.4, reference_platform)
+
+    assert energy == pytest.approx(reference, rel=1e-6, abs=1e-5)

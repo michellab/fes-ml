@@ -6,7 +6,7 @@ from typing import List, Optional, Union
 import openmm as _mm
 import openmm.app as _app
 
-from .base_modification import BaseModification, BaseModificationFactory, copy_nonbonded_exclusions
+from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
 from .intramolecular import (IntraMolecularNonBondedExceptionsModification,
                              IntraMolecularNonBondedForcesModification)
 
@@ -32,6 +32,7 @@ class LJSoftCoreModification(BaseModification):
     """Class to add a softcore Lennard-Jones potential to the System."""
 
     NAME = "LJSoftCore"
+    phase = Phase.PARAMETERS
 
     _NON_BONDED_METHODS = {
         0: _app.NoCutoff,

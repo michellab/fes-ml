@@ -18,7 +18,7 @@ import networkx as nx
 import pytest
 
 from fes_ml.alchemical.alchemist import Alchemist
-from fes_ml.alchemical.modifications.base_modification import BaseModification, BaseModificationFactory
+from fes_ml.alchemical.modifications.base_modification import BaseModification, BaseModificationFactory, ModificationName, Phase
 
 
 @pytest.fixture
@@ -35,15 +35,30 @@ def make_mod(registry):
     """Create and register a fake modification that records its application."""
     calls = []
 
-    def _make(name, pre=None, post=None, skip=None):
+    def _make(name, pre=None, post=None, skip=None, excludes=None, phase=Phase.PARAMETERS):
         def apply(self, system, *args, **kwargs):
-            calls.append((self.modification_name, kwargs.get("lambda_value"), {k: v for k, v in kwargs.items() if k.startswith("opt_")}))
+            calls.append(
+                (
+                    self.modification_name,
+                    kwargs.get("lambda_value"),
+                    {k: v for k, v in kwargs.items() if k.startswith("opt_")},
+                    kwargs.get("alchemical_atoms"),
+                )
+            )
             return system
 
         cls = type(
             f"Fake{name}",
             (BaseModification,),
-            {"NAME": name, "pre_dependencies": pre, "post_dependencies": post, "skip_dependencies": skip, "apply": apply},
+            {
+                "NAME": name,
+                "pre_dependencies": pre,
+                "post_dependencies": post,
+                "skip_dependencies": skip,
+                "excludes": excludes,
+                "phase": phase,
+                "apply": apply,
+            },
         )
 
         class _Factory(BaseModificationFactory):
@@ -242,3 +257,133 @@ def test_modification_name_defaults_to_class_name(make_mod):
 
 def test_alchemist_repr_is_a_string(registry):
     assert isinstance(repr(Alchemist()), str)
+
+
+# --------------------------------------------------------------------------- #
+# Names, exclusions, atoms and phases
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(("raw", "base", "group"), [("A", "A", "default"), ("A:host", "A", "host")])
+def test_modification_name_parts(raw, base, group):
+    name = ModificationName(raw)
+    assert (name, name.base, name.group) == (f"{base}:{group}", base, group)
+    assert ModificationName(base, group) == name
+
+
+@pytest.mark.parametrize("raw", ["", ":g", "A:b:c"])
+def test_invalid_modification_names_raise(raw):
+    with pytest.raises(ValueError):
+        ModificationName(raw)
+
+
+def test_excludes_removes_dependency_only_in_its_own_group(make_mod):
+    make_mod("Unwanted")
+    make_mod("Base", post=["Unwanted"])
+    make_mod("A", pre=["Base"], excludes=["Unwanted"])
+    make_mod("B", pre=["Base"])
+    kwargs = {"A:g1": {"alchemical_atoms": [0]}, "B:g2": {"alchemical_atoms": [1]}}
+
+    graph = Alchemist().create_alchemical_graph({"A:g1": 1.0, "B:g2": 1.0}, modifications_kwargs=kwargs)
+
+    assert "Unwanted:g1" not in graph.nodes
+    assert "Unwanted:g2" in graph.nodes
+
+
+def test_requesting_an_excluded_modification_raises(make_mod):
+    make_mod("Unwanted")
+    make_mod("A", excludes=["Unwanted"])
+
+    with pytest.raises(ValueError, match="excluded"):
+        Alchemist().create_alchemical_graph({"A": 1.0, "Unwanted": 1.0})
+
+
+def test_dependencies_inherit_group_atoms_and_apply_receives_them(make_mod):
+    """B34: per-group alchemical_atoms in modifications_kwargs used to collide with the global ones."""
+    make_mod("Pre")
+    make_mod("A", pre=["Pre"])
+    kwargs = {"A:l1": {"alchemical_atoms": [1, 2]}, "A:l2": {"alchemical_atoms": [5]}}
+
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"A:l1": 1.0, "A:l2": 0.5}, modifications_kwargs=kwargs)
+    alchemist.apply_modifications(object(), [0, 1, 2, 3, 4, 5], kwargs)
+
+    atoms = {call[0]: call[3] for call in make_mod.calls}
+    assert atoms == {"Pre:l1": [1, 2], "A:l1": [1, 2], "Pre:l2": [5], "A:l2": [5]}
+
+
+def test_modifications_without_own_atoms_use_the_global_atoms(make_mod):
+    make_mod("A")
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"A": 1.0})
+    alchemist.apply_modifications(object(), [3, 4], {})
+
+    assert make_mod.calls[0][3] == [3, 4]
+
+
+def test_dependency_required_with_different_atoms_in_one_group_raises(make_mod):
+    make_mod("Pre")
+    make_mod("A", pre=["Pre"])
+    make_mod("B", pre=["Pre"])
+    kwargs = {"A:g": {"alchemical_atoms": [0]}, "B:g": {"alchemical_atoms": [1]}}
+
+    with pytest.raises(ValueError, match="different alchemical atoms"):
+        Alchemist().create_alchemical_graph({"A:g": 1.0, "B:g": 1.0}, modifications_kwargs=kwargs)
+
+
+@pytest.mark.parametrize("schedule", [{"Late": 1.0, "Early": 1.0}, {"Early": 1.0, "Late": 1.0}])
+def test_phase_orders_independent_modifications(make_mod, schedule):
+    make_mod("Early", phase=Phase.PREPARE)
+    make_mod("Late", phase=Phase.CLEANUP)
+
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph(schedule)
+
+    assert alchemist.application_order() == ["Early:default", "Late:default"]
+
+
+def test_dependencies_take_precedence_over_phase(make_mod):
+    make_mod("Cleanup", phase=Phase.CLEANUP)
+    make_mod("A", pre=["Cleanup"], phase=Phase.PREPARE)
+
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"A": 1.0})
+
+    assert alchemist.application_order() == ["Cleanup:default", "A:default"]
+
+
+def test_same_phase_is_ordered_by_name(make_mod):
+    make_mod("A")
+    make_mod("B")
+
+    for schedule in ({"A": 1.0, "B": 1.0}, {"B": 1.0, "A": 1.0}):
+        alchemist = Alchemist()
+        alchemist.create_alchemical_graph(schedule)
+        assert alchemist.application_order() == ["A:default", "B:default"]
+
+
+def test_dependency_lists_are_not_shared_between_classes(make_mod):
+    """B26: add_pre_dependency used to mutate a list shared with other classes."""
+    make_mod("Pre")
+    a = make_mod("A", pre=["Pre"])
+    b = make_mod("B", pre=["Pre"])
+
+    a.add_pre_dependency("Extra")
+
+    assert a.pre_dependencies == ("Pre", "Extra")
+    assert b.pre_dependencies == ("Pre",)
+    assert BaseModification.pre_dependencies == ()
+
+
+def test_builtin_modifications_follow_the_phases(registry):
+    """With the real modifications, the order no longer depends on the schedule's key order."""
+    orders = set()
+    for schedule in (
+        {"LJSoftCore": 1.0, "ChargeScaling": 1.0, "MLInterpolation": 1.0},
+        {"MLInterpolation": 1.0, "ChargeScaling": 1.0, "LJSoftCore": 1.0},
+    ):
+        alchemist = Alchemist()
+        alchemist.create_alchemical_graph(schedule)
+        order = alchemist.application_order()
+        phases = [alchemist.graph.nodes[n]["phase"] for n in order]
+        assert phases == sorted(phases)
+        orders.add(tuple(order))
+    assert len(orders) == 1

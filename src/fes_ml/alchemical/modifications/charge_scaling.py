@@ -5,7 +5,7 @@ from typing import List
 
 import openmm as _mm
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .intramolecular import (IntraMolecularNonBondedExceptionsModification,
                              IntraMolecularNonBondedForcesModification)
 
@@ -31,6 +31,7 @@ class ChargeScalingModification(BaseModification):
     """Class to scale the charges of the alchemical atoms in the System."""
 
     NAME = "ChargeScaling"
+    phase = Phase.PARAMETERS
     pre_dependencies: List[str] = [IntraMolecularNonBondedForcesModification.NAME]
     post_dependencies: List[str] = [IntraMolecularNonBondedExceptionsModification.NAME]
 

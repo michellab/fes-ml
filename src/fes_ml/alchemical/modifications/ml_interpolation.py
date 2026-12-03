@@ -5,7 +5,7 @@ from typing import List
 
 import openmm as _mm
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .intramolecular import (IntraMolecularBondedRemovalModification,
                              IntraMolecularNonBondedExceptionsModification)
 from .ml_base_modification import MLBaseModification
@@ -39,6 +39,7 @@ class MLInterpolationModification(MLBaseModification, BaseModification):
     """Class to add a CustomCVForce to interpolate between ML and MM forces."""
 
     NAME = "MLInterpolation"
+    phase = Phase.INTERPOLATION
     pre_dependencies = [MLPotentialModification.NAME]
     post_dependencies: List[str] = [
         IntraMolecularBondedRemovalModification.NAME,

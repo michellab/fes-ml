@@ -7,7 +7,7 @@ import numpy as _np
 import openmm as _mm
 import sire as _sr
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ class EMLEPotentialModification(BaseModification):
     """Modification to add the EMLE potential to the OpenMM System."""
 
     NAME = "EMLEPotential"
+    phase = Phase.POTENTIALS
 
     pre_dependencies = ["IntraMolecularNonBondedForces"]
     post_dependencies = ["IntraMolecularNonBondedExceptions"]

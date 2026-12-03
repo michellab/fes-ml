@@ -1,11 +1,11 @@
 """Module for the MLCorrectionModification class and its factory."""
 
 import logging
-from typing import List
+from typing import List, Tuple
 
 import openmm as _mm
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .intramolecular import (IntraMolecularBondedRemovalModification,
                              IntraMolecularNonBondedExceptionsModification)
 from .ml_base_modification import MLBaseModification
@@ -39,9 +39,11 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
     """Class to add a CustomCVForce that is a Δ ML correction."""
 
     NAME = "MLCorrection"
+    phase = Phase.INTERPOLATION
     pre_dependencies: List[str] = [MLPotentialModification.NAME]
     post_dependencies = [IntraMolecularNonBondedExceptionsModification.NAME]
-    skip_dependencies: List[str] = [IntraMolecularBondedRemovalModification.NAME]
+    # Keeps the MM bonded terms of the alchemical region: the correction is added on top of them
+    excludes: Tuple[str, ...] = (IntraMolecularBondedRemovalModification.NAME,)
 
     def apply(
         self,

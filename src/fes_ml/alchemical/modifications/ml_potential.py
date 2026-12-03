@@ -7,7 +7,7 @@ from typing import List, Optional
 import openmm as _mm
 import openmm.app as _app
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .intramolecular import (
     IntraMolecularBondedRemovalModification,
     IntraMolecularNonBondedExceptionsModification,
@@ -37,6 +37,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
     """Class to add a ML potential to the System."""
 
     NAME = "MLPotential"
+    phase = Phase.POTENTIALS
     pre_dependencies: List[str] = [IntraMolecularNonBondedForcesModification.NAME]
     post_dependencies: List[str] = [
         IntraMolecularBondedRemovalModification.NAME,

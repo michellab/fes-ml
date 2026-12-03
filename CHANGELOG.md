@@ -4,7 +4,23 @@ All notable changes to fes-ml are listed here.
 
 ## Unreleased
 
+### Changed
+
+- **Modification order is deterministic.** Each modification declares a `phase`, and modifications
+  with no dependency between them are ordered by phase, then by name, instead of by the order of
+  the keys in the lambda schedule. `Alchemist.application_order()` returns the order.
+- **Dependencies belong to their group's atoms.** A dependency gets the `alchemical_atoms` of the
+  modification that requires it, unless it has its own entry in `modifications_kwargs`.
+- `excludes` replaces `skip_dependencies` (still accepted). Excluded modifications are left out
+  before the graph is built, and requesting one explicitly raises `ValueError`.
+- `pre_dependencies`, `post_dependencies` and `excludes` are tuples; `add_pre_dependency` and
+  related methods no longer change other classes (B26).
+- `Alchemist.add_modification_to_graph` was removed; use `create_alchemical_graph`.
+
 ### Fixed
+
+- **Per-group `alchemical_atoms` in `modifications_kwargs` crashed (B34)**, the multi-group example
+  in the README included.
 
 - **Dispersion correction lost with recent Sire releases (B33).** Sire 2026 keeps the long-range
   dispersion correction in a context parameter (`lrc_background`), which the `Simulation` built by

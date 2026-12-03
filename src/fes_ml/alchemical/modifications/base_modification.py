@@ -1,9 +1,52 @@
 """Module for the BaseModification abstract class and its factory."""
 
 from abc import ABC, abstractmethod
-from typing import List
+from enum import IntEnum
+from typing import List, Optional, Tuple
 
 import openmm as _mm
+
+
+class Phase(IntEnum):
+    """
+    Coarse stage of a modification, used to order modifications that have no dependency between them.
+
+    Dependencies always take precedence; the phase only breaks ties, so the order no longer
+    depends on the order of the keys in the lambda schedule.
+    """
+
+    PREPARE = 0  # read the unmodified system (e.g. copy intramolecular nonbonded terms)
+    PARAMETERS = 10  # change nonbonded parameters or add nonbonded forces
+    POTENTIALS = 20  # add ML or embedding potentials
+    INTERPOLATION = 30  # combine forces into collective variables
+    CLEANUP = 40  # remove the terms that other modifications have replaced
+
+
+class ModificationName(str):
+    """
+    Full name of a modification instance, ``"Name:group"``, with its parts as attributes.
+
+    It is a ``str``, so it can be used wherever a node name is expected, but it is the only
+    place where names are split or joined.
+    """
+
+    DEFAULT_GROUP = "default"
+
+    base: str
+    group: str
+
+    def __new__(cls, name: str, group: Optional[str] = None) -> "ModificationName":
+        """Build from ``"Name"``, ``"Name:group"`` or ``("Name", "group")``."""
+        if group is None:
+            base, _, group = str(name).partition(":")
+            group = group or cls.DEFAULT_GROUP
+        else:
+            base = str(name)
+        if not base or ":" in base or ":" in group:
+            raise ValueError(f"Invalid modification name '{name}': use 'Name' or 'Name:group'.")
+        obj = super().__new__(cls, f"{base}:{group}")
+        obj.base, obj.group = base, group
+        return obj
 
 
 class BaseModification(ABC):
@@ -14,15 +57,19 @@ class BaseModification(ABC):
 
     - A modification alters the base OpenMM system.
     - A modification can be independent or dependent on other modifications.
-    - If modification A implies B, add B to A's ``post_dependencies``
-      class-level attribute.
-    - If modification A requires B, add B to A's ``pre_dependencies``
-      class-level attribute.
-    - If modification A is incompatible with B being present in the graph,
-      add B to A's ``skip_dependencies`` class-level attribute.
-    - If multiple modifications imply B, B is applied only once.
-    - Modifications are applied in topologically sorted order based on
-      the dependency graph.
+    - If modification A requires B, and B must run before A, add B to A's
+      ``pre_dependencies`` class-level attribute.
+    - If modification A implies B, and B must run after A, add B to A's
+      ``post_dependencies`` class-level attribute.
+    - If B must not be applied to the same alchemical group when A is,
+      even if another modification requires it, add B to A's ``excludes``.
+      (``skip_dependencies`` is the old name and is still read.)
+    - Dependencies belong to the alchemical group of the modification that
+      requires them, and inherit its ``alchemical_atoms`` unless they are
+      given their own in ``modifications_kwargs``.
+    - If several modifications require B with the same atoms, B is applied once.
+    - Modifications are applied in topological order of the dependency
+      graph. Ties are broken by ``phase`` (see :class:`Phase`), then by name.
     - A modification must have a default key controlled by the class-level
       attribute ``NAME``.
     - A modication can also have a custom name by passing a string
@@ -43,9 +90,11 @@ class BaseModification(ABC):
     """
 
     NAME: str = NotImplemented
-    pre_dependencies: List[str] = None
-    post_dependencies: List[str] = None
-    skip_dependencies: List[str] = None
+    phase: Phase = Phase.PARAMETERS
+    pre_dependencies: Tuple[str, ...] = ()
+    post_dependencies: Tuple[str, ...] = ()
+    excludes: Tuple[str, ...] = ()
+    skip_dependencies: Tuple[str, ...] = ()  # old name of ``excludes``
 
     def __init__(self, modification_name: str = None):
         """
@@ -72,6 +121,9 @@ class BaseModification(ABC):
         super().__init_subclass__(**kwargs)
         if cls.NAME is NotImplemented:
             raise NotImplementedError(f"Modification {cls.__name__} must override 'NAME' class-level attribute.")
+        # Store dependency lists as tuples, so that no list is shared between classes (B26)
+        for attribute in ("pre_dependencies", "post_dependencies", "excludes", "skip_dependencies"):
+            setattr(cls, attribute, tuple(getattr(cls, attribute) or ()))
 
     @abstractmethod
     def apply(
@@ -90,68 +142,34 @@ class BaseModification(ABC):
         pass
 
     @classmethod
-    def add_pre_dependency(cls, name: str, beggining: bool = False) -> None:
-        """
-        Add a pre-dependency to the modification.
-
-        Parameters
-        ----------
-        name : str
-            Name of the modification to add as a pre-dependency.
-        beggining : bool, optional
-            Add the pre-dependency to the beginning of the list.
-        """
-        if beggining:
-            cls.pre_dependencies.insert(0, name)
+    def _edit_dependencies(cls, attribute: str, name: str, add: bool, beginning: bool = False) -> None:
+        current = tuple(getattr(cls, attribute))
+        if add:
+            setattr(cls, attribute, (name, *current) if beginning else (*current, name))
+        elif name in current:
+            setattr(cls, attribute, tuple(dep for dep in current if dep != name))
         else:
-            cls.pre_dependencies.append(name)
+            raise ValueError(f"{name} is not in the {attribute} of {cls.NAME}.")
+
+    @classmethod
+    def add_pre_dependency(cls, name: str, beggining: bool = False) -> None:
+        """Add a pre-dependency to this modification class (``beggining`` puts it first)."""
+        cls._edit_dependencies("pre_dependencies", name, add=True, beginning=beggining)
 
     @classmethod
     def remove_pre_dependency(cls, name: str) -> None:
-        """
-        Remove a pre-dependency from the modification.
-
-        Parameters
-        ----------
-        name : str
-            Name of the modification to remove as a pre-dependency.
-        """
-        if name in cls.pre_dependencies:
-            cls.pre_dependencies.remove(name)
-        else:
-            raise ValueError(f"{name} is not a pre-dependency of {cls.NAME}.")
+        """Remove a pre-dependency from this modification class."""
+        cls._edit_dependencies("pre_dependencies", name, add=False)
 
     @classmethod
     def add_post_dependency(cls, name: str, beggining: bool = False) -> None:
-        """
-        Add a post-dependency to the modification.
-
-        Parameters
-        ----------
-        name : str
-            Name of the modification to add as a post-dependency.
-        beggining : bool, optional
-            Add the post-dependency to the beginning of the list.
-        """
-        if beggining:
-            cls.post_dependencies.insert(0, name)
-        else:
-            cls.post_dependencies.append(name)
+        """Add a post-dependency to this modification class (``beggining`` puts it first)."""
+        cls._edit_dependencies("post_dependencies", name, add=True, beginning=beggining)
 
     @classmethod
     def remove_post_dependency(cls, name: str) -> None:
-        """
-        Remove a post-dependency from the modification.
-
-        Parameters
-        ----------
-        name : str
-            Name of the modification to remove as a post-dependency.
-        """
-        if name in cls.post_dependencies:
-            cls.post_dependencies.remove(name)
-        else:
-            raise ValueError(f"{name} is not a post-dependency of {cls.NAME}.")
+        """Remove a post-dependency from this modification class."""
+        cls._edit_dependencies("post_dependencies", name, add=False)
 
     @staticmethod
     def find_forces_by_group(system: _mm.System, group: str) -> List[_mm.Force]:
@@ -160,14 +178,14 @@ class BaseModification(ABC):
 
         Notes
         -----
-        Alchemical groups are defined by suffixes in the force names, e.g., ':region1'.
+        Alchemical groups are defined by suffixes in the force names, e.g. ``LJSoftCore:region1``.
 
         Parameters
         ----------
         system : openmm.System
             The OpenMM system to search.
         group : str
-            The alchemical group to match (e.g., ':region1').
+            The alchemical group to match, without the colon (e.g. ``'region1'``).
 
         Returns
         -------
