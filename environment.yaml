@@ -11,7 +11,8 @@ dependencies:
   - python=3.12
   - numpy
   - networkx
-  - openmm>=8.1
+  # OpenMM 8.5 is built against NumPy 2, which mace-torch (pip) installs (#17)
+  - openmm>=8.5
   - coloredlogs
   # Sire strategy, EMLE
   - sire
@@ -19,12 +20,16 @@ dependencies:
   - openff-toolkit
   - openff-interchange
   - ambertools
+  # packmol-memgen (ambertools) imports pkg_resources, which setuptools 82 removes
+  - setuptools<82
   # ML modifications
   - openmm-torch
   - openmm-ml
   - pytorch=*=*cuda*
   - torchani
   - nnpops
+  # Analysis (MBAR)
+  - pymbar
   - pip
   - pip:
     # Pinned: the default branch moves (2026-12-03)
