@@ -51,17 +51,21 @@ The options of each modification are the keyword arguments of its `apply` method
 
 ## λ as OpenMM global parameters
 
-`LJSoftCore`, `ChargeTransfer`, `MLInterpolation` and `MLCorrection` keep λ in an OpenMM global
+`LJSoftCore`, `ChargeScaling`, `ChargeTransfer`, `MLInterpolation` and `MLCorrection` keep λ in an OpenMM global
 parameter, so an existing Context can be moved to another λ with `context.setParameter(...)`:
 
 | Modification | Parameter |
 |---|---|
 | `LJSoftCore` | `lambda_sterics` |
-| `ChargeScaling` | `lambda_electrostatics`, only with `{"ChargeScaling": {"use_global_parameter": True}}` |
+| `ChargeScaling` | `lambda_electrostatics` (NonbondedForce parameter offsets) |
 | `ChargeTransfer` | `lambda_charge_transfer` |
 | `MLInterpolation`, `MLCorrection` | `lambda_interpolate` |
 
 For a named [group](groups.md), the name gets the suffix `_<group>`, for example
-`lambda_sterics_ligand`. `ChargeScaling` builds the scaled charges into the System by default: its
-parameter-offset form agrees to 1e-8 kJ/mol on the Reference platform, but OpenMM's CUDA platform
-gives energies that differ by about 4e-4 kJ/mol for the same charges.
+`lambda_sterics_ligand`. `CustomLJ` and `EMLEPotential` build their λ into the System.
+
+`{"ChargeScaling": {"use_global_parameter": False}}` writes the scaled charges into the System
+instead. The two forms agree exactly on the Reference platform. On CUDA, OpenMM's PME takes a
+different code path when parameter offsets exist, which shifts energies by about 4e-4 kJ/mol
+(double precision, 5,000 atoms); CUDA itself differs from the Reference platform by 1e-2 to
+6e-2 kJ/mol on the same system.

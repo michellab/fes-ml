@@ -43,7 +43,7 @@ class ChargeScalingModification(BaseModification):
 
     @property
     def lambda_parameter(self) -> Optional[str]:
-        """``lambda_electrostatics[_<group>]`` once applied with ``use_global_parameter=True``, else None."""
+        """``lambda_electrostatics[_<group>]`` once applied (None if applied with ``use_global_parameter=False``)."""
         return super().lambda_parameter if self._uses_parameter else None
 
     def apply(
@@ -51,7 +51,7 @@ class ChargeScalingModification(BaseModification):
         system: _mm.System,
         alchemical_atoms: List[int],
         lambda_value: float,
-        use_global_parameter: bool = False,
+        use_global_parameter: bool = True,
         *args,
         **kwargs,
     ) -> _mm.System:
@@ -68,11 +68,13 @@ class ChargeScalingModification(BaseModification):
             The value of the alchemical state parameter.
         alchemical_atoms : list of int
             The indices of the alchemical atoms in the System.
-        use_global_parameter : bool, optional
+        use_global_parameter : bool, optional, default=True
             Keep lambda in the global parameter ``lambda_electrostatics[_<group>]`` (NonbondedForce
-            particle-parameter offsets), so that ``Context.setParameter`` changes it (R3). Off by
-            default: the energies agree to 1e-8 kJ/mol on the Reference platform, but OpenMM's CUDA
-            offset path differs from scaled charges by ~4e-4 kJ/mol on a 2,500-atom PME box.
+            particle-parameter offsets), so that ``Context.setParameter`` changes it (R3). With False
+            the scaled charges are written into the System. The two agree exactly on the Reference
+            platform; on CUDA, OpenMM's PME takes a different code path when offsets exist, which
+            shifts energies by ~4e-4 kJ/mol (double) on a 5,000-atom box, 25-100x less than CUDA's
+            own difference from the Reference platform.
 
         Returns
         -------

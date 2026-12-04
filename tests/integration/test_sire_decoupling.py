@@ -13,9 +13,11 @@ from .helpers import alchemical_state, sire_base_system
 
 pytestmark = [pytest.mark.slow, pytest.mark.requires_sire]
 
-# Observed |fes-ml - reference| is ~1e-5 kJ/mol on totals of ~-5.7e4 kJ/mol (CUDA, double precision),
+# Observed |fes-ml - reference| is ~1e-5 kJ/mol on totals of ~-5.7e4 kJ/mol (CUDA, double precision) with
+# charges scaled in place, ~4e-4 kJ/mol with charges as parameter offsets (the default),
 # while changing any lambda by 0.05 moves the energy by ~1 kJ/mol.
-ABS_TOL = 1e-4  # kJ/mol
+ABS_TOL = 1e-3  # kJ/mol. ChargeScaling uses parameter offsets, for which OpenMM's CUDA PME differs by ~4e-4 kJ/mol
+# from scaled charges (Reference: exact); CUDA itself differs from Reference by 1e-2 to 6e-2 kJ/mol here.
 
 LAMBDAS = [
     (1.0, 1.0),
@@ -73,4 +75,32 @@ def test_reference_resolves_small_lambda_changes(in_tmp_path, benzene_water_file
     ref = oracle.decoupling_reference_pme(base, positions, box, ligand, 0.5, 0.5, energy_platform)
     for lq, llj in [(0.45, 0.5), (0.5, 0.45)]:
         shifted = oracle.decoupling_reference_pme(base, positions, box, ligand, lq, llj, energy_platform)
-        assert abs(shifted - ref) > 1000 * ABS_TOL
+        assert abs(shifted - ref) > 100 * ABS_TOL
+
+
+def test_shared_context_windows_match_reference(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme):
+    """R3: one System for every window; each window's parameters give that window's reference energy."""
+    from copy import deepcopy
+
+    from fes_ml import FES
+
+    top, crd, ligand = benzene_water_files
+    windows = [(1.0, 1.0), (1.0, 0.5), (1.0, 0.0), (0.5, 0.0), (0.0, 0.0)]
+    schedule = {"ChargeScaling": [q for q, _ in windows], "LJSoftCore": [lj for _, lj in windows]}
+    states = FES(restart=False).create_alchemical_states(
+        lambda_schedule=schedule,
+        alchemical_atoms=ligand,
+        top_file=top,
+        crd_file=crd,
+        dynamics_kwargs=deepcopy(dynamics_pme),
+        minimise_iterations=0,
+        shared_context=True,
+    )
+    positions = states[0].context.getState(getPositions=True).getPositions(asNumpy=True)
+    box = states[0].context.getState().getPeriodicBoxVectors()
+    base = sire_base_system(top, crd, dynamics_pme)
+
+    for state, (lambda_q, lambda_lj) in zip(states, windows):
+        energy = oracle.potential_energy(state.system, positions, energy_platform, box, state.parameters)
+        reference = oracle.decoupling_reference_pme(base, positions, box, ligand, lambda_q, lambda_lj, energy_platform)
+        assert energy == pytest.approx(reference, rel=0, abs=ABS_TOL), (lambda_q, lambda_lj)

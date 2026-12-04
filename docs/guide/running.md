@@ -30,6 +30,22 @@ np.save("U_kl_6.npy", np.asarray(U_kl))
 
 Every job still creates all the states, because each sample is evaluated in all of them.
 
+## One Context for all windows
+
+With `shared_context=True`, fes-ml builds one System and one OpenMM Context, and each window is a
+set of λ global-parameter values:
+
+```python
+fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=ligand,
+                             top_file="system.prm7", crd_file="system.rst7", shared_context=True)
+```
+
+The states are created once instead of once per window, and use the GPU memory of one Context;
+with ML potentials, one copy of the model. Each window still keeps its own coordinates and
+velocities: they are saved and restored when the Context switches window. Every λ that changes
+between windows must be a global parameter (see [λ schedules](schedules.md#as-openmm-global-parameters)),
+and `None` is not allowed in the schedule, since leaving a modification out changes the System.
+
 ## Checkpoints and restarts
 
 Every `checkpoint_frequency` iterations, `FES` writes `<output_prefix>.pickle` and the OpenMM state

@@ -20,7 +20,8 @@ pytestmark = [pytest.mark.slow, pytest.mark.requires_openff]
 
 FORCEFIELDS = ["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"]
 ETHANOL = list(range(9))
-ABS_TOL = 1e-4  # kJ/mol
+ABS_TOL = 1e-3  # kJ/mol. ChargeScaling uses parameter offsets, for which OpenMM's CUDA PME differs by ~4e-4 kJ/mol
+# from scaled charges (Reference: exact); CUDA itself differs from Reference by 1e-2 to 6e-2 kJ/mol here.
 
 
 def _mdconfig():
@@ -65,8 +66,14 @@ def _ethanol():
 
 
 def _nonbonded_charges(system):
+    """Charges in the NonbondedForce, including those held in parameter offsets (ChargeScaling)."""
     nb = oracle.nonbonded_force(system)
-    return np.array([nb.getParticleParameters(i)[0].value_in_unit(unit.elementary_charge) for i in range(nb.getNumParticles())])
+    charges = np.array([nb.getParticleParameters(i)[0].value_in_unit(unit.elementary_charge) for i in range(nb.getNumParticles())])
+    defaults = {nb.getGlobalParameterName(i): nb.getGlobalParameterDefaultValue(i) for i in range(nb.getNumGlobalParameters())}
+    for k in range(nb.getNumParticleParameterOffsets()):
+        parameter, index, charge_scale, _, _ = nb.getParticleParameterOffset(k)
+        charges[index] += defaults[parameter] * charge_scale
+    return charges
 
 
 @pytest.mark.parametrize(("lambda_q", "lambda_lj"), [(0.0, 0.5), (0.4, 0.7)])

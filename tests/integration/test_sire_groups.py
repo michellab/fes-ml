@@ -19,7 +19,8 @@ from .helpers import alchemical_state, sire_base_system
 pytestmark = [pytest.mark.slow, pytest.mark.requires_sire]
 
 WATER = [2412, 2413, 2414]
-ABS_TOL = 1e-4  # kJ/mol, as in test_sire_decoupling.py
+ABS_TOL = 1e-3  # kJ/mol. ChargeScaling uses parameter offsets, for which OpenMM's CUDA PME differs by ~4e-4 kJ/mol
+# from scaled charges (Reference: exact); CUDA itself differs from Reference by 1e-2 to 6e-2 kJ/mol here.
 
 
 def _groups(ligand):
