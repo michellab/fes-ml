@@ -27,6 +27,18 @@ def test_package_versions_match_the_installed_packages():
     assert "a-package-that-does-not-exist" not in versions
 
 
+def test_fes_ml_version_is_the_running_code(monkeypatch):
+    """An editable install keeps the metadata of the version it was installed at."""
+    import types
+
+    import fes_ml
+
+    monkeypatch.setitem(__import__("sys").modules, "sire", types.SimpleNamespace(__version__="2026.1.0"))
+    versions = provenance.package_versions(("fes-ml", "sire"))
+    assert versions["fes-ml"] == fes_ml.__version__
+    assert versions["sire"] == "2026.1.0"
+
+
 def test_nonbonded_summary_has_the_settings_that_change_energies():
     """The dispersion correction is recorded: recent Sire releases dropped it without a message."""
     force = mm.NonbondedForce()

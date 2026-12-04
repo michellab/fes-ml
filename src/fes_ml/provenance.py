@@ -13,6 +13,7 @@ import os
 import platform as _platform
 import socket
 import subprocess
+import sys
 from importlib import metadata
 from typing import Any, Dict, List, Optional
 
@@ -49,8 +50,18 @@ def package_versions(packages=PACKAGES) -> Dict[str, str]:
             versions[name] = metadata.version(name)
         except metadata.PackageNotFoundError:
             continue
-    # OpenMM from conda has no distribution metadata
+    # The running code, not the metadata of an older install of the same checkout
+    from . import __version__
+
+    if "fes-ml" in packages:
+        versions["fes-ml"] = __version__
+    # Conda builds of OpenMM and Sire have no distribution metadata
     versions.setdefault("openmm", _mm.version.full_version)
+    for name in ("sire",):
+        module = sys.modules.get(name)  # only if the run imported it: importing Sire is slow
+        version = getattr(module, "__version__", None)
+        if name in packages and name not in versions and version:
+            versions[name] = str(version)
     return versions
 
 

@@ -73,7 +73,8 @@ and to the checkpoint. A record has:
   fes-ml when it is installed from a checkout;
 - the host, the date, `CUDA_VISIBLE_DEVICES` and the Slurm job ID;
 - the platform of the window and its properties, for example the precision and the device;
-- the integrator: type, step size, temperature, friction and random seed;
+- the integrator: type, step size, temperature, friction and random seed. A seed of 0 means
+  that OpenMM chose a random seed, which it does not report;
 - the forces of the System, with the settings that change energies, for example the cutoff, the
   PME tolerance and the dispersion correction;
 - the lambda schedule, the alchemical atoms and the options of the modifications and the strategy.
