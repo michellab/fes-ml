@@ -4,8 +4,9 @@ import logging
 import math
 import os
 import warnings
+from contextlib import contextmanager
 from copy import deepcopy as _deepcopy
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 import openmm as _mm
 import openmm.unit as _unit
@@ -19,6 +20,10 @@ from .utils import is_number
 
 logger = logging.getLogger(__name__)
 
+
+# Reporters for one call: one list for every window, or a function of the window index that
+# gives the reporters of that window
+Reporters = Optional[Union[List[Any], Callable[[int], List[Any]]]]
 
 # Strategy used when create_alchemical_states gets no strategy_name
 DEFAULT_STRATEGY = "openff"
@@ -195,14 +200,25 @@ class FES:
         self._checkpoint().save(self.checkpoint_file)
         logger.info(f"Saved state to {self.checkpoint_file}")
 
-    @staticmethod
-    def _detach_reporters(alchemical_state: AlchemicalState, reporters: Optional[List[Any]]) -> None:
-        """Windows that share a Simulation must not keep each other's reporters."""
-        if alchemical_state.shared is None or not reporters:
-            return
-        for reporter in reporters:
-            if reporter in alchemical_state.simulation.reporters:
-                alchemical_state.simulation.reporters.remove(reporter)
+    @contextmanager
+    def _reporters_attached(self, alchemical_state: AlchemicalState, reporters: Reporters) -> Iterator[None]:
+        """Attach the reporters of a window to its Simulation, and remove them afterwards."""
+        if callable(reporters):
+            window = next((i for i, alc in enumerate(self.alchemical_states or []) if alc is alchemical_state), None)
+            if window is None:
+                raise ValueError("A reporters function needs a state from fes.alchemical_states.")
+            attached = list(reporters(window))
+        else:
+            attached = list(reporters or [])
+        simulation_reporters = alchemical_state.simulation.reporters
+        simulation_reporters.extend(attached)
+        try:
+            yield
+        finally:
+            # Other windows, and windows that share this Simulation, must not get these reporters
+            for reporter in attached:
+                if reporter in simulation_reporters:
+                    simulation_reporters.remove(reporter)
 
     def _create_shared_states(
         self,
@@ -563,7 +579,7 @@ class FES:
         nsteps: int,
         alchemical_state: AlchemicalState = None,
         window: int = None,
-        reporters: Optional[List[Any]] = None,
+        reporters: Reporters = None,
     ) -> AlchemicalState:
         """
         Equilibrate a single alchemical state.
@@ -576,8 +592,11 @@ class FES:
             Alchemical state to equilibrate.
         window : int
             Window index. alchemical_state takes precedence over window.
-        reporters : list of OpenMM reporters, optional, default=None
-            List of reporters to append to the simulation.
+        reporters : list of OpenMM reporters, or function, optional, default=None
+            Reporters for the simulation. A list goes to every window. A function gets the
+            window index and gives the reporters of that window, for example
+            ``lambda window: [DCDReporter(f"traj_{window}.dcd", 1000)]``. The reporters are
+            removed from the Simulation when the window finishes.
 
         Returns
         -------
@@ -594,15 +613,10 @@ class FES:
             raise TypeError("alchemical_state must be an AlchemicalState object.")
         alchemical_state.check_integrity()
 
-        # Append reporters to the simulation
-        if reporters is not None:
-            for reporter in reporters:
-                alchemical_state.simulation.reporters.append(reporter)
-
         logger.info(f"Equilibrating {alchemical_state}")
         alchemical_state.activate()
-        alchemical_state.simulation.step(nsteps)
-        self._detach_reporters(alchemical_state, reporters)
+        with self._reporters_attached(alchemical_state, reporters):
+            alchemical_state.simulation.step(nsteps)
 
         return alchemical_state
 
@@ -611,7 +625,7 @@ class FES:
         nsteps: int,
         alchemical_state: AlchemicalState = None,
         window: int = None,
-        reporters: Optional[List[Any]] = None,
+        reporters: Reporters = None,
     ) -> List[AlchemicalState]:
         """
         Equilibrate batch of alchemical states..
@@ -624,8 +638,11 @@ class FES:
             Window index.
         alchemical_state : AlchemicalState
             Alchemical state to equilibrate.
-        reporters : list of OpenMM reporters, optional, default=None
-            List of reporters to append to the simulation.
+        reporters : list of OpenMM reporters, or function, optional, default=None
+            Reporters for the simulation. A list goes to every window. A function gets the
+            window index and gives the reporters of that window, for example
+            ``lambda window: [DCDReporter(f"traj_{window}.dcd", 1000)]``. The reporters are
+            removed from the Simulation when the window finishes.
 
         Returns
         -------
@@ -649,7 +666,7 @@ class FES:
         nsteps: int,
         alchemical_state: AlchemicalState = None,
         window: int = None,
-        reporters: Optional[List[Any]] = None,
+        reporters: Reporters = None,
     ) -> List[List[float]]:
         """
         Run a simulation for a given alchemical state or window index.
@@ -664,8 +681,11 @@ class FES:
             Alchemical state to run the simulation.
         window : int
             Window index. alchemical_state takes precedence over window.
-        reporters : list of OpenMM reporters, optional, default=None
-            List of reporters to append to the simulation.
+        reporters : list of OpenMM reporters, or function, optional, default=None
+            Reporters for the simulation. A list goes to every window. A function gets the
+            window index and gives the reporters of that window, for example
+            ``lambda window: [DCDReporter(f"traj_{window}.dcd", 1000)]``. The reporters are
+            removed from the Simulation when the window finishes.
 
         Returns
         -------
@@ -695,35 +715,30 @@ class FES:
 
         kT = thermal_energy(alchemical_state)
 
-        # Append reporters to the simulation
-        if reporters is not None:
-            for reporter in reporters:
-                alchemical_state.simulation.reporters.append(reporter)
+        with self._reporters_attached(alchemical_state, reporters):
+            for iteration in range(self._iter, niterations):
+                logger.info(f"{alchemical_state} iteration {iteration + 1} / {niterations}")
 
-        for iteration in range(self._iter, niterations):
-            logger.info(f"{alchemical_state} iteration {iteration + 1} / {niterations}")
+                alchemical_state.simulation.step(nsteps)
+                self._positions = alchemical_state.context.getState(getPositions=True).getPositions()
+                self._pbc = alchemical_state.context.getState().getPeriodicBoxVectors()
 
-            alchemical_state.simulation.step(nsteps)
-            self._positions = alchemical_state.context.getState(getPositions=True).getPositions()
-            self._pbc = alchemical_state.context.getState().getPeriodicBoxVectors()
+                # Reduced potential of this configuration in every state
+                for alc_id, energy in enumerate(reduced_potentials(self.alchemical_states, self._positions, self._pbc, kT)):
+                    self._U_kl[alc_id].append(energy)
 
-            # Reduced potential of this configuration in every state
-            for alc_id, energy in enumerate(reduced_potentials(self.alchemical_states, self._positions, self._pbc, kT)):
-                self._U_kl[alc_id].append(energy)
+                # Save the checkpoint
+                if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
+                    self._iter = iteration + 1
+                    self._save_state()
+                    alchemical_state.simulation.saveState(f"{self.output_prefix}_openmm.chk")
 
-            # Save the checkpoint
-            if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
-                self._iter = iteration + 1
-                self._save_state()
-                alchemical_state.simulation.saveState(f"{self.output_prefix}_openmm.chk")
-
-        self._detach_reporters(alchemical_state, reporters)
         tmp_U_kl = _deepcopy(self._U_kl)
         self._U_kl = None
 
         return tmp_U_kl
 
-    def run_production_batch(self, niterations: int, nsteps: int, reporters: Optional[List[Any]] = None) -> List[List[List[float]]]:
+    def run_production_batch(self, niterations: int, nsteps: int, reporters: Reporters = None) -> List[List[List[float]]]:
         """
         Run simulations for all alchemical states.
 
@@ -733,8 +748,11 @@ class FES:
             Number of iterations to run the simulations.
         nsteps : int
             Number of steps per iteration.
-        reporters : list of OpenMM reporters, optional, default=None
-            List of reporters to append to the simulation.
+        reporters : list of OpenMM reporters, or function, optional, default=None
+            Reporters for the simulation. A list goes to every window. A function gets the
+            window index and gives the reporters of that window, for example
+            ``lambda window: [DCDReporter(f"traj_{window}.dcd", 1000)]``. The reporters are
+            removed from the Simulation when the window finishes.
 
         Returns
         -------

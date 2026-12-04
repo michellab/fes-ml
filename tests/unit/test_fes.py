@@ -275,3 +275,55 @@ def test_sire_files_without_strategy_name_ask_for_sire(tmp_path, monkeypatch, gi
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(
             lambda_schedule={"Toy": [1.0]}, alchemical_atoms=[0], **given
         )
+
+
+class _RecordingReporter:
+    """An OpenMM reporter that records the Simulation of each report."""
+
+    def __init__(self, interval=1):
+        self.interval = interval
+        self.simulations = []
+
+    def describeNextReport(self, simulation):
+        steps = self.interval - simulation.currentStep % self.interval
+        return {"steps": steps, "periodic": None, "include": []}
+
+    def report(self, simulation, state):
+        self.simulations.append(simulation)
+
+
+def test_reporters_function_gives_each_window_its_own_reporters(tmp_path, states):
+    """Issue #11: in a batch run, each window gets the reporters made for it."""
+    fes = _new_fes(tmp_path, states, checkpoint_frequency=0)
+    made = {}
+
+    def reporters(window):
+        made[window] = _RecordingReporter()
+        return [made[window]]
+
+    fes.equilibrate(4, reporters=reporters)
+    assert sorted(made) == [0, 1]
+    for window, reporter in made.items():
+        assert len(reporter.simulations) == 4
+        assert all(simulation is states[window].simulation for simulation in reporter.simulations)
+
+    fes.run_production_batch(niterations=2, nsteps=3, reporters=reporters)
+    for window, reporter in made.items():
+        assert len(reporter.simulations) == 6
+        assert all(simulation is states[window].simulation for simulation in reporter.simulations)
+
+
+def test_reporters_are_removed_when_a_window_finishes(tmp_path, states):
+    """A reporter list goes to each window in turn, and no Simulation keeps it."""
+    fes = _new_fes(tmp_path, states, checkpoint_frequency=0)
+    reporter = _RecordingReporter()
+    fes.run_production_batch(niterations=2, nsteps=3, reporters=[reporter])
+    assert [s is states[0].simulation for s in reporter.simulations] == [True] * 6 + [False] * 6
+    assert all(reporter not in state.simulation.reporters for state in states)
+
+
+def test_reporters_function_needs_a_state_of_the_fes(tmp_path, states, reference_platform):
+    fes = _new_fes(tmp_path, states)
+    other = toy_alchemical_state(harmonic_pair(K[0]), reference_platform, pair_positions(0.12), modifications={"Toy": 0}, temperature=T)
+    with pytest.raises(ValueError, match="reporters function"):
+        fes.equilibrate(2, alchemical_state=other, reporters=lambda window: [])
