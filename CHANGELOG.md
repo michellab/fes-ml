@@ -4,6 +4,17 @@ All notable changes to fes-ml are listed here.
 
 ## Unreleased
 
+### Added
+
+- `reporters` in `equilibrate`, `run_single_state` and `run_production_batch` can be a function.
+  It gets the window index and gives the reporters of that window, so each window can write its
+  own files.
+
+### Fixed
+
+- A batch run attached the same reporters to every window, and the Simulations kept them after
+  the window finished. Now each window removes its reporters when it finishes.
+
 ### Removed
 
 - The job that published releases to PyPI. fes-ml is not on PyPI yet. Install it from source.
