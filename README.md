@@ -25,8 +25,6 @@ extras (`pip install -e ".[openff,ml]"`); see [Installation](https://michellab.g
 ## Quick start
 
 ```python
-import numpy as np
-
 from fes_ml import FES, config_logger
 
 config_logger()
@@ -45,8 +43,13 @@ fes.create_alchemical_states(
 )
 fes.minimize(max_iterations=1000)
 fes.equilibrate(100_000)
-U_kln = fes.run_production_batch(1000, 1000)   # reduced potentials for MBAR
-np.save("U_kln.npy", np.asarray(U_kln))
+fes.run_production_batch(1000, 1000)   # writes benzene_water_window_<k>.h5
+```
+
+Then compute the free energy with MBAR:
+
+```bash
+fes-ml-analyse benzene_water_window_*.h5 --decorrelate
 ```
 
 More in the user guide:

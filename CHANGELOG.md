@@ -4,8 +4,20 @@ All notable changes to fes-ml are listed here.
 
 ## Unreleased
 
+### Upgrading
+
+- Install h5py, which is now a core dependency (`conda env update -f environment.yaml`, or
+  `pip install h5py`).
+
 ### Added
 
+- Window output files. Each window writes `<output_prefix>_window_<k>.h5`, with its reduced
+  potentials, temperature, state labels, lambda schedule and provenance. fes-ml adds a sample at
+  each iteration, and a restart continues the file from the checkpoint.
+  `FES(write_window_files=False)` turns them off.
+- `fes_ml.analysis` and the `fes-ml-analyse` command. They read the window files, check that the
+  windows belong to one run, and compute the free energies with MBAR. They also read the `.npy`
+  files of earlier versions.
 - Provenance records. Each time a window starts or restarts, `FES` adds a record to
   `<output_prefix>_provenance.json` and to the checkpoint. A record has the package versions, the
   host, the platform and its precision, the integrator and its seed, the force settings of the
@@ -27,6 +39,7 @@ All notable changes to fes-ml are listed here.
 
 ### Removed
 
+- `agg_output.py`, `analysis.py` and `extract.py` in the examples. Use `fes-ml-analyse`.
 - The job that published releases to PyPI. fes-ml is not on PyPI yet. Install it from source.
 - `utils/prepare_ligand.py`, an old BioSimSpace script that fes-ml does not use.
 - The `data` folder. The two benzene files that the tests use are now in `tests/test_data`.

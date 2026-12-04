@@ -29,7 +29,11 @@ dependencies = [
   "openmm>=8.1",
   "numpy",
   "networkx",
+  "h5py",
 ]
+
+[project.scripts]
+fes-ml-analyse = "fes_ml.analysis:main"
 
 [project.readme]
 file = "README.md"

@@ -11,6 +11,7 @@ FEATURES: Dict[str, Tuple[Tuple[str, ...], str]] = {
     "ml": (("openmmml", "openmmtorch", "torch"), "ml"),
     "emle": (("emle", "sire"), "emle"),
     "viz": (("matplotlib",), "viz"),
+    "analysis": (("pymbar", "pymbar.timeseries"), "analysis"),
 }
 
 _HINT = "Install it with conda (for example `conda env update -f environment.yaml`), or `pip install fes-ml[{extra}]` where pip packages exist."

@@ -17,15 +17,16 @@ U_kln = fes.run_production_batch(niterations=1000, nsteps=1000)
 - `equilibrate(nsteps, window=None)` runs `nsteps` of dynamics on every state, or one window.
 - `run_production_batch(niterations, nsteps)` samples every state in turn. After each block of
   `nsteps` it evaluates the configuration in **every** state, so `U_kln[k][l][n]` is the reduced
-  potential (energy / kT) of sample *n* from state *k* evaluated in state *l*, ready for MBAR.
+  potential (energy / kT) of sample *n* from state *k* evaluated in state *l*.
+- Each window also writes its samples to `<output_prefix>_window_<k>.h5`. See
+  [Output files and analysis](analysis.md) to get the free energy with MBAR.
 
 ## One window per job
 
 To spread the windows over several jobs or GPUs, run one window in each:
 
 ```python
-U_kl = fes.run_single_state(niterations=1000, nsteps=1000, window=6)
-np.save("U_kl_6.npy", np.asarray(U_kl))
+fes.run_single_state(niterations=1000, nsteps=1000, window=6)  # writes <output_prefix>_window_6.h5
 ```
 
 Every job still creates all the states, because each sample is evaluated in all of them.

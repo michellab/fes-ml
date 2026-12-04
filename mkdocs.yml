@@ -15,12 +15,14 @@ nav:
   - User guide:
       - λ schedules and modifications: guide/schedules.md
       - Running simulations: guide/running.md
+      - Output files and analysis: guide/analysis.md
       - Creation strategies: guide/strategies.md
       - Groups and dependencies: guide/groups.md
       - Writing a modification: guide/extending.md
       - Logging: guide/logging.md
   - API reference:
       - FES and sampling: api/fes.md
+      - Output and analysis: api/analysis.md
       - Alchemist and states: api/alchemical.md
       - Modifications: api/modifications.md
       - Creation strategies: api/strategies.md
