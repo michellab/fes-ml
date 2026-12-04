@@ -11,6 +11,10 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- Protocol files: a complete run in one YAML file. `fes-ml validate` checks a file and reports
+  every problem with its place. `fes-ml run` runs all windows or some of them, each in its own
+  directory, and writes `resolved.yaml` with every default. `fes-ml analyse` runs MBAR on the
+  windows. The Python API does not change. See `examples/protocol/benzene_hydration.yaml`.
 - Window output files. Each window writes `<output_prefix>_window_<k>.h5`, with its reduced
   potentials, temperature, state labels, lambda schedule and provenance. fes-ml adds a sample at
   each iteration, and a restart continues the file from the checkpoint.

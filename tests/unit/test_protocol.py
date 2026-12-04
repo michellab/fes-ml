@@ -1,0 +1,266 @@
+"""Unit tests for protocol files (fes_ml.protocol) and the fes-ml command (fes_ml.cli)."""
+
+import json
+import os
+
+import numpy as np
+import openmm.unit as unit
+import pytest
+import yaml
+
+from fes_ml import FES, cli, protocol
+
+from .toy_systems import harmonic_pair, pair_positions, toy_alchemical_state
+
+SIRE = {
+    "name": "benzene",
+    "system": {"strategy": "sire", "topology": "inputs/system.prm7", "coordinates": "inputs/system.rst7"},
+    "alchemical_groups": {"ligand": {"atoms": "0-11"}},
+    "modifications": {"LJSoftCore:ligand": {"include_attraction": True}},
+    "lambda_schedule": {"windows": 3, "LJSoftCore:ligand": [1.0, 0.5, 0.0], "ChargeScaling:ligand": [1.0, 0.0, 0.0]},
+    "dynamics": {
+        "temperature": "300 K",
+        "pressure": "1 atm",
+        "timestep": "2 fs",
+        "nonbonded": {"cutoff": "12 A", "dispersion_correction": True},
+    },
+    "sampling": {"production": {"iterations": 4, "steps_per_iteration": 3}},
+}
+
+OPENFF = {
+    "system": {"ligand": {"smiles": "c1ccccc1"}, "solvent": {"smiles": "O", "count": 500}},
+    "alchemical_groups": {"default": {"atoms": [0, 1, 2]}},
+    "lambda_schedule": {"LJSoftCore": [1.0, 0.0]},
+    "dynamics": {"temperature": "298.15 K"},
+    "sampling": {"production": {"iterations": 2, "steps_per_iteration": 2}},
+}
+
+
+def _with(base, path, value):
+    """A copy of ``base`` with the key at ``path`` (dotted) set to ``value``, or removed if value is ...."""
+    data = json.loads(json.dumps(base))
+    *parents, last = path.split(".")
+    node = data
+    for key in parents:
+        node = node.setdefault(key, {})
+    if value is ...:
+        node.pop(last)
+    else:
+        node[last] = value
+    return data
+
+
+def _problems(data):
+    with pytest.raises(protocol.ProtocolError) as error:
+        protocol.check(data)
+    return str(error.value)
+
+
+def test_defaults_are_filled_in():
+    data = protocol.check(OPENFF).data
+    assert data["system"]["strategy"] == "openff"
+    assert data["dynamics"]["timestep"] == "1 fs"
+    assert data["dynamics"]["nonbonded"] == {"method": "pme", "cutoff": "10 A", "dispersion_correction": None}
+    assert data["checkpoint"] == {"every": 10, "restart": True}
+    assert data["execution"]["windows"] == "all"
+
+
+def test_sire_protocol_gives_the_sire_arguments(tmp_path):
+    proto = protocol.check(SIRE, path=str(tmp_path / "protocol.yaml"))
+    kwargs = proto.create_kwargs()
+    assert kwargs["strategy_name"] == "sire"
+    assert kwargs["top_file"] == str(tmp_path / "inputs" / "system.prm7")
+    assert kwargs["alchemical_atoms"] == {"ligand": list(range(12))}
+    assert kwargs["lambda_schedule"] == {"LJSoftCore:ligand": [1.0, 0.5, 0.0], "ChargeScaling:ligand": [1.0, 0.0, 0.0]}
+    assert kwargs["modifications_kwargs"] == {"LJSoftCore:ligand": {"include_attraction": True}}
+    assert kwargs["dynamics_kwargs"] == {
+        "timestep": "2fs",
+        "temperature": "300K",
+        "integrator": "langevin_middle",
+        "constraint": "h_bonds",
+        "cutoff_type": "PME",
+        "cutoff": "12A",
+        "pressure": "1atm",
+        "map": {"use_dispersion_correction": True},
+    }
+    integrator = kwargs["integrator"]
+    assert integrator.getTemperature().value_in_unit(unit.kelvin) == pytest.approx(300.0)
+    assert integrator.getStepSize().value_in_unit(unit.femtosecond) == pytest.approx(2.0)
+    assert integrator.getFriction().value_in_unit(unit.picosecond**-1) == pytest.approx(1.0)
+
+
+def test_openff_protocol_gives_the_openff_arguments():
+    pytest.importorskip("openff.units")
+    kwargs = protocol.check(OPENFF).create_kwargs()
+    assert kwargs["strategy_name"] == "openff"
+    assert kwargs["alchemical_atoms"] == [0, 1, 2]  # one group named default: a plain list
+    assert (kwargs["smiles_ligand"], kwargs["smiles_solvent"]) == ("c1ccccc1", "O")
+    assert kwargs["packmol_kwargs"] == {"number_of_copies": {"solvent": 500}}
+    assert kwargs["pressure"] is None
+    config = kwargs["mdconfig_dict"]
+    assert config["coul_method"] == "pme" and config["constraints"] == "h-bonds"
+    assert config["vdw_cutoff"].m_as("angstrom") == pytest.approx(10.0)
+    assert config["switching_distance"].m_as("angstrom") == pytest.approx(9.0)
+
+
+def test_options_go_to_the_strategy():
+    data = _with(SIRE, "system.options", {"minimise_iterations": 0, "keep_tmp_files": False})
+    kwargs = protocol.check(data).create_kwargs()
+    assert kwargs["minimise_iterations"] == 0 and kwargs["keep_tmp_files"] is False
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        ("dynamics.temprature", "300 K", "dynamics.temprature: unknown key. Did you mean 'temperature'?"),
+        ("dynamics.temperature", ..., "dynamics.temperature: required."),
+        ("dynamics.temperature", "300", "dynamics.temperature: '300' is not a temperature with a unit"),
+        ("dynamics.timestep", "2 s", "has the unit 's'"),
+        ("lambda_schedule.windows", 4, "lambda_schedule.windows: is 4, but the rows have [3] values."),
+        ("lambda_schedule.ChargeScaling:ligand", [1.0, 0.0], "the rows have different lengths [2, 3]"),
+        ("lambda_schedule.LJSoftCore:protein", [1.0, 0.5, 0.0], "the group 'protein' is not in alchemical_groups"),
+        ("lambda_schedule.preset", "decouple-freesolv", "lambda schedule presets are not supported yet"),
+        ("sampling.production.method", "hremd", "'hremd' is not supported yet"),
+        ("sampling.seed", 1, "random seeds are not supported yet"),
+        ("alchemical_groups.ligand", {"selection": "resname LIG"}, "selections are not supported yet"),
+        ("alchemical_groups.ligand", {"atoms": "11-0"}, "the range '11-0' goes down"),
+        ("system.ligand", {"smiles": "C"}, "system.ligand: used only by the openff strategy."),
+        ("system.strategy", "gromacs", "'gromacs' is not a strategy"),
+        ("execution.windows", [0, 3], "the schedule has windows 0 to 2"),
+        ("name", "my run", "name: use letters, digits"),
+    ],
+)
+def test_problems_are_reported_with_their_place(path, value, message):
+    assert message in _problems(_with(SIRE, path, value))
+
+
+def test_openff_refuses_settings_it_cannot_apply():
+    data = _with(_with(OPENFF, "dynamics.platform", "CUDA"), "dynamics.nonbonded.dispersion_correction", True)
+    problems = _problems(data)
+    assert "dynamics.platform" in problems and "dispersion_correction" in problems
+
+
+def test_all_problems_are_reported_at_once():
+    data = _with(_with(_with(SIRE, "dynamics.temprature", "1 K"), "sampling.production.iterations", 0), "checkpoint.every", -1)
+    assert "3 problem(s)" in _problems(data)
+
+
+def test_atom_ranges():
+    assert protocol._atoms("0-3, 7, 10-11", "x") == [0, 1, 2, 3, 7, 10, 11]
+    with pytest.raises(protocol.ProtocolError, match="more than once"):
+        protocol._atoms("0-3, 2", "x")
+
+
+def test_newer_schema_is_refused():
+    with pytest.raises(protocol.ProtocolError, match="version 1, not 2"):
+        protocol.check(_with(SIRE, "schema_version", 2))
+
+
+def test_the_resolved_protocol_reads_back_the_same(tmp_path):
+    proto = protocol.check(SIRE)
+    path = tmp_path / "resolved.yaml"
+    path.write_text(proto.to_yaml())
+    assert protocol.load(str(path)).data == proto.data
+
+
+# ------------------------------------------------------------------------------------------
+# Running, with toy states in place of a strategy
+# ------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def toy_run(tmp_path, monkeypatch, reference_platform):
+    """A protocol whose states are toy harmonic pairs, and a log of the steps each state runs."""
+    springs = [1000.0, 2000.0, 3000.0]
+    states = [
+        toy_alchemical_state(harmonic_pair(k), reference_platform, pair_positions(0.12), modifications={"Toy": i}, temperature=300.0)
+        for i, k in enumerate(springs)
+    ]
+    steps = {i: 0 for i in range(3)}
+    for i, state in enumerate(states):
+        original = state.simulation.step
+
+        def step(n, i=i, original=original):
+            steps[i] += n
+            original(n)
+
+        state.simulation.step = step
+    created = []
+
+    def create(self, **kwargs):
+        created.append(kwargs)
+        self.alchemical_states = states
+        self._lambda_schedule = kwargs["lambda_schedule"]
+        return states
+
+    monkeypatch.setattr(FES, "create_alchemical_states", create)
+    data = _with(_with(SIRE, "output", {"directory": "results"}), "sampling.minimisation.max_iterations", 5)
+    data = _with(data, "checkpoint.every", 2)
+    path = tmp_path / "protocol.yaml"
+    path.write_text(yaml.safe_dump(data))
+    return protocol.load(str(path)), steps, created
+
+
+def test_run_writes_each_window_to_its_own_directory(toy_run):
+    pytest.importorskip("pymbar")
+    proto, steps, created = toy_run
+    result = protocol.run(proto)
+
+    assert len(created) == 1  # the states are created once
+    for window in range(3):
+        files = sorted(os.listdir(proto.window_dir(window)))
+        assert f"benzene_window_{window}.h5" in files and "benzene.pickle" in files
+    assert steps == {0: 12, 1: 12, 2: 12}  # 4 iterations of 3 steps, no equilibration
+    assert len(proto.window_files()) == 3
+    with open(os.path.join(proto.output_dir, "result.json")) as handle:
+        assert json.load(handle)["free_energy_kj_mol"] == pytest.approx(result.free_energy())
+    resolved = protocol.load(os.path.join(proto.output_dir, "resolved.yaml"))
+    assert resolved.data == proto.data
+
+
+def test_rerun_skips_complete_windows_and_finishes_the_others(toy_run):
+    proto, steps, _ = toy_run
+    protocol.run(proto, windows=[0], analyse=False)
+    assert steps == {0: 12, 1: 0, 2: 0}
+    protocol.run(proto, windows=[0, 1], analyse=False)
+    assert steps == {0: 12, 1: 12, 2: 0}
+    assert not os.path.exists(os.path.join(proto.output_dir, "result.json"))
+
+
+def test_run_restarts_a_window_from_its_checkpoint(toy_run):
+    proto, steps, _ = toy_run
+    from fes_ml import output
+
+    protocol.run(proto, windows=[1], analyse=False)
+    first = output.read_window(output.window_file(proto.window_prefix(1), 1)).u_kn
+    # Make the window look as if it stopped after the checkpoint at iteration 2
+    import h5py
+
+    with h5py.File(output.window_file(proto.window_prefix(1), 1), "a") as handle:
+        handle["reduced_potentials"].resize(3, axis=1)
+    fes = FES(output_prefix=proto.window_prefix(1), restart=True)
+    fes._U_kl, fes._iter = [list(row[:2]) for row in first], 2
+    fes._save_state()
+
+    protocol.run(proto, windows=[1], analyse=False)
+    again = output.read_window(output.window_file(proto.window_prefix(1), 1)).u_kn
+    assert steps[1] == 12 + 6  # two more iterations, no minimisation again
+    np.testing.assert_array_equal(again[:, :2], first[:, :2])
+    assert again.shape == (3, 4)
+
+
+def test_command_validates_and_runs(toy_run, capsys):
+    proto, steps, _ = toy_run
+    assert cli.main(["validate", proto.path]) == 0
+    assert "is valid" in capsys.readouterr().out
+    assert cli.main(["validate", proto.path, "--resolved"]) == 0
+    assert yaml.safe_load(capsys.readouterr().out) == proto.data
+    assert cli.main(["run", proto.path, "--window", "2", "--no-analysis"]) == 0
+    assert steps == {0: 0, 1: 0, 2: 12}
+
+
+def test_command_reports_problems(tmp_path, capsys):
+    path = tmp_path / "bad.yaml"
+    path.write_text(yaml.safe_dump(_with(SIRE, "dynamics.temprature", "1 K")))
+    assert cli.main(["validate", str(path)]) == 2
+    assert "Did you mean 'temperature'?" in capsys.readouterr().err

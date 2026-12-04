@@ -33,6 +33,7 @@ dependencies = [
 ]
 
 [project.scripts]
+fes-ml = "fes_ml.cli:main"
 fes-ml-analyse = "fes_ml.analysis:main"
 
 [project.readme]
@@ -50,6 +51,7 @@ ml = ["openmm-ml", "openmm-torch", "torch", "torchani"]
 emle = ["emle-engine", "sire"]
 viz = ["matplotlib"]
 analysis = ["pymbar"]
+protocol = ["pyyaml"]
 tests = ["pytest", "pytest-cov"]
 dev = ["pytest", "pytest-cov", "ruff", "mypy", "pre-commit"]
 docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
