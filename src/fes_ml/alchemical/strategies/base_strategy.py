@@ -164,6 +164,16 @@ class AlchemicalStateCreationStrategy(ABC):
         keep_tmp_files : bool
             Keep ``base.work_dir`` (a directory given by the caller is always kept).
         """
+        integrator = base.integrator if integrator is None else integrator
+        if not isinstance(integrator, _mm.Integrator):
+            raise TypeError("integrator must be an OpenMM Integrator.")
+        if not (hasattr(integrator, "getTemperature") or hasattr(integrator, "temperature")):
+            # The reduced potentials need kT. Sire gives a VerletIntegrator when dynamics_kwargs has no temperature.
+            raise ValueError(
+                f"fes-ml samples at constant temperature, but the {type(integrator).__name__} has no temperature. "
+                "Use an integrator with a thermostat: pass integrator=..., or with the Sire strategy add "
+                "'temperature' (for example '298.15K') to dynamics_kwargs."
+            )
         groups = normalise_alchemical_groups(base.alchemical_atoms)
         all_atoms = all_alchemical_atoms(groups)
         if remove_constraints:
@@ -178,9 +188,6 @@ class AlchemicalStateCreationStrategy(ABC):
             for name, lever in modification.lambda_levers.items():
                 levers.setdefault(name, []).append(lever)
 
-        integrator = base.integrator if integrator is None else integrator
-        if not isinstance(integrator, _mm.Integrator):
-            raise TypeError("integrator must be an OpenMM Integrator.")
         integrator = deepcopy(integrator)
         simulation_topology = base.topology if base.simulation_topology is None else base.simulation_topology
         simulation = _app.Simulation(simulation_topology, base.system, integrator, base.platform)

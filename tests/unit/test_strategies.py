@@ -90,3 +90,16 @@ def test_planned_modifications_get_only_the_inputs_they_declare(monkeypatch):
     assert kwargs["Wants:b"] == {"opt": 1, "topology": "topology-b", "mols": "mols-b"}
     assert "Plain:a" not in kwargs and "Plain" not in kwargs
     assert sorted(calls) == [("mols", "a"), ("mols", "b"), ("topology", "a"), ("topology", "b")]
+
+
+def test_integrator_without_temperature_is_rejected_before_the_modifications(monkeypatch):
+    """Sire gives a VerletIntegrator when dynamics_kwargs has no temperature. The reduced potentials need kT."""
+    import openmm as mm
+
+    class Base:
+        integrator = mm.VerletIntegrator(0.001)
+        alchemical_atoms = [0]
+
+    monkeypatch.setattr(Strategy, "_run_alchemist", lambda *a, **k: pytest.fail("the modifications must not run"))
+    with pytest.raises(ValueError, match="'temperature'"):
+        Strategy._finish_state(None, Base(), {"Toy": 1.0}, None, remove_constraints=False, integrator=None, keep_tmp_files=True)

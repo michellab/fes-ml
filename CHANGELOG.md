@@ -18,6 +18,10 @@ All notable changes to fes-ml are listed here.
 
 ### Fixed
 
+- A state with an integrator that has no temperature failed late with an unclear error, for
+  example `TypeError` from `setVelocitiesToTemperature`. This happened with the Sire strategy when
+  `dynamics_kwargs` had no `temperature`, because Sire then uses a VerletIntegrator. Now the
+  strategy gives a `ValueError` before it applies the modifications.
 - A batch run attached the same reporters to every window, and the Simulations kept them after
   the window finished. Now each window removes its reporters when it finishes.
 
