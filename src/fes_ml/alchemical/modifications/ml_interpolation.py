@@ -5,7 +5,7 @@ from typing import List
 
 import openmm as _mm
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .intramolecular import (IntraMolecularBondedRemovalModification,
                              IntraMolecularNonBondedExceptionsModification)
 from .ml_base_modification import MLBaseModification
@@ -39,6 +39,8 @@ class MLInterpolationModification(MLBaseModification, BaseModification):
     """Class to add a CustomCVForce to interpolate between ML and MM forces."""
 
     NAME = "MLInterpolation"
+    phase = Phase.INTERPOLATION
+    requires_lambda = True
     pre_dependencies = [MLPotentialModification.NAME]
     post_dependencies: List[str] = [
         IntraMolecularBondedRemovalModification.NAME,
@@ -78,7 +80,10 @@ class MLInterpolationModification(MLBaseModification, BaseModification):
         This code is heavily inspired on https://github.com/openmm/openmm-ml/blob/main/openmmml/mlpotential.py#L190-L351.
         """
         # Create the CustomCVForce
-        cv, mm_vars, ml_vars, _, ml_forces = self.create_cv(system, alchemical_atoms, lambda_value, *args, **kwargs)
+        lam = self.lambda_parameter_name
+        cv, mm_vars, ml_vars, _, ml_forces = self.create_cv(
+            system, alchemical_atoms, lambda_value, lam, *args, ml_force_names=self.ml_force_names, **kwargs
+        )
 
         # Remove ML forces from the system
         forces_to_remove = sorted([force_id for force_id, _ in ml_forces], reverse=True)
@@ -88,7 +93,7 @@ class MLInterpolationModification(MLBaseModification, BaseModification):
         # Set the energy function
         ml_sum = "+".join(ml_vars) if len(ml_vars) > 0 else "0"
         mm_sum = "+".join(mm_vars) if len(mm_vars) > 0 else "0"
-        ml_interpolation_function = f"lambda_interpolate*({ml_sum}) + (1-lambda_interpolate)*({mm_sum})"
+        ml_interpolation_function = f"{lam}*({ml_sum}) + (1-{lam})*({mm_sum})"
         cv.setEnergyFunction(ml_interpolation_function)
         system.addForce(cv)
         cv.setName(self.modification_name)

@@ -3,6 +3,7 @@
 import logging
 import os
 import pickle
+import warnings
 from copy import deepcopy as _deepcopy
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -156,7 +157,7 @@ class FES:
     def create_alchemical_states(
         self,
         lambda_schedule: Dict[str, List[Union[float, None]]],
-        alchemical_atoms: List[int] = None,
+        alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         strategy_name: str = "sire",
         *args,
@@ -169,8 +170,9 @@ class FES:
         ----------
         lambda_schedule : dict
             Dictionary with the λ values for the alchemical states.
-        alchemical_atoms : list
-            List of atom indices to be alchemically modified.
+        alchemical_atoms : list of int or dict of str to list of int
+            Atom indices to be alchemically modified, or a dictionary mapping alchemical
+            group names (the ``group`` in ``"Name:group"`` schedule keys) to atom indices.
         modifications_kwargs : dict
             A dictionary of keyword arguments for the modifications.
             It is structured as follows:
@@ -191,6 +193,20 @@ class FES:
         alchemical_states : list of AlchemicalState
             List of alchemical states.
         """
+        if args:
+            # They would be passed positionally after keyword arguments ("multiple values", B28)
+            raise TypeError("create_alchemical_states takes keyword arguments only after strategy_name.")
+        if "emle_kwargs" in kwargs:
+            # Removed in an earlier release, after which it was silently ignored (B35)
+            warnings.warn(
+                "'emle_kwargs' is deprecated: pass modifications_kwargs={'EMLEPotential': {...}} instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            modifications_kwargs = _deepcopy(modifications_kwargs) or {}
+            emle = kwargs.pop("emle_kwargs") or {}
+            modifications_kwargs["EMLEPotential"] = {**emle, **modifications_kwargs.get("EMLEPotential", {})}
+
         # Store the arguments and keyword arguments to recreate the alchemical states
         # when the object is deserialized
         self._create_alchemical_states_args = args

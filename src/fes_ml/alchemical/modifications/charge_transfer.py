@@ -6,7 +6,7 @@ import openmm.unit as _unit
 from openff.toolkit.topology import Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 
-from .base_modification import BaseModification, BaseModificationFactory, copy_nonbonded_exclusions
+from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,8 @@ class ChargeTransferModification(BaseModification):
     """Class to create a charge transfer potential based on a CustomNonbondedForce."""
 
     NAME = "ChargeTransfer"
+    phase = Phase.PARAMETERS
+    requires_lambda = True
 
     pre_dependencies: List[str] = []
     post_dependencies: List[str] = []
@@ -131,7 +133,12 @@ class ChargeTransferModification(BaseModification):
 
         # Create a CustomNonbondedForce to compute the CT
         charge_transfer_force = _mm.CustomNonbondedForce(energy_function)
-        charge_transfer_force.setNonbondedMethod(2)  # CutoffPeriodic
+        charge_transfer_force.setName(self.modification_name)
+        # Short-ranged: keep the cutoff, periodic only if the system is (B23: vacuum failed)
+        if system.usesPeriodicBoundaryConditions():
+            charge_transfer_force.setNonbondedMethod(_mm.CustomNonbondedForce.CutoffPeriodic)
+        else:
+            charge_transfer_force.setNonbondedMethod(_mm.CustomNonbondedForce.CutoffNonPeriodic)
         charge_transfer_force.setCutoffDistance(0.6 * _unit.nanometer)
         charge_transfer_force.setUseSwitchingFunction(True)
         charge_transfer_force.setSwitchingDistance(0.5 * _unit.nanometer)
@@ -150,8 +157,7 @@ class ChargeTransferModification(BaseModification):
         # Get atom types
         # atom_types = [val.id for mol in labels for _, val in mol["vdW"].items()]
 
-        # Get donor/acceptor flags
-        is_donor, is_acceptor = ChargeTransferModification.get_is_donor_acceptor(topology_off, alchemical_atoms)
+        # Donor/acceptor flags (get_is_donor_acceptor) are not used: the energy has donor_acceptor = 1 (B23)
 
         # CT force field
         ct_force_field = _ForceField(ct_offxml)

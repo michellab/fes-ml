@@ -145,3 +145,33 @@ def test_set_velocities_window_zero_only_touches_window_zero(states, tmp_path):
 
 def test_set_velocities_accepts_int_temperature(states, tmp_path):
     _new_fes(tmp_path, states).set_velocities(300)
+
+
+def test_emle_kwargs_is_passed_to_emle_with_a_deprecation_warning(tmp_path, states, monkeypatch):
+    """B35: ``emle_kwargs`` (documented in the README) was silently ignored."""
+    calls = []
+
+    def fake_create(strategy_name="sire", *args, **kwargs):
+        calls.append(kwargs)
+        return states[0]
+
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    given = {"EMLEPotential": {"device": "cpu"}}
+
+    with pytest.warns(DeprecationWarning, match="emle_kwargs"):
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(
+            lambda_schedule={"Toy": [1.0]},
+            alchemical_atoms=[0],
+            modifications_kwargs=given,
+            emle_kwargs={"method": "mechanical", "device": "cuda"},
+        )
+
+    assert calls[0]["modifications_kwargs"]["EMLEPotential"] == {"method": "mechanical", "device": "cpu"}  # explicit kwargs win
+    assert "emle_kwargs" not in calls[0]
+    assert given == {"EMLEPotential": {"device": "cpu"}}  # caller's dictionary unchanged
+
+
+def test_extra_positional_arguments_are_rejected(tmp_path):
+    """B28: positional extras were passed after keyword arguments ("multiple values")."""
+    with pytest.raises(TypeError, match="keyword arguments only"):
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states({"Toy": [1.0]}, [0], None, "sire", "extra")

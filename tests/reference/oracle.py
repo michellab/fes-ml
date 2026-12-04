@@ -206,16 +206,44 @@ def decoupling_reference_nocutoff(
     The first term is the unmodified system with no L-E interactions at all,
     which is exactly the fully decoupled state.
     """
+    return decoupling_reference_groups_nocutoff(base_system, positions, {"L": (region, lambda_q, lambda_lj)}, platform)
+
+
+def decoupling_reference_groups_nocutoff(
+    base_system: mm.System, positions, groups: Dict[str, Tuple[Sequence[int], float, float]], platform
+) -> float:
+    """
+    Reference energy with several decoupled groups ``{name: (atoms, lambda_q, lambda_lj)}``, no cutoff.
+
+    Each group is moved far from everything else (group k by k * 1e5 nm), which removes every
+    interaction that involves two different groups or a group and the environment. Those are added back:
+
+    - group g and the environment: lambda_q_g * Coulomb, softcore LJ at lambda_lj_g;
+    - groups g and h: lambda_q_g * lambda_q_h * Coulomb, softcore LJ at lambda_lj_g * lambda_lj_h.
+    """
     nb = nonbonded_force(base_system)
-    assert nb.getNonbondedMethod() == mm.NonbondedForce.NoCutoff, "use decoupling_reference_pme for periodic systems"
-    assert_no_cross_exceptions(base_system, region)
-    region = list(region)
-    environment = [i for i in range(base_system.getNumParticles()) if i not in set(region)]
+    assert nb.getNonbondedMethod() == mm.NonbondedForce.NoCutoff, "use decoupling_reference_groups_pme for periodic systems"
+    names = list(groups)
+    in_groups = {atom for atoms, _, _ in groups.values() for atom in atoms}
+    environment = [i for i in range(base_system.getNumParticles()) if i not in in_groups]
+    for atoms, _, _ in groups.values():
+        assert_no_cross_exceptions(base_system, atoms)
     xyz = as_array(positions)
     q, sig, eps = particle_parameters(base_system)
 
-    e_far = potential_energy(base_system, translate(positions, region), platform)
-    return e_far + lambda_q * coulomb_between(xyz, q, region, environment) + softcore_lj_between(xyz, sig, eps, region, environment, lambda_lj)
+    far = positions
+    for k, name in enumerate(names, start=1):
+        far = translate(far, groups[name][0], shift_nm=k * 1.0e5)
+    energy = potential_energy(base_system, far, platform)
+    for k, g in enumerate(names):
+        atoms_g, q_g, lj_g = groups[g]
+        energy += q_g * coulomb_between(xyz, q, list(atoms_g), environment)
+        energy += softcore_lj_between(xyz, sig, eps, list(atoms_g), environment, lj_g)
+        for h in names[k + 1 :]:
+            atoms_h, q_h, lj_h = groups[h]
+            energy += q_g * q_h * coulomb_between(xyz, q, list(atoms_g), list(atoms_h))
+            energy += softcore_lj_between(xyz, sig, eps, list(atoms_g), list(atoms_h), lj_g * lj_h)
+    return energy
 
 
 def decoupling_reference_pme(
@@ -233,40 +261,64 @@ def decoupling_reference_pme(
     the ligand epsilon zeroed) covers E-E pairs, and the L-E softcore correction is added from
     :func:`softcore_long_range_correction`. L-L pairs get no correction (they are a vacuum sum).
     """
+    return decoupling_reference_groups_pme(base_system, positions, box_vectors, {"L": (region, lambda_q, lambda_lj)}, platform)
+
+
+def decoupling_reference_groups_pme(
+    base_system: mm.System, positions, box_vectors, groups: Dict[str, Tuple[Sequence[int], float, float]], platform
+) -> float:
+    """
+    Reference energy with several decoupled groups ``{name: (atoms, lambda_q, lambda_lj)}``, PME.
+
+    As :func:`decoupling_reference_pme`, per group. Charges are scaled per group, so Coulomb
+    between groups g and h is scaled by lambda_q_g * lambda_q_h through PME itself. LJ between
+    g and h is a softcore pair sum at lambda_lj_g * lambda_lj_h.
+    """
     system = copy_system(base_system)
     nb = nonbonded_force(system)
     assert nb.getNonbondedMethod() in (mm.NonbondedForce.PME, mm.NonbondedForce.Ewald)
-    assert_no_cross_exceptions(base_system, region)
-    region = list(region)
-    in_region = set(region)
-    environment = [i for i in range(system.getNumParticles()) if i not in in_region]
+    names = list(groups)
+    in_groups = {atom for atoms, _, _ in groups.values() for atom in atoms}
+    environment = [i for i in range(system.getNumParticles()) if i not in in_groups]
+    for atoms, _, _ in groups.values():
+        assert_no_cross_exceptions(base_system, atoms)
 
     xyz = as_array(positions)
     q, sig, eps = particle_parameters(base_system)
-    for i in region:
-        nb.setParticleParameters(i, q[i] * lambda_q, sig[i], 0.0)
-    for k in range(nb.getNumExceptions()):
-        i, j, _, s, _ = nb.getExceptionParameters(k)
-        if i in in_region and j in in_region:
-            nb.setExceptionParameters(k, i, j, 0.0, s, 0.0)
-    for ii, i in enumerate(region):  # make every L-L pair an exception so it is removed from direct space
-        for j in region[ii + 1 :]:
-            nb.addException(i, j, 0.0, 1.0, 0.0, True)
+    for atoms, lambda_q, _ in groups.values():
+        region = list(atoms)
+        in_region = set(region)
+        for i in region:
+            nb.setParticleParameters(i, q[i] * lambda_q, sig[i], 0.0)
+        for k in range(nb.getNumExceptions()):
+            i, j, _, s, _ = nb.getExceptionParameters(k)
+            if i in in_region and j in in_region:
+                nb.setExceptionParameters(k, i, j, 0.0, s, 0.0)
+        for ii, i in enumerate(region):  # make every L-L pair an exception so it is removed from direct space
+            for j in region[ii + 1 :]:
+                nb.addException(i, j, 0.0, 1.0, 0.0, True)
 
     box = np.diag(np.asarray([[v[0], v[1], v[2]] for v in box_vectors.value_in_unit(unit.nanometer)]))
     cutoff = nb.getCutoffDistance().value_in_unit(unit.nanometer)
     switch = nb.getSwitchingDistance().value_in_unit(unit.nanometer) if nb.getUseSwitchingFunction() else None
+    volume = float(np.prod(box))
+    n_particles = system.getNumParticles()
 
-    e_rest = potential_energy(system, positions, platform, box_vectors)
-    e_intra = intramolecular_nonbonded_vacuum(base_system, positions, region)
-    e_lj = softcore_lj_between(xyz, sig, eps, region, environment, lambda_lj, box=box, cutoff=cutoff, switch_distance=switch)
-    e_lrc = 0.0
-    if nb.getUseDispersionCorrection():
-        volume = float(np.prod(box))
-        e_lrc = softcore_long_range_correction(
-            sig, eps, region, environment, lambda_lj, volume, cutoff, switch, n_particles=system.getNumParticles()
-        )
-    return e_rest + e_intra + e_lj + e_lrc
+    def lj(a, b, lam):
+        energy = softcore_lj_between(xyz, sig, eps, a, b, lam, box=box, cutoff=cutoff, switch_distance=switch)
+        if nb.getUseDispersionCorrection():
+            energy += softcore_long_range_correction(sig, eps, a, b, lam, volume, cutoff, switch, n_particles=n_particles)
+        return energy
+
+    energy = potential_energy(system, positions, platform, box_vectors)
+    for k, g in enumerate(names):
+        atoms_g, _, lj_g = groups[g]
+        energy += intramolecular_nonbonded_vacuum(base_system, positions, list(atoms_g))
+        energy += lj(list(atoms_g), environment, lj_g)
+        for h in names[k + 1 :]:
+            atoms_h, _, lj_h = groups[h]
+            energy += lj(list(atoms_g), list(atoms_h), lj_g * lj_h)
+    return energy
 
 
 def softcore_long_range_correction(

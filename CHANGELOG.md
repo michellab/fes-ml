@@ -4,7 +4,53 @@ All notable changes to fes-ml are listed here.
 
 ## Unreleased
 
+### Changed
+
+- **Each alchemical state writes its files to its own directory** (`tmp_fes_ml_sire_*` or
+  `tmp_fes_ml_openff_*` in the current directory), or to `work_dir=` if given. Before, all states
+  shared `tmp_fes_ml_sire` / `tmp_fes_ml_openmm`, so parallel windows overwrote or deleted each
+  other's files (B19). The directory is `AlchemicalState.work_dir`; a given `work_dir` is never deleted.
+- The Sire strategy computes energy decompositions only with `FES_ML_LOG_DEVEL=1`, as OpenFF does (B12).
+- A modification that needs a lambda but has none (added as a dependency or through
+  `additional_modifications`) raises a clear `ValueError` before anything is applied (B17).
+- Extra positional arguments to `FES.create_alchemical_states` and `Alchemist.apply_modifications`
+  raise `TypeError` instead of a confusing "multiple values" error (B28).
+- **Alchemical groups are declared once**: pass `alchemical_atoms={"ligand1": [...], "ligand2": [...]}`
+  (a list is still the `default` group). Undeclared groups, partly overlapping groups, and one kind
+  of modification acting twice on an atom raise `ValueError`.
+- **Interactions between two decoupled groups use the product of their lambdas.** Before, the LJ
+  between two LJSoftCore groups took the lambda of whichever group was applied first, so renaming a
+  group could change the energy. Single-group energies are unchanged.
+- **Each ML group has its own ML forces and its own `lambda_interpolate_<group>` parameter (B14).**
+  The default group keeps `TorchForce`, `PythonForce` and `lambda_interpolate`.
+- EMLEPotential without a lambda takes it from the MLInterpolation of its own group (B2).
+- **Modification order is deterministic.** Each modification declares a `phase`, and modifications
+  with no dependency between them are ordered by phase, then by name, instead of by the order of
+  the keys in the lambda schedule. `Alchemist.application_order()` returns the order.
+- **Dependencies belong to their group's atoms.** A dependency gets the `alchemical_atoms` of the
+  modification that requires it, unless it has its own entry in `modifications_kwargs`.
+- `excludes` replaces `skip_dependencies` (still accepted). Excluded modifications are left out
+  before the graph is built, and requesting one explicitly raises `ValueError`.
+- `pre_dependencies`, `post_dependencies` and `excludes` are tuples; `add_pre_dependency` and
+  related methods no longer change other classes (B26).
+- `Alchemist.add_modification_to_graph` was removed; use `create_alchemical_graph`.
+
 ### Fixed
+
+- `ChargeTransfer` failed in vacuum (hard-coded periodic cutoff) and had no force name (B23).
+- `MLPotential` deep-copied all its keyword arguments, including topologies and Sire objects (B18).
+- **OpenFF ignored `partial_charges_method` (B36).** The force field always assigned its own
+  AM1-BCC charges. The ligand's charges are now used; with the default (AM1-BCC) they are identical.
+- **`emle_kwargs` was silently ignored (B35).** It is now passed to `EMLEPotential`, with a
+  `DeprecationWarning`; use `modifications_kwargs={"EMLEPotential": {...}}`.
+- EMLEPotential added only as a dependency (for example of MLInterpolation) did not get its inputs
+  from the strategy; the strategies now prepare every planned modification (B2).
+- OpenFF: `hydrogen_mass=None` raised, and the virtual-site fallback failed for a float mass (B4);
+  a temporary `Context` was always created (B13); `_get_openmm_charges` returned the `System` (B20);
+  packmol copies were looked up by position (B21).
+
+- **Per-group `alchemical_atoms` in `modifications_kwargs` crashed (B34)**, the multi-group example
+  in the README included.
 
 - **Dispersion correction lost with recent Sire releases (B33).** Sire 2026 keeps the long-range
   dispersion correction in a context parameter (`lrc_background`), which the `Simulation` built by

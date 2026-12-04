@@ -103,50 +103,48 @@ np.save("U_kln_mm_sol_6.npy", np.asarray(U_kln))
 
 For more complex transformations, you can define multiple alchemical groups that can be transformed independently or simultaneously. This is particularly useful when applying different transformations to different regions of your system or when transforming multiple ligands separately.
 
-To use multiple alchemical groups, specify the group name as a suffix after a colon in the lambda schedule keys:
+To use multiple alchemical groups, declare the atoms of each group once by passing a dictionary as `alchemical_atoms`, and add the group name after a colon in the lambda schedule keys:
 
 ```python
 from fes_ml.fes import FES
 import numpy as np
 
-# Define lambda schedule for multiple alchemical groups
+# Atoms of each alchemical group
+alchemical_atoms = {
+    "ligand1": [1, 2, 3, 4, 5],
+    "ligand2": [20, 21, 22, 23, 24],
+    "cofactor": [40, 41, 42, 43],
+}
+
+# Lambda schedule for each group
 lambda_schedule = {
-    # Group 1: Turn off LJ and charges for ligand 1
+    # Turn off LJ and charges for ligand 1
     "LJSoftCore:ligand1": [1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0, 0.0],
     "ChargeScaling:ligand1": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0],
-    
-    # Group 2: Turn off LJ and charges for ligand 2
+    # Turn off LJ and charges for ligand 2
     "LJSoftCore:ligand2": [1.0, 1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0],
     "ChargeScaling:ligand2": [1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.33, 0.0],
-    
-    # Group 3: Interpolate between MM and ML for the entire system
-    "MLInterpolation:system": [0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+    # Interpolate between MM and ML for the cofactor
+    "MLInterpolation:cofactor": [0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
 }
 
-# Define atom indices for each alchemical group
-ligand1_atoms = [1, 2, 3, 4, 5]       # Atoms belonging to first ligand
-ligand2_atoms = [20, 21, 22, 23, 24]  # Atoms belonging to second ligand
-system_atoms = list(range(1, 50))     # All atoms for ML/MM interpolation
-
-# Define per-group alchemical atoms
-modifications_kwargs = {
-    "LJSoftCore:ligand1": {
-        "alchemical_atoms": ligand1_atoms
-    },
-    "ChargeScaling:ligand1": {
-        "alchemical_atoms": ligand1_atoms
-    },
-    "LJSoftCore:ligand2": {
-        "alchemical_atoms": ligand2_atoms
-    },
-    "ChargeScaling:ligand2": {
-        "alchemical_atoms": ligand2_atoms
-    },
-    "MLInterpolation:system": {
-        "alchemical_atoms": system_atoms
-    }
-}
+fes = FES()
+fes.create_alchemical_states(
+    top_file="system.prm7",
+    crd_file="system.rst7",
+    alchemical_atoms=alchemical_atoms,
+    lambda_schedule=lambda_schedule,
+)
 ```
+
+Rules for groups:
+
+- A plain list of atoms is the `default` group, used by schedule keys without a group (`"LJSoftCore"` means `"LJSoftCore:default"`). Every group used in the schedule must be declared.
+- Groups must be either identical or disjoint, and one kind of modification cannot act on the same atom in two groups.
+- Interactions between two decoupled groups are scaled by the product of their lambdas: `ChargeScaling` gives this for Coulomb, and `LJSoftCore` uses softcore LJ at `lambda_a * lambda_b`. Interactions with the rest of the system use each group's own lambda.
+- Each ML group has its own ML forces and its own global parameter, `lambda_interpolate_<group>` (`lambda_interpolate` for the default group).
+- Modifications that a group needs (for example `IntraMolecularNonBondedForces:ligand1` for `LJSoftCore:ligand1`) act on the same atoms as that group.
+- Modifications are applied in dependency order. Modifications with no dependency between them are applied in a fixed order of stages (preparation, parameter changes, potentials, interpolation, clean-up), so the result does not depend on the order of the keys in `lambda_schedule` or on the group names.
 
 ## Dynamics and EMLE Settings
 
@@ -171,11 +169,11 @@ dynamics_kwargs = {
 }
 ```
 
-Similarly, keyword arguments passed to the [`EMLECalculator`](https://github.com/chemle/emle-engine/blob/main/emle/calculator.py#L315) can also be configured:
+Keyword arguments for the [`EMLECalculator`](https://github.com/chemle/emle-engine/blob/main/emle/calculator.py#L315) are given to the `EMLEPotential` modification through `modifications_kwargs`:
 
 ```python
 # Define the parameters for the EMLE potential
-emle_kwargs = {"method": "electrostatic", "backend": "torchani", "device": "cpu"}
+modifications_kwargs = {"EMLEPotential": {"method": "electrostatic", "backend": "torchani", "device": "cpu"}}
 ```
 
 These dictionaries can then be passed when creating the alchemical states:
@@ -186,7 +184,7 @@ fes.create_alchemical_states(
     alchemical_atoms=alchemical_atoms,
     lambda_schedule=lambda_schedule,
     dynamics_kwargs=dynamics_kwargs,
-    emle_kwargs=emle_kwargs
+    modifications_kwargs=modifications_kwargs,
 )
 ```
 

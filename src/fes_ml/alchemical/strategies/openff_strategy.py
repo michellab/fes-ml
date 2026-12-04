@@ -3,22 +3,20 @@
 import logging
 import os as _os
 import re as _re
-import shutil as _shutil
 from copy import deepcopy as _deepcopy
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 # OpenMM imports
 import openmm as _mm
 import openmm.app as _app
 import openmm.unit as _unit
+
 # OpenFF imports
 from openff.interchange.components._packmol import UNIT_CUBE as _UNIT_CUBE
 from openff.interchange.components._packmol import pack_box as _pack_box
 from openff.interchange.components.mdconfig import MDConfig as _MDConfig
-from openff.interchange.exceptions import \
-    UnsupportedExportError as _UnsupportedExportError
-from openff.interchange.interop.openmm._positions import \
-    to_openmm_positions as _to_openmm_positions
+from openff.interchange.exceptions import UnsupportedExportError as _UnsupportedExportError
+from openff.interchange.interop.openmm._positions import to_openmm_positions as _to_openmm_positions
 from openff.toolkit import Molecule as _Molecule
 from openff.toolkit import Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
@@ -27,6 +25,7 @@ from openff.units import unit as _offunit
 # FES-ML imports
 from ...utils import is_number
 from ..alchemical_state import AlchemicalState
+from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
 from .base_strategy import AlchemicalStateCreationStrategy
 
 logger = logging.getLogger(__name__)
@@ -35,7 +34,7 @@ logger = logging.getLogger(__name__)
 class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     """Strategy for creating alchemical states using OpenFF."""
 
-    _TMP_DIR = "tmp_fes_ml_openmm"
+    _TMP_PREFIX = "tmp_fes_ml_openff_"
 
     _MDCONFIG_DICT = {
         "periodic": True,
@@ -114,7 +113,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             The Interchange object.
         system : openmm.System
             The OpenMM System.
-        hmr : float
+        hydrogen_mass : openmm.unit.Quantity
             The mass of the hydrogen atom.
 
         Returns
@@ -307,16 +306,11 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                     **missing_defaults,
                 }
 
-            if "number_of_copies" not in packmol_kwargs_local:
-                number_of_copies = [OpenFFCreationStrategy._N_MOLECULES[mol_name] for mol_name, mol in molecules.items() if mol is not None]
-            else:
-                number_of_copies = [
-                    packmol_kwargs_local["number_of_copies"][mol_name] for mol_name, mol in molecules.items() if mol is not None
-                ]
+            copies_by_name = {**OpenFFCreationStrategy._N_MOLECULES, **packmol_kwargs_local.pop("number_of_copies", {})}
+            names = [mol_name for mol_name, mol in molecules.items() if mol is not None]
+            number_of_copies = [copies_by_name[mol_name] for mol_name in names]
 
-                packmol_kwargs_local.pop("number_of_copies")
-
-            if number_of_copies[1] == 1:
+            if copies_by_name["solvent"] == 1:
                 topology_off = _Topology.from_molecules(mols)
             else:
                 topology_off = _pack_box(
@@ -413,7 +407,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             raise ValueError("The system must not contain more than one NonbondedForce.")
         elif len(nb_forces) == 0:
             logger.warning("The system does not contain a NonbondedForce and therefore no charge scaling will be applied.")
-            return system
+            return None
         else:
             force = nb_forces[0]
             charges = []
@@ -425,7 +419,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
     def create_alchemical_state(
         self,
-        alchemical_atoms: List[int],
+        alchemical_atoms: Optional[AlchemicalAtoms],
         lambda_schedule: Dict[str, Union[float, int]],
         sdf_file_ligand: Optional[str] = None,
         sdf_file_solvent: Optional[str] = None,
@@ -448,6 +442,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         emle_plus: bool = False,
+        work_dir: Optional[str] = None,
         *args,
         **kwargs,
     ) -> AlchemicalState:
@@ -456,8 +451,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         Parameters
         ----------
-        alchemical_atoms : list of int
-            A list of atom indices to be alchemically modified.
+        alchemical_atoms : list of int or dict of str to list of int
+            Atom indices to be alchemically modified, or a dictionary mapping alchemical
+            group names (the ``group`` in ``"Name:group"`` schedule keys) to atom indices.
         lambda_schedule : dict
             A dictionary mapping the name of the alchemical modification to the λ value.
         sdf_file_ligand : str, optional, default=None
@@ -508,11 +504,14 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         ligand_geometry : str, optional, default=None
             The geometry of the ligand.
         keep_tmp_files : bool, optional, default=True
-            Whether to keep the temporary files created by the strategy.
+            Whether to keep the files written by the strategy. A ``work_dir`` given by the caller is never deleted.
         emle_plus : bool, optional, default=False
             Whether to use EMLE+ instead of EMLE. If True, the EMLE+ modifications will be applied to the system.
         modifications_kwargs : dict
             A dictionary of keyword arguments for the modifications.
+        work_dir : str, optional, default=None
+            Directory for the files written by the strategy. By default a new ``tmp_fes_ml_openff_*``
+            directory in the current directory, unique to this state.
 
         Returns
         -------
@@ -534,8 +533,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Report the creation settings
         self._report_dict(passed_args, dict_name="OpenFF creation settings")
 
-        # Create temporary directory if it does not exist
-        _os.makedirs(self._TMP_DIR, exist_ok=True)
+        # Directory for the files written here, unique to this state unless given (B19)
+        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
 
         # Create local variables
         additional_forces: List[Union[_mm.Force, None]] = []
@@ -578,7 +577,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         # Create the Interchange object
         ffs = forcefields or self._DEFAULT_FORCEFIELDS
-        interchange = _ForceField(*ffs).create_interchange(topology_off)
+        # Use the ligand charges assigned above; without this the force field assigns its own (B36)
+        charged = [molecules["ligand"]] if molecules["ligand"] is not None and molecules["ligand"].partial_charges is not None else None
+        interchange = _ForceField(*ffs).create_interchange(topology_off, charge_from_molecules=charged)
 
         # Apply the MDConfig settings to the Interchange object
         mdconfig = _MDConfig()
@@ -591,30 +592,27 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             dict_name="MDConfig settings",
         )
 
-        if isinstance(hydrogen_mass, _unit.Quantity):
+        if hydrogen_mass is None:
+            hmr = None  # leave the masses unchanged (B4)
+        elif isinstance(hydrogen_mass, _unit.Quantity):
             hmr = hydrogen_mass.value_in_unit(_unit.amu)
         elif is_number(hydrogen_mass):
-            hmr = hydrogen_mass
+            hmr = float(hydrogen_mass)
         else:
-            raise ValueError("Hydrogen mass must be a float or a Quantity.")
+            raise ValueError("Hydrogen mass must be None, a float (amu) or a Quantity.")
 
         # Create the simulation from the Interchange object
+        export_kwargs = {"combine_nonbonded_forces": True, "add_constrained_forces": True}
         try:
-            system = interchange.to_openmm_system(
-                combine_nonbonded_forces=True,
-                add_constrained_forces=True,
-                hydrogen_mass=hmr,
-            )
+            system = interchange.to_openmm_system(**export_kwargs, **({} if hmr is None else {"hydrogen_mass": hmr}))
         except _UnsupportedExportError as e:
             logger.warning("The OpenFF Interchange object cannot apply HMR on models with virtual sites.")
             logger.warning(f"OpenFF error: {e}")
 
-            system = interchange.to_openmm_system(
-                combine_nonbonded_forces=True,
-                add_constrained_forces=True,
-            )
-            # Apply HMR
-            system = self._apply_hmr(interchange, system, hydrogen_mass)
+            system = interchange.to_openmm_system(**export_kwargs)
+            # Apply HMR (B4: pass the converted mass, as a Quantity)
+            if hmr is not None:
+                system = self._apply_hmr(interchange, system, hmr * _unit.amu)
 
         # Create barostat (only if system is periodic)
         if (topology.getPeriodicBoxVectors() is not None) or system.usesPeriodicBoundaryConditions():
@@ -625,15 +623,19 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             if force is not None:
                 system.addForce(force)
 
-        # Infer the alchemical atoms if not provided
-        alchemical_atoms = self._get_alchemical_atoms(topology, alchemical_atoms)
+        # Infer the alchemical atoms if not provided; a dict gives several alchemical groups
+        if isinstance(alchemical_atoms, Mapping):
+            alchemical_groups = alchemical_atoms
+            alchemical_atoms = all_alchemical_atoms(normalise_alchemical_groups(alchemical_groups))
+        else:
+            alchemical_atoms = alchemical_groups = self._get_alchemical_atoms(topology, alchemical_atoms)
 
         # Report the energy decomposition before applying the alchemical modifications
         positions = _to_openmm_positions(interchange, include_virtual_sites=True)
-        tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
-        tmp_context.setPositions(positions)
-
-        if int(_os.getenv("FES_ML_LOG_DEVEL", False)):
+        if self._energy_report_enabled():
+            # Only build this Context when reporting: it may allocate a GPU (B13)
+            tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
+            tmp_context.setPositions(positions)
             self._report_energy_decomposition(tmp_context, system)
 
         # Remove constraints involving the alchemical atoms
@@ -655,10 +657,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 modifications_kwargs[modification_name] = modifications_kwargs.get(modification_name, {})
 
             # Write .top and .gro files via the OpenFF interchange
-            if _os.path.exists(self._TMP_DIR):
-                _shutil.rmtree(self._TMP_DIR)
-            _os.makedirs(self._TMP_DIR, exist_ok=True)
-            files_prefix = _os.path.join(self._TMP_DIR, "interchange")
+            files_prefix = _os.path.join(work_dir, "interchange")
             interchange.to_gro(files_prefix + ".gro")
             interchange.to_top(files_prefix + ".top")
 
@@ -671,7 +670,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             # Write the alchemical subsystem and full system parm7 to temp files
             alchemical_prm7 = _sr.save(
                 alchemical_subsystem,
-                directory=self._TMP_DIR,
+                directory=work_dir,
                 filename="alchemical_subsystem.prm7",
                 format=["prm7"],
             )
@@ -721,7 +720,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Run the Alchemist
         self._run_alchemist(
             system,
-            alchemical_atoms,
+            alchemical_groups,
             lambda_schedule,
             modifications_kwargs=modifications_kwargs,
         )
@@ -743,7 +742,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Set the positions
         simulation.context.setPositions(positions)
 
-        if int(_os.getenv("FES_ML_LOG_DEVEL", False)):
+        if self._energy_report_enabled():
             # Report the energy decomposition after applying the alchemical modifications
             # Expensive!
             self._report_energy_decomposition(simulation.context, simulation.system)
@@ -761,17 +760,16 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Save the topology and positions to a PDB file
         if write_pdb:
             topology_off.to_file(
-                _os.path.join(self._TMP_DIR, "topology.pdb"),
+                _os.path.join(work_dir, "topology.pdb"),
                 _to_openmm_positions(interchange, include_virtual_sites=False),
             )
 
         if write_system_xml:
-            with open(_os.path.join(self._TMP_DIR, "system.xml"), "w") as f:
+            with open(_os.path.join(work_dir, "system.xml"), "w") as f:
                 f.write(_mm.XmlSerializer.serialize(system))
 
         # Clean up the temporary directory
-        if not keep_tmp_files:
-            _shutil.rmtree(self._TMP_DIR)
+        alc_state.work_dir = self._remove_work_dir(work_dir, created_work_dir, keep_tmp_files)
 
         logger.debug("Alchemical state created successfully.")
         logger.debug("=" * 100)

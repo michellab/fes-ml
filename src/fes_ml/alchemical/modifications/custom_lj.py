@@ -6,7 +6,7 @@ import openmm.unit as _unit
 from openff.toolkit.topology import Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .lj_softcore import LJSoftCoreModification
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,8 @@ class CustomLJModification(BaseModification):
     """Class to modify the Lennard-Jones parameters of the CustomNonbondedForce."""
 
     NAME = "CustomLJ"
+    phase = Phase.PARAMETERS
+    requires_lambda = True
 
     pre_dependencies: List[str] = [LJSoftCoreModification.NAME]
     post_dependencies: List[str] = []
@@ -86,6 +88,9 @@ class CustomLJModification(BaseModification):
         """
         if non_alchemical_atoms_only and alchemical_atoms_only:
             raise ValueError("Cannot set both alchemical_atoms_only and non_alchemical_atoms_only to True.")
+
+        if self.alchemical_context is not None and len(self.alchemical_context.of_kind("LJSoftCore")) > 1:
+            raise NotImplementedError("CustomLJ is not supported with more than one LJSoftCore group.")
 
         # Find the related LJSoftCore force based on instance naming
         alchemical_group = self.alchemical_group

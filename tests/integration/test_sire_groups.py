@@ -1,0 +1,73 @@
+"""
+Two alchemical groups in benzene in water: benzene and its nearest water molecule (3.9 Å away).
+
+References:
+
+- decoupling: ``oracle.decoupling_reference_groups_pme``, where pairs between the two groups
+  use lambda_benzene * lambda_water (charges and softcore LJ);
+- ML: openmm-ml ``createMixedSystem`` for each region on its own. With two regions,
+  E = E_mixed(benzene, L_b) + E_mixed(water, L_w) - E_MM, since each mixed system adds
+  L * (E_ML - E_MM internal) for its region only.
+"""
+
+import openmm.app as app
+import pytest
+
+from ..reference import oracle
+from .helpers import alchemical_state, sire_base_system
+
+pytestmark = [pytest.mark.slow, pytest.mark.requires_sire]
+
+WATER = [2412, 2413, 2414]
+ABS_TOL = 1e-4  # kJ/mol, as in test_sire_decoupling.py
+
+
+def _groups(ligand):
+    return {"benzene": ligand, "water": WATER}
+
+
+@pytest.mark.parametrize(("q_b", "lj_b", "q_w", "lj_w"), [(0.0, 0.5, 1.0, 1.0), (0.5, 0.3, 0.2, 0.6)])
+def test_two_group_decoupling_matches_reference(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme, q_b, lj_b, q_w, lj_w):
+    top, crd, ligand = benzene_water_files
+    schedule = {"ChargeScaling:benzene": [q_b], "LJSoftCore:benzene": [lj_b], "ChargeScaling:water": [q_w], "LJSoftCore:water": [lj_w]}
+    state = alchemical_state(top, crd, _groups(ligand), schedule, dynamics_pme)
+    positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
+    box = state.context.getState().getPeriodicBoxVectors()
+
+    base = sire_base_system(top, crd, dynamics_pme)
+    reference = oracle.decoupling_reference_groups_pme(
+        base, positions, box, {"benzene": (ligand, q_b, lj_b), "water": (WATER, q_w, lj_w)}, energy_platform
+    )
+
+    assert oracle.potential_energy(state.system, positions, energy_platform, box) == pytest.approx(reference, rel=0, abs=ABS_TOL)
+
+
+@pytest.mark.requires_ml
+def test_two_ml_groups_match_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme):
+    from openmmml import MLPotential
+
+    top, crd, ligand = benzene_water_files
+    lam_b, lam_w = 0.7, 0.4
+    schedule = {"MLInterpolation:benzene": [lam_b], "MLInterpolation:water": [lam_w]}
+    state = alchemical_state(top, crd, _groups(ligand), schedule, dynamics_pme, modifications_kwargs={"MLPotential": {"name": "ani2x"}})
+    positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
+    box = state.context.getState().getPeriodicBoxVectors()
+
+    base = sire_base_system(top, crd, dynamics_pme)
+    topology = app.AmberPrmtopFile(top).topology
+    potential = MLPotential("ani2x")
+    mixed = {
+        region: oracle.potential_energy(
+            potential.createMixedSystem(topology, base, atoms, interpolate=True),
+            positions,
+            energy_platform,
+            box,
+            parameters={"lambda_interpolate": lam},
+        )
+        for region, atoms, lam in (("benzene", ligand, lam_b), ("water", WATER, lam_w))
+    }
+    reference = mixed["benzene"] + mixed["water"] - oracle.potential_energy(base, positions, energy_platform, box)
+
+    assert oracle.potential_energy(state.system, positions, energy_platform, box) == pytest.approx(reference, rel=1e-6, abs=1e-2)
+    names = {state.system.getForce(i).getName() for i in range(state.system.getNumForces())}
+    assert {"MLInterpolation:benzene", "MLInterpolation:water"} <= names

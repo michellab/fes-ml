@@ -6,7 +6,7 @@ from typing import List, Optional, Union
 import openmm as _mm
 import openmm.app as _app
 
-from .base_modification import BaseModification, BaseModificationFactory, copy_nonbonded_exclusions
+from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
 from .intramolecular import (IntraMolecularNonBondedExceptionsModification,
                              IntraMolecularNonBondedForcesModification)
 
@@ -32,6 +32,8 @@ class LJSoftCoreModification(BaseModification):
     """Class to add a softcore Lennard-Jones potential to the System."""
 
     NAME = "LJSoftCore"
+    phase = Phase.PARAMETERS
+    requires_lambda = True
 
     _NON_BONDED_METHODS = {
         0: _app.NoCutoff,
@@ -94,29 +96,84 @@ class LJSoftCoreModification(BaseModification):
 
         if not include_repulsion and not include_attraction:
             raise ValueError("At least one of include_repulsion or include_attraction must be True.")
+        options = (include_repulsion, include_attraction, useSwitchingFunction, useLongRangeCorrection)
 
-        # Define the softcore Lennard-Jones energy function
+        # Other LJSoftCore groups: their atoms are not part of this group's environment.
+        # Pairs between two groups get lambda_a * lambda_b, like ChargeScaling gives for Coulomb.
+        own_atoms = list(alchemical_atoms)
+        other_groups = {}
+        if self.alchemical_context is not None:
+            other_groups = {g: m for g, m in self.alchemical_context.of_kind(self.NAME).items() if g != self.alchemical_group}
+        other_atoms = {atom for m in other_groups.values() for atom in m.alchemical_atoms}
+        environment = set(range(system.getNumParticles())) - set(own_atoms) - other_atoms
+
+        # Read sigma and epsilon before this group's epsilon is zeroed in the NonbondedForce
+        parameters = [nb_force.getParticleParameters(index)[1:] for index in range(system.getNumParticles())]
+
+        soft_core_force = self._softcore_force(nb_force, lambda_value, *options)
+        for sigma, epsilon in parameters:
+            soft_core_force.addParticle([sigma, epsilon])
+        soft_core_force.addInteractionGroup(own_atoms, environment)
+        copy_nonbonded_exclusions(system, soft_core_force)
+        soft_core_force.setName(self.modification_name)
+
+        # Cross-group forces are made by whichever group of the pair is applied second
+        own_set = set(own_atoms)
+        for group, other in sorted(other_groups.items()):
+            other_force = self._find_softcore_force(system, other.name)
+            if other_force is None:
+                continue
+            if other_force.getEnergyFunction() != self._energy_expression(other.lambda_value, include_repulsion, include_attraction):
+                raise ValueError(
+                    f"'{self.modification_name}' and '{other.name}' use different softcore options; "
+                    "interactions between LJSoftCore groups need the same options."
+                )
+            cross_force = self._softcore_force(nb_force, lambda_value * other.lambda_value, *options)
+            for index, (sigma, epsilon) in enumerate(parameters):
+                if index in own_set:
+                    cross_force.addParticle([sigma, epsilon])
+                else:
+                    cross_force.addParticle(list(other_force.getParticleParameters(index)))
+            cross_force.addInteractionGroup(own_atoms, other.alchemical_atoms)
+            copy_nonbonded_exclusions(system, cross_force)
+            first, second = sorted([self.alchemical_group, group])
+            cross_force.setName(f"{self.NAME}Cross:{first}+{second}")
+            system.addForce(cross_force)
+
+        # Remove the LJ 12-6 interaction of this group from the NonbondedForce (if 1e-9, the free energies are weirdly wrong)
+        for index in own_atoms:
+            charge, sigma, _ = nb_force.getParticleParameters(index)
+            nb_force.setParticleParameters(index, charge, sigma, 0.0)
+
+        system.addForce(soft_core_force)
+
+        return system
+
+    @staticmethod
+    def _find_softcore_force(system: _mm.System, name: str) -> Optional[_mm.CustomNonbondedForce]:
+        for force in system.getForces():
+            if isinstance(force, _mm.CustomNonbondedForce) and force.getName() == name:
+                return force
+        return None
+
+    @staticmethod
+    def _energy_expression(lambda_value, include_repulsion: bool, include_attraction: bool) -> str:
+        """Softcore LJ energy expression; lambda_value is written in as a constant."""
         # Standard LJ: 4*epsilon*(x^2 - x) where x = (sigma/r)^6
         # Softcore LJ: 4*epsilon*(x_soft^2 - x_soft) where x_soft = (sigma/reff)^6
         terms = []
-        # Main energy expression pieces
         if include_repulsion:
             terms.append(f"{lambda_value}*4*epsilon*x*x")
         if include_attraction:
             terms.append(f"-{lambda_value}*4*epsilon*x*fdamp")
 
-        energy_expr = " + ".join(terms)
-
-        # Full OpenMM expression: E; intermediate definitions follow
         expr = (
-            f"{energy_expr}; "
+            f"{' + '.join(terms)}; "
             "x=(sigma/reff)^6; "
             f"reff=sigma*(0.5*(1.0-{lambda_value})+(r/sigma)^6)^(1/6); "
             "sigma=0.5*(sigma1+sigma2); "
             "epsilon=sqrt(epsilon1*epsilon2); "
         )
-
-        # Add damping if needed
         if include_attraction and not include_repulsion:
             expr += (
                 # Tang-Toennies f6(b*r) expansion, truncated to 6th order
@@ -128,17 +185,21 @@ class LJSoftCoreModification(BaseModification):
             )
         else:
             expr += "fdamp=1.0;"
+        return expr
 
-        """
-        energy_function = 'lambda*4*epsilon*x*(x-1.0); x = (sigma/reff_sterics)^6;'
-        energy_function += 'reff_sterics = sigma*(0.5*(1.0-lambda) + (r/sigma)^6)^(1/6);'
-        energy_function += 'sigma = 0.5*(sigma1+sigma2); epsilon = sqrt(epsilon1*epsilon2);'
-        custom_force = CustomNonbondedForce(energy_function)
-        """
-
+    def _softcore_force(
+        self,
+        nb_force: _mm.NonbondedForce,
+        lambda_value,
+        include_repulsion: bool,
+        include_attraction: bool,
+        useSwitchingFunction: Optional[bool],
+        useLongRangeCorrection: Optional[bool],
+    ) -> _mm.CustomNonbondedForce:
+        """A softcore CustomNonbondedForce with the NonbondedForce's cutoff settings and no particles yet."""
+        expr = self._energy_expression(lambda_value, include_repulsion, include_attraction)
         logger.debug(f"Softcore LJ expression: {expr}")
 
-        # Create a CustomNonbondedForce to compute the softcore Lennard-Jones
         soft_core_force = _mm.CustomNonbondedForce(expr)
 
         if self._NON_BONDED_METHODS[nb_force.getNonbondedMethod()] in [
@@ -164,24 +225,6 @@ class LJSoftCoreModification(BaseModification):
             )
 
         # https://github.com/openmm/openmm/issues/1877
-        # Set the values of sigma and epsilon by copying them from the existing NonBondedForce
-        # Epsilon will always be 0 for the ML atoms as the LJ 12-6 interaction is removed
         soft_core_force.addPerParticleParameter("sigma")
         soft_core_force.addPerParticleParameter("epsilon")
-        for index in range(system.getNumParticles()):
-            [charge, sigma, epsilon] = nb_force.getParticleParameters(index)
-            soft_core_force.addParticle([sigma, epsilon])
-            if index in alchemical_atoms:
-                # Remove the LJ 12-6 interaction (if 1e-9, the free energies are weirdly wrong)
-                nb_force.setParticleParameters(index, charge, sigma, 0.0)
-
-        # Set the custom force to occur between just the alchemical particle and the other particles
-        mm_atoms = set(range(system.getNumParticles())) - set(alchemical_atoms)
-        soft_core_force.addInteractionGroup(alchemical_atoms, mm_atoms)
-        copy_nonbonded_exclusions(system, soft_core_force)
-
-        # Add the CustomNonbondedForce to the System
-        soft_core_force.setName(self.modification_name)
-        system.addForce(soft_core_force)
-
-        return system
+        return soft_core_force

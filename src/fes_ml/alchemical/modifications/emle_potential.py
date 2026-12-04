@@ -7,7 +7,7 @@ import numpy as _np
 import openmm as _mm
 import sire as _sr
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ class EMLEPotentialModification(BaseModification):
     """Modification to add the EMLE potential to the OpenMM System."""
 
     NAME = "EMLEPotential"
+    phase = Phase.POTENTIALS
 
     pre_dependencies = ["IntraMolecularNonBondedForces"]
     post_dependencies = ["IntraMolecularNonBondedExceptions"]
@@ -108,24 +109,20 @@ class EMLEPotentialModification(BaseModification):
         from emle.calculator import EMLECalculator as _EMLECalculator
 
         if lambda_value is None:
-            # This can only occur when MLInterpolation is also being used.
-            # There must be a lambda_interpolate global variable available.
-            # What we do is to find the lambda_interpolate value from the MLInterpolation force,
-            # and use that to create the EMLECalculator.
+            # This can only occur when MLInterpolation is also being used: take the lambda value
+            # of the MLInterpolation of the same group to create the EMLECalculator.
             # Because we also add the interpolation force, we are sure that the lambda_interpolate
             # does not scale the EMLE potential.
-            cv_force = [f for f in system.getForces() if f.getName() == "MLInterpolation"]
-            assert len(cv_force) == 1, f"There are {len(cv_force)} MLInterpolation forces. Only one is allowed."
+            interpolations = self.alchemical_context.of_kind("MLInterpolation") if self.alchemical_context else {}
+            group = self.alchemical_group or "default"
+            if group not in interpolations:
+                raise ValueError(
+                    f"'{self.modification_name}' has no lambda value, and there is no MLInterpolation in its group "
+                    f"('MLInterpolation:{group}') to take it from."
+                )
+            lambda_value = interpolations[group].lambda_value
 
-            cv_force = cv_force[0]
-            assert isinstance(cv_force, _mm.CustomCVForce), f"Expected a CustomCVForce, but got {type(cv_force)}."
-
-            for i in range(cv_force.getNumGlobalParameters()):
-                if cv_force.getGlobalParameterName(i) == "lambda_interpolate":
-                    lambda_value = cv_force.getGlobalParameterDefaultValue(i)
-                    break
-
-            logger.debug(f"Using λ={lambda_value} to create EMLE potential. This is the lambda_interpolate value of MLInterpolation force.")
+            logger.debug(f"Using λ={lambda_value} to create EMLE potential. This is the lambda value of MLInterpolation in the same group.")
 
             if backend is not None:
                 logger.warning(
@@ -133,14 +130,6 @@ class EMLEPotentialModification(BaseModification):
                     "Typically, backend should be None when using MLInterpolation. "
                     "Make sure this is the desired behavior."
                 )
-
-        if backend is not None and self.post_dependencies is None:
-            logger.warning(
-                f"The EMLE potential backend is {backend} but there are no post-dependencies. "
-                "This may cause the EMLE potential to not be applied correctly as the MM intramolecular "
-                "terms may not have been zeroed out in the OpenMM System. "
-                "Make sure this is the desired behavior."
-            )
 
         if torch_model:
             try:

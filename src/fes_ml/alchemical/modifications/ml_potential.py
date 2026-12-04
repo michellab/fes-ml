@@ -1,13 +1,12 @@
 """Module for the MLPotentialModification class and its factory."""
 
 import logging
-from copy import deepcopy
 from typing import List, Optional
 
 import openmm as _mm
 import openmm.app as _app
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .intramolecular import (
     IntraMolecularBondedRemovalModification,
     IntraMolecularNonBondedExceptionsModification,
@@ -37,6 +36,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
     """Class to add a ML potential to the System."""
 
     NAME = "MLPotential"
+    phase = Phase.POTENTIALS
     pre_dependencies: List[str] = [IntraMolecularNonBondedForcesModification.NAME]
     post_dependencies: List[str] = [
         IntraMolecularBondedRemovalModification.NAME,
@@ -82,9 +82,16 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             The modified System.
         """
         from openmmml import MLPotential
-        kwargs_copy = deepcopy(kwargs)
-        del kwargs_copy["lambda_value"]
+        kwargs_copy = dict(kwargs)  # shallow: topologies and Sire objects must not be copied (B18)
+        kwargs_copy.pop("lambda_value", None)
 
         mlp = MLPotential(name=name, modelPath=modelPath)
+        n_forces = system.getNumForces()
         mlp._impl.addForces(topology, system, alchemical_atoms, forceGroup, *args, **kwargs_copy)
+
+        # Give the new forces this group's names, so that each group's CV only takes its own
+        for index in range(n_forces, system.getNumForces()):
+            force = system.getForce(index)
+            if force.getName() in self.ML_FORCE_NAMES and force.getName() not in self.ml_force_names:
+                force.setName(self.ml_force_names[self.ML_FORCE_NAMES.index(force.getName())])
         return system

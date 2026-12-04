@@ -1,9 +1,8 @@
 """Sire alchemical state creation strategy."""
 
 import logging
-import shutil as _shutil
 from copy import deepcopy as _deepcopy
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Optional, Union
 
 import numpy as _np
 import openmm as _mm
@@ -11,6 +10,8 @@ import openmm.app as _app
 import sire as _sr
 
 from ..alchemical_state import AlchemicalState
+from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
+from ..modifications.base_modification import ModificationName
 from .base_strategy import AlchemicalStateCreationStrategy
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,7 @@ logger = logging.getLogger(__name__)
 class SireCreationStrategy(AlchemicalStateCreationStrategy):
     """Strategy for creating alchemical states using Sire."""
 
-    _TMP_DIR = "tmp_fes_ml_sire"
+    _TMP_PREFIX = "tmp_fes_ml_sire_"
 
     _DYNAMIC_KWARGS = {
         "timestep": "1fs",
@@ -63,7 +64,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         self,
         top_file: str,
         crd_file: str,
-        alchemical_atoms: List[int],
+        alchemical_atoms: AlchemicalAtoms,
         lambda_schedule: Dict[str, Union[float, int]],
         minimise_iterations: int = 1,
         dynamics_kwargs: Optional[Dict[str, Any]] = None,
@@ -71,6 +72,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         integrator: Optional[Any] = None,
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
+        work_dir: Optional[str] = None,
         *args,
         **kwargs,
     ) -> AlchemicalState:
@@ -83,8 +85,9 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             Path to the topology file.
         crd_file : str
             Path to the coordinate file.
-        alchemical_atoms : list of int
-            A list of atom indices to be alchemically modified.
+        alchemical_atoms : list of int or dict of str to list of int
+            Atom indices to be alchemically modified, or a dictionary mapping alchemical
+            group names (the ``group`` in ``"Name:group"`` schedule keys) to atom indices.
         lambda_schedule : dict
             A dictionary mapping the name of the alchemical modification to the λ value.
         minimise_iterations : int, optional, default=1
@@ -100,9 +103,12 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             The OpenMM integrator to use. If None, the integrator is the one used in the dynamics_kwargs, if provided.
             Otherwise, the default is a LangevinMiddle integrator with a 1 fs timestep and a 298.15 K temperature.
         keep_tmp_files : bool, optional, default=True
-            Whether to keep the temporary files created by the strategy.
+            Whether to keep the files written by the strategy. A ``work_dir`` given by the caller is never deleted.
         modifications_kwargs : dict
             A dictionary of keyword arguments for the modifications.
+        work_dir : str, optional, default=None
+            Directory for the files written by the strategy. By default a new ``tmp_fes_ml_sire_*``
+            directory in the current directory, unique to this state.
 
         Returns
         -------
@@ -120,23 +126,29 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         # Report the creation settings
         self._report_dict(passed_args, dict_name="Sire creation settings")
 
+        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
+
         # Load the molecular system.
         mols = _sr.load(top_file, crd_file, show_warnings=True)
 
+        # Alchemical groups (a list of atoms is the default group) and the union of their atoms
+        alchemical_groups = normalise_alchemical_groups(alchemical_atoms)
+        all_atoms = all_alchemical_atoms(alchemical_groups)
+
         # Select the alchemical subsystem
-        alchemical_subsystem = mols.atoms(alchemical_atoms)
+        alchemical_subsystem = mols.atoms(all_atoms)
 
         # Write the alchemical subsystem and full system parm7 to temp files
         alchemical_prm7 = _sr.save(
             alchemical_subsystem,
-            directory=self._TMP_DIR,
+            directory=work_dir,
             filename="alchemical_subsystem.prm7",
             format=["prm7"],
         )
 
         parm7 = _sr.save(
             mols,
-            directory=self._TMP_DIR,
+            directory=work_dir,
             filename="full_system.prm7",
             format=["prm7"],
         )
@@ -161,32 +173,35 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
         modifications_kwargs = _deepcopy(modifications_kwargs) or {}
 
+        # Every modification that will be applied, including those added only as dependencies
+        planned = self._planned_modifications(lambda_schedule, alchemical_atoms, modifications_kwargs)
+
         # Handle EMLEPotential modifications
-        emle_instances = self._get_modification_instances(lambda_schedule, "EMLEPotential")
-        if emle_instances:
-            for modification_name in emle_instances:
-                modifications_kwargs[modification_name] = modifications_kwargs.get(modification_name, {})
-                modifications_kwargs[modification_name]["mols"] = mols
-                modifications_kwargs[modification_name]["parm7"] = alchemical_prm7[0]
-                modifications_kwargs[modification_name]["mm_charges"] = _np.asarray(
-                    [atom.charge().value() for atom in mols.atoms(alchemical_atoms)]
-                )
+        for modification_name in self._get_modification_instances(planned, "EMLEPotential"):
+            group = ModificationName(modification_name).group
+            group_atoms = alchemical_groups.get(group, all_atoms)
+            parm7 = alchemical_prm7[0]
+            if sorted(group_atoms) != all_atoms:
+                parm7 = _sr.save(
+                    mols.atoms(group_atoms),
+                    directory=work_dir,
+                    filename=f"alchemical_subsystem_{group}.prm7",
+                    format=["prm7"],
+                )[0]
+            emle_kwargs_instance = self._instance_kwargs(modifications_kwargs, modification_name)
+            emle_kwargs_instance["mols"] = mols
+            emle_kwargs_instance["parm7"] = parm7
+            emle_kwargs_instance["mm_charges"] = _np.asarray([atom.charge().value() for atom in mols.atoms(group_atoms)])
 
         # Handle ML-related modifications
-        ml_types = ["MLPotential", "MLInterpolation", "MLCorrection"]
-        ml_instances = []
-        for ml_type in ml_types:
-            ml_instances.extend(self._get_modification_instances(lambda_schedule, ml_type))
-
-        if ml_instances:
-            modifications_kwargs["MLPotential"] = modifications_kwargs.get("MLPotential", {})
-            modifications_kwargs["MLPotential"]["topology"] = topology
+        for modification_name in self._get_modification_instances(planned, "MLPotential"):
+            self._instance_kwargs(modifications_kwargs, modification_name)["topology"] = topology
 
         # Remove constraints involving alchemical atoms
         if remove_constraints:
             for i in range(omm_system.getNumConstraints() - 1, -1, -1):
                 p1, p2, _ = omm_system.getConstraintParameters(i)
-                if p1 in alchemical_atoms or p2 in alchemical_atoms:
+                if p1 in all_atoms or p2 in all_atoms:
                     omm_system.removeConstraint(i)
 
         # Recent Sire keeps the dispersion correction in a context parameter, which the new Simulation would lose
@@ -230,9 +245,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             modifications=lambda_schedule,
         )
 
-        if not keep_tmp_files:
-            # Clean up the temporary directory
-            _shutil.rmtree(self._TMP_DIR)
+        alc_state.work_dir = self._remove_work_dir(work_dir, created_work_dir, keep_tmp_files)
 
         logger.debug("Alchemical state created successfully.")
         logger.debug("=" * 100)
