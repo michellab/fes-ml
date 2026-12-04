@@ -12,6 +12,7 @@ dependencies:
   - numpy
   - networkx
   - h5py
+  - pyyaml
   # OpenMM 8.5 is built against NumPy 2, which mace-torch (pip) installs (#17)
   - openmm>=8.5
   - coloredlogs

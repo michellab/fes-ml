@@ -20,3 +20,15 @@ can also run this command on the windows that are not finished yet. The command 
 windows come from one run, and prints the free energy of the last state minus that of the first,
 in kJ/mol and kcal/mol. Add `--json result.json` to keep the full result, with the overlap matrix.
 It needs pymbar (`pip install pymbar`, or the `analysis` extra).
+
+## Protocol files
+
+`protocol/benzene_hydration.yaml` runs the same kind of calculation from one YAML file:
+
+```bash
+cd protocol
+fes-ml validate benzene_hydration.yaml
+fes-ml run benzene_hydration.yaml
+```
+
+See [Protocol files](https://michellab.github.io/fes-ml/guide/protocol/) in the user guide.

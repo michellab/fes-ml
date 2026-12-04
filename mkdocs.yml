@@ -13,6 +13,7 @@ nav:
   - Home: index.md
   - Installation: installation.md
   - User guide:
+      - Protocol files: guide/protocol.md
       - λ schedules and modifications: guide/schedules.md
       - Running simulations: guide/running.md
       - Output files and analysis: guide/analysis.md
@@ -23,13 +24,12 @@ nav:
   - API reference:
       - FES and sampling: api/fes.md
       - Output and analysis: api/analysis.md
+      - Protocol files: api/protocol.md
       - Alchemist and states: api/alchemical.md
       - Modifications: api/modifications.md
       - Creation strategies: api/strategies.md
   - Changelog: changelog.md
 
-exclude_docs: |
-  design/
 
 markdown_extensions:
   - admonition
