@@ -82,7 +82,9 @@ def test_planned_modifications_get_only_the_inputs_they_declare(monkeypatch):
 
     kwargs = {"Wants": {"opt": 1}}
     groups = {"a": [0], "b": [1]}
-    Strategy._provide_inputs(["Wants:a", "Wants:b", "Plain:a"], kwargs, {"topology": provider("topology"), "mols": provider("mols")}, groups, [0, 1])
+    Strategy._provide_inputs(
+        ["Wants:a", "Wants:b", "Plain:a"], kwargs, {"topology": provider("topology"), "mols": provider("mols")}, groups, [0, 1]
+    )
 
     assert kwargs["Wants:a"] == {"opt": 1, "topology": "topology-a", "mols": "mols-a"}  # keeps the Name-level options
     assert kwargs["Wants:b"] == {"opt": 1, "topology": "topology-b", "mols": "mols-b"}

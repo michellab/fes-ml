@@ -1,7 +1,7 @@
 """Module for the LJSoftCoreModification class and its factory."""
 
 import logging
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Union
 
 import openmm as _mm
 import openmm.app as _app
@@ -109,7 +109,8 @@ class LJSoftCoreModification(BaseModification):
         # Read sigma and epsilon before this group's epsilon is zeroed in the NonbondedForce
         parameters = [nb_force.getParticleParameters(index)[1:] for index in range(system.getNumParticles())]
 
-        soft_core_force = self._softcore_force(nb_force, lambda_value, *options)
+        own_parameter = str(self.lambda_parameter)
+        soft_core_force = self._softcore_force(nb_force, {own_parameter: lambda_value}, *options)
         for sigma, epsilon in parameters:
             soft_core_force.addParticle([sigma, epsilon])
         soft_core_force.addInteractionGroup(own_atoms, environment)
@@ -122,12 +123,13 @@ class LJSoftCoreModification(BaseModification):
             other_force = self._find_softcore_force(system, other.name)
             if other_force is None:
                 continue
-            if other_force.getEnergyFunction() != self._energy_expression(other.lambda_value, include_repulsion, include_attraction):
+            other_parameter = str(self.lambda_parameter_for(group))
+            if other_force.getEnergyFunction() != self._energy_expression(other_parameter, include_repulsion, include_attraction):
                 raise ValueError(
                     f"'{self.modification_name}' and '{other.name}' use different softcore options; "
                     "interactions between LJSoftCore groups need the same options."
                 )
-            cross_force = self._softcore_force(nb_force, lambda_value * float(other.lambda_value), *options)  # type: ignore[arg-type]
+            cross_force = self._softcore_force(nb_force, {own_parameter: lambda_value, other_parameter: float(other.lambda_value)}, *options)  # type: ignore[arg-type]
             for index, (sigma, epsilon) in enumerate(parameters):
                 if index in own_set:
                     cross_force.addParticle([sigma, epsilon])
@@ -148,6 +150,8 @@ class LJSoftCoreModification(BaseModification):
 
         return system
 
+    LAMBDA_PARAMETER = "lambda_sterics"
+
     @staticmethod
     def _find_softcore_force(system: _mm.System, name: str) -> Optional[_mm.CustomNonbondedForce]:
         for force in system.getForces():
@@ -157,7 +161,7 @@ class LJSoftCoreModification(BaseModification):
 
     @staticmethod
     def _energy_expression(lambda_value, include_repulsion: bool, include_attraction: bool) -> str:
-        """Softcore LJ energy expression; lambda_value is written in as a constant."""
+        """Softcore LJ energy expression; ``lambda_value`` is a global parameter name or a product of them (R3)."""
         # Standard LJ: 4*epsilon*(x^2 - x) where x = (sigma/r)^6
         # Softcore LJ: 4*epsilon*(x_soft^2 - x_soft) where x_soft = (sigma/reff)^6
         terms = []
@@ -189,14 +193,19 @@ class LJSoftCoreModification(BaseModification):
     def _softcore_force(
         self,
         nb_force: _mm.NonbondedForce,
-        lambda_value,
+        parameters: Dict[str, float],
         include_repulsion: bool,
         include_attraction: bool,
         useSwitchingFunction: Optional[bool],
         useLongRangeCorrection: Optional[bool],
     ) -> _mm.CustomNonbondedForce:
-        """A softcore CustomNonbondedForce with the NonbondedForce's cutoff settings and no particles yet."""
-        expr = self._energy_expression(lambda_value, include_repulsion, include_attraction)
+        """
+        A softcore CustomNonbondedForce with the NonbondedForce's cutoff settings and no particles yet.
+
+        ``parameters`` maps global parameter names to their values; the force's lambda is their product.
+        """
+        lambda_expression = "*".join(sorted(parameters)) if len(parameters) == 1 else "(" + "*".join(sorted(parameters)) + ")"
+        expr = self._energy_expression(lambda_expression, include_repulsion, include_attraction)
         logger.debug(f"Softcore LJ expression: {expr}")
 
         soft_core_force = _mm.CustomNonbondedForce(expr)
@@ -215,13 +224,12 @@ class LJSoftCoreModification(BaseModification):
         soft_core_force.setUseSwitchingFunction(nb_force.getUseSwitchingFunction() if useSwitchingFunction is None else useSwitchingFunction)
         soft_core_force.setSwitchingDistance(nb_force.getSwitchingDistance())
 
-        if abs(lambda_value) < 1e-8:
-            # Cannot use long range correction with a force that does not depend on r
-            soft_core_force.setUseLongRangeCorrection(False)
-        else:
-            soft_core_force.setUseLongRangeCorrection(
-                nb_force.getUseDispersionCorrection() if useLongRangeCorrection is None else useLongRangeCorrection
-            )
+        # Lambda is a global parameter, so the energy depends on r even at lambda = 0 (where the correction is 0)
+        soft_core_force.setUseLongRangeCorrection(
+            nb_force.getUseDispersionCorrection() if useLongRangeCorrection is None else useLongRangeCorrection
+        )
+        for name, value in sorted(parameters.items()):
+            soft_core_force.addGlobalParameter(name, float(value))
 
         # https://github.com/openmm/openmm/issues/1877
         soft_core_force.addPerParticleParameter("sigma")

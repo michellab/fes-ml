@@ -46,6 +46,8 @@ class ChargeTransferModification(BaseModification):
     pre_dependencies: List[str] = []
     post_dependencies: List[str] = []
 
+    LAMBDA_PARAMETER = "lambda_charge_transfer"
+
     @staticmethod
     def get_is_donor_acceptor(topology: "_Topology", alchemical_atoms: List[int], symmetric: bool = False) -> tuple[list[int], list[int]]:
         """
@@ -129,7 +131,8 @@ class ChargeTransferModification(BaseModification):
         """
         _ForceField = require("ChargeTransfer", "openff.toolkit").ForceField
         # Convert units
-        energy_function = f"-{lambda_value}*donor_acceptor*epsilon*exp(-r/sigma);"
+        parameter = str(self.lambda_parameter)
+        energy_function = f"-{parameter}*donor_acceptor*epsilon*exp(-r/sigma);"
         energy_function += "sigma = sqrt(sigma1*sigma2);"
         energy_function += "epsilon = (epsilon1*epsilon2);"
         energy_function += "donor_acceptor = 1;"  # isDonor1*isAcceptor2 + isDonor2*isAcceptor1;"
@@ -139,6 +142,7 @@ class ChargeTransferModification(BaseModification):
         # Create a CustomNonbondedForce to compute the CT
         charge_transfer_force = _mm.CustomNonbondedForce(energy_function)
         charge_transfer_force.setName(self.modification_name)
+        charge_transfer_force.addGlobalParameter(parameter, float(lambda_value))  # type: ignore[arg-type]
         # Short-ranged: keep the cutoff, periodic only if the system is (B23: vacuum failed)
         if system.usesPeriodicBoundaryConditions():
             charge_transfer_force.setNonbondedMethod(_mm.CustomNonbondedForce.CutoffPeriodic)

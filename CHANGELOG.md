@@ -6,6 +6,11 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- **λ is an OpenMM global parameter** for LJSoftCore (`lambda_sterics`) and ChargeTransfer
+  (`lambda_charge_transfer`), and for ChargeScaling (`lambda_electrostatics`, via NonbondedForce
+  parameter offsets) with `modifications_kwargs={"ChargeScaling": {"use_global_parameter": True}}`;
+  names are suffixed `_<group>` for named groups. A state's Context can move to another λ with
+  `context.setParameter(...)`; `modification.lambda_parameter` gives the name. Energies unchanged.
 - **Checkpoints store plain data** (counters, reduced potentials, positions and box in nm, the
   arguments that created the states) instead of pickling the `FES` object. Checkpoints written by
   earlier versions are still read.

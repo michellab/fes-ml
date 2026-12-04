@@ -44,6 +44,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         IntraMolecularNonBondedExceptionsModification.NAME,
     ]
 
+    LAMBDA_PARAMETER = None  # adds the ML forces; no lambda of its own
+
     def apply(
         self,
         system: _mm.System,
