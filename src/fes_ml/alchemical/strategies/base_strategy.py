@@ -245,9 +245,10 @@ class AlchemicalStateCreationStrategy(ABC):
             The modified OpenMM system.
         """
         # Remove constraints involving alchemical atoms
+        atom_set = set(atoms)
         for i in range(system.getNumConstraints() - 1, -1, -1):
             p1, p2, _ = system.getConstraintParameters(i)
-            if p1 in atoms or p2 in atoms:
+            if p1 in atom_set or p2 in atom_set:
                 system.removeConstraint(i)
 
         return system

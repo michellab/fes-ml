@@ -11,7 +11,7 @@ on:
     types: [published]
 
 jobs:
-  pre-commit:
+  lint:
     strategy:
       matrix:
         os: [ubuntu-latest]
@@ -23,15 +23,37 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
 
       - name: Pre-commit hooks
         uses: pre-commit/action@v3.0.1
 
-  build:
-    needs: pre-commit
+  core:
+    # A core install (OpenMM, NumPy, networkx from PyPI): fes_ml must import and the unit tests
+    # must pass without Sire, OpenFF, EMLE or the ML packages.
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install fes-ml (core only)
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install ".[tests]"
+
+      - name: Unit tests
+        run: python3 -m pytest tests/unit -m "not slow"
+
+  tests:
+    needs: lint
 
     strategy:
       matrix:
@@ -71,12 +93,13 @@ jobs:
 
       - name: Pytest coverage comment
         id: coverage-comment
-        uses: MishaKav/pytest-coverage-comment@main
+        uses: MishaKav/pytest-coverage-comment@v1.13.1
         with:
           pytest-coverage-path: ./pytest-coverage.txt
           junitxml-path: ./pytest.xml
 
       - name: Create the Badge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: schneegans/dynamic-badges-action@v1.7.0
         with:
           auth: ${{ secrets.GIST_SECRET }}
@@ -87,40 +110,28 @@ jobs:
           color: ${{ steps.coverage-comment.outputs.color }}
           namedLogo: python
 
-  # release:
-  #   needs: build
-  #   if: startsWith(github.ref, 'refs/tags')
+  release:
+    # Publishes to PyPI with trusted publishing (no API token). Needs a trusted publisher
+    # for this repository and the "pypi" environment configured on PyPI and GitHub.
+    needs: tests
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  #   strategy:
-  #     matrix:
-  #         os: [ubuntu-latest]
-  #         python-version: ["3.12"]
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-  #   runs-on: ${{ matrix.os }}
-  #   steps:
-  #     - name: Checkout repository
-  #       uses: actions/checkout@v4
+      - name: Build distributions
+        run: |
+          python3 -m pip install --upgrade pip build
+          python3 -m build --sdist --wheel --outdir dist/
 
-  #     - name: Set up Python ${{ matrix.python-version }}
-  #       uses: actions/setup-python@v4
-  #       with:
-  #         python-version: ${{ matrix.python-version }}
-
-  #     - name: Install release dependencies
-  #       run: |
-  #         python3 -m pip install --upgrade pip
-  #         python3 -m pip install build --user
-
-  #     - name: Generate distribution archives
-  #       run: python3 -m build --sdist --wheel --outdir dist/
-
-  #     - name: Publish distrbution to TestPyPI
-  #       uses: pypa/gh-action-pypi-publish@release/v1
-  #       with:
-  #         password: ${{ secrets.TEST_PYPI_API_TOKEN   }}
-  #         repository_url: https://test.pypi.org/legacy/
-
-  #     - name: Publish distribution to PyPI
-  #       uses: pypa/gh-action-pypi-publish@release/v1
-  #       with:
-  #         password: ${{ secrets.PYPI_API_TOKEN }}
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

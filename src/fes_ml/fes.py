@@ -1,6 +1,7 @@
 """Free Energy Simulation (FES) module."""
 
 import logging
+import math
 import os
 import pickle
 import warnings
@@ -10,8 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import openmm as _mm
 import openmm.unit as _unit
 
-from .alchemical import AlchemicalState
-from .alchemical import alchemical_factory as alchemical_factory
+from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory
 from .utils import is_number
 
 logger = logging.getLogger(__name__)
@@ -70,14 +70,11 @@ class FES:
         ----------
         output_prefix : str, optional, default="fes"
             Prefix for the output files.
-        checkpoint_frequency : int, optional, default=100
-            Frequency to save the state of the FES object.
+        checkpoint_frequency : int, optional, default=10
+            Save the state of the FES object every ``checkpoint_frequency`` iterations (0: never).
         checkpoint_file : str, optional, default=f"{output_prefix}.pickle"
             Path to the checkpoint file.
-        write_frame_frequency : int, optional, default=0
-            Frequency (in number of iterations) to write the frames to a DCD file.
-            If 0, the frames are not written.
-        restart : bool, optional, default=False
+        restart : bool, optional, default=True
             Whether to restart from the last checkpoint.
         recreate_alchemical_states : bool, optional, default=False
             Whether to recreate the alchemical states upon deserialization.
@@ -132,7 +129,8 @@ class FES:
             )
 
             for alc in self.alchemical_states:
-                assert isinstance(alc, AlchemicalState), "alchemical_state must be an AlchemicalState object."
+                if not isinstance(alc, AlchemicalState):
+                    raise TypeError("alchemical_state must be an AlchemicalState object.")
                 alc.check_integrity()
                 if getattr(self, "_positions", None) is not None:
                     alc.context.setPositions(self._positions)
@@ -153,6 +151,35 @@ class FES:
             pickle.dump(state, f)
 
         logger.info(f"Saved state to {self.checkpoint_file}")
+
+    @staticmethod
+    def _check_lambda_schedule(lambda_schedule: Dict[str, List[Union[float, None]]]) -> int:
+        """
+        Check the λ schedule and return the number of windows.
+
+        Raises ``ValueError`` if it is empty, if the rows differ in length, if a value is not a
+        finite number or ``None``, or if a window has no value at all. Warns about values outside [0, 1].
+        """
+        if not lambda_schedule:
+            raise ValueError("The λ schedule is empty.")
+        lengths = {name: len(values) for name, values in lambda_schedule.items()}
+        nstates = next(iter(lengths.values()))
+        if nstates == 0:
+            raise ValueError("The λ schedule has no windows.")
+        if any(n != nstates for n in lengths.values()):
+            raise ValueError(f"All λ parameters must have the same number of λ values; got {lengths}.")
+        for name, values in lambda_schedule.items():
+            for window, value in enumerate(values):
+                if value is None:
+                    continue
+                if not is_number(value) or not math.isfinite(value):
+                    raise ValueError(f"λ value {value!r} of '{name}' in window {window} is not a finite number or None.")
+                if not 0.0 <= value <= 1.0:
+                    warnings.warn(f"λ value {value} of '{name}' in window {window} is outside [0, 1].", stacklevel=3)
+        for window in range(nstates):
+            if all(values[window] is None for values in lambda_schedule.values()):
+                raise ValueError(f"Window {window} has no λ values (all None).")
+        return nstates
 
     def create_alchemical_states(
         self,
@@ -216,12 +243,8 @@ class FES:
         self._modifications_kwargs = modifications_kwargs
         self._strategy_name = strategy_name
 
-        # Check that that each parameter has the same number of λ values
-        nstates_param = [len(lambda_schedule.get(lambda_param, [])) for lambda_param in lambda_schedule]
-
-        nstates = nstates_param[0]
-        if not all([n == nstates for n in nstates_param]):
-            raise ValueError("All λ parameters must have the same number of λ values.")
+        # Check the schedule before any state is built
+        nstates = self._check_lambda_schedule(lambda_schedule)
 
         self.alchemical_states = []
         for i in range(nstates):
@@ -307,7 +330,8 @@ class FES:
             else:
                 alchemical_state = self.alchemical_states[window]
 
-        assert isinstance(alchemical_state, AlchemicalState), "alchemical_state must be an AlchemicalState object."
+        if not isinstance(alchemical_state, AlchemicalState):
+            raise TypeError("alchemical_state must be an AlchemicalState object.")
         alchemical_state.check_integrity()
 
         logger.info(f"Minimizing {alchemical_state} with tolerance {tolerance} and max_iterations {max_iterations}")
@@ -347,8 +371,8 @@ class FES:
         """
         if window is None and alchemical_state is None:
             # Attempt batch minimization
-            assert self.alchemical_states is not None, "The alchemical states have not been created. Run `create_alchemical_states` first."
-
+            if self.alchemical_states is None:
+                raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
             for alc in self.alchemical_states:
                 self._minimize_state(tolerance, max_iterations, alc, reporter=reporter)
         else:
@@ -388,7 +412,8 @@ class FES:
             else:
                 alchemical_state = self.alchemical_states[window]
 
-        assert isinstance(alchemical_state, AlchemicalState), "alchemical_state must be an AlchemicalState object."
+        if not isinstance(alchemical_state, AlchemicalState):
+            raise TypeError("alchemical_state must be an AlchemicalState object.")
         alchemical_state.check_integrity()
 
         # Append reporters to the simulation
@@ -429,8 +454,8 @@ class FES:
         """
         if window is None and alchemical_state is None:
             # Attempt batch equilibration
-            assert self.alchemical_states is not None, "The alchemical states have not been created. Run `create_alchemical_states` first."
-
+            if self.alchemical_states is None:
+                raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
             for alc in self.alchemical_states:
                 self._equilibrate_state(nsteps, alc, reporters=reporters)
         else:
@@ -474,7 +499,8 @@ class FES:
                 alchemical_state = self.alchemical_states[window]
 
         # Check the integrity of the alchemical state
-        assert isinstance(alchemical_state, AlchemicalState), "alchemical_state must be an AlchemicalState object."
+        if not isinstance(alchemical_state, AlchemicalState):
+            raise TypeError("alchemical_state must be an AlchemicalState object.")
         alchemical_state.check_integrity()
 
         if not self._U_kl:
@@ -540,8 +566,8 @@ class FES:
         u_kln : np.ndarray
             Array with the potential energies of the simulations.
         """
-        assert self.alchemical_states is not None, "The alchemical states have not been created. Run `create_alchemical_states` first."
-
+        if self.alchemical_states is None:
+            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
         # Resume from the last checkpoint
         if not self._U_kln:
             self._alc_id = 0

@@ -217,7 +217,7 @@ class Alchemist:
             if not isinstance(entry, Mapping) or entry.get("alchemical_atoms") is None:
                 continue
             group = ModificationName(name).group if ":" in name else None
-            if group in groups and set(entry["alchemical_atoms"]) != set(groups[group]):
+            if group is not None and group in groups and set(entry["alchemical_atoms"]) != set(groups[group]):
                 raise ValueError(f"'alchemical_atoms' of '{name}' differ from the atoms of alchemical group '{group}'.")
 
     @staticmethod

@@ -1,12 +1,21 @@
+"""
+Charge-transfer modification: a short-ranged attractive term between the alchemical atoms and the rest.
+
+The energy is ``-lambda * epsilon_ij * exp(-r / sigma_ij)``, with ``sigma_ij = sqrt(sigma_i * sigma_j)`` and
+``epsilon_ij = epsilon_i * epsilon_j`` taken from a separate offxml file, a 6 Å cutoff and a switch from 5 Å.
+"""
+
 import logging
-from typing import List, Optional, Union
+from typing import TYPE_CHECKING, List, Optional, Union
 
 import openmm as _mm
 import openmm.unit as _unit
-from openff.toolkit.topology import Topology as _Topology
-from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 
+from ..._optional import require
 from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
+
+if TYPE_CHECKING:
+    from openff.toolkit.topology import Topology as _Topology
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +46,7 @@ class ChargeTransferModification(BaseModification):
     post_dependencies: List[str] = []
 
     @staticmethod
-    def get_is_donor_acceptor(topology: _Topology, alchemical_atoms: List[int], symmetric: bool = False) -> tuple[list[int], list[int]]:
+    def get_is_donor_acceptor(topology: "_Topology", alchemical_atoms: List[int], symmetric: bool = False) -> tuple[list[int], list[int]]:
         """
         Generate per-atom flags for donors and acceptors.
 
@@ -60,28 +69,22 @@ class ChargeTransferModification(BaseModification):
             1 if the atom is N or O, 0 otherwise.
         """
         n_atoms = topology.n_atoms
+        alchemical_set = set(alchemical_atoms)
         is_donor = [0] * n_atoms
         is_acceptor = [0] * n_atoms
 
         for idx, atom in enumerate(topology.atoms):
             # Donor: hydrogen bonded to N/O/S
-            if atom.atomic_number == 1 and (symmetric or idx in alchemical_atoms):
+            if atom.atomic_number == 1 and (symmetric or idx in alchemical_set):
                 for bonded_atom in atom.bonded_atoms:
                     if bonded_atom.atomic_number in [7, 8, 16]:
                         is_donor[idx] = 1
                         break
             # Acceptor: heavy atoms
-            elif atom.atomic_number == 8 and (symmetric or idx not in alchemical_atoms):
-                # num_H = sum(b.atomic_number == 1 for b in atom.bonded_atoms)
+            elif atom.atomic_number == 8 and (symmetric or idx not in alchemical_set):
                 is_acceptor[idx] = 1
             elif atom.atomic_number == 7:
-                # Nitrogen
-                # num_H = sum(b.atomic_number == 1 for b in atom.bonded_atoms)
                 is_acceptor[idx] = 1
-                # if num_H != 1 and num_H != 2:  # optionally exclude primary/secondary amines
-                #    is_acceptor[idx] = 1
-                # elif num_H == 0:  # tertiary amine
-                #    is_acceptor[idx] = 1
 
         return is_donor, is_acceptor
 
@@ -91,13 +94,13 @@ class ChargeTransferModification(BaseModification):
         alchemical_atoms: List[int],
         original_offxml: List[str],
         ct_offxml: str,
-        topology_off: _Topology,
+        topology_off: "_Topology",
         lambda_value: Optional[Union[float, int]] = 1.0,
         *args,
         **kwargs,
     ) -> _mm.System:
         """
-        Apply the LJ soft core modification to the system.
+        Add the charge-transfer term between the alchemical atoms and the rest of the system.
 
         Parameters
         ----------
@@ -123,6 +126,7 @@ class ChargeTransferModification(BaseModification):
         openmm.System
             The modified system.
         """
+        _ForceField = require("ChargeTransfer", "openff.toolkit").ForceField
         # Convert units
         energy_function = f"-{lambda_value}*donor_acceptor*epsilon*exp(-r/sigma);"
         energy_function += "sigma = sqrt(sigma1*sigma2);"
@@ -147,15 +151,6 @@ class ChargeTransferModification(BaseModification):
         # Add per-particle parameters to the CustomNonbondedForce
         charge_transfer_force.addPerParticleParameter("sigma")
         charge_transfer_force.addPerParticleParameter("epsilon")
-        # charge_transfer_force.addPerParticleParameter("isDonor")
-        # charge_transfer_force.addPerParticleParameter("isAcceptor")
-
-        # Update the Lennard-Jones parameters in the CustomNonbondedForce
-        # force_field = _ForceField(*original_offxml)
-        # labels = force_field.label_molecules(topology_off)
-
-        # Get atom types
-        # atom_types = [val.id for mol in labels for _, val in mol["vdW"].items()]
 
         # Donor/acceptor flags (get_is_donor_acceptor) are not used: the energy has donor_acceptor = 1 (B23)
 
@@ -176,7 +171,7 @@ class ChargeTransferModification(BaseModification):
             charge_transfer_force.addParticle(
                 [
                     ct_params[at_type]["sigma"],
-                    ct_params[at_type]["epsilon"],  # * 10.0,
+                    ct_params[at_type]["epsilon"],
                     # is_donor[index],
                     # is_acceptor[index],
                 ]

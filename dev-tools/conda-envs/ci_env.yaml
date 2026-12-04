@@ -1,31 +1,26 @@
-name: fes-ml-aev-ci
+# CI environment (CPU): everything the test suite needs.
+name: fes-ml-ci
 
 channels:
   - conda-forge
-  - openbiosim/label/emle
+  - openbiosim
 
 dependencies:
-  - python=3.12  
-  - ambertools
-  - compilers
-  - eigen
-  - loguru
+  - python=3.12
+  - numpy
+  - networkx
   - openmm>=8.1
-  - openmm-ml
-  - openmmforcefields
+  - coloredlogs
+  - sire
   - openff-toolkit
   - openff-interchange
-  - nnpops           
-  - pybind11
-  - pytorch            
-  - torchvision
-  - torchaudio
-  - sire
+  - ambertools
+  - openmm-torch
+  - openmm-ml
+  - pytorch=*=cpu*
   - torchani
-  - pygit2
-  - pyyaml
+  - pytest
+  - pytest-cov
   - pip
   - pip:
-      - git+https://github.com/chemle/emle-engine.git
-      - coloredlogs
-      - mace-torch
+    - git+https://github.com/chemle/emle-engine.git@85bb26207bff651fda4c765b16516a11ae1625db

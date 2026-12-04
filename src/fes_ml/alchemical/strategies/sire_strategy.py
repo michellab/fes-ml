@@ -199,10 +199,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
         # Remove constraints involving alchemical atoms
         if remove_constraints:
-            for i in range(omm_system.getNumConstraints() - 1, -1, -1):
-                p1, p2, _ = omm_system.getConstraintParameters(i)
-                if p1 in all_atoms or p2 in all_atoms:
-                    omm_system.removeConstraint(i)
+            self._remove_constraints(omm_system, all_atoms)
 
         # Recent Sire keeps the dispersion correction in a context parameter, which the new Simulation would lose
         self._use_nonbonded_dispersion_correction(omm_context, omm_system)
@@ -230,7 +227,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         try:
             simulation.context.setVelocitiesToTemperature(integrator.getTemperature())
         except AttributeError:
-            simulation.context.setVelocitiesToTemperature(float(dynamics_kwargs["temperature"][:-1]))
+            simulation.context.setVelocitiesToTemperature(float(str(dynamics_kwargs["temperature"])[:-1]))
 
         # Report the energy decomposition after applying the alchemical modifications
         self._report_energy_decomposition(simulation.context, omm_system)

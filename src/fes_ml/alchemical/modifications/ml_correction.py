@@ -6,8 +6,7 @@ from typing import List, Tuple
 import openmm as _mm
 
 from .base_modification import BaseModification, BaseModificationFactory, Phase
-from .intramolecular import (IntraMolecularBondedRemovalModification,
-                             IntraMolecularNonBondedExceptionsModification)
+from .intramolecular import IntraMolecularBondedRemovalModification, IntraMolecularNonBondedExceptionsModification
 from .ml_base_modification import MLBaseModification
 from .ml_potential import MLPotentialModification
 

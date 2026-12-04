@@ -12,17 +12,14 @@ import openmm.app as _app
 import openmm.unit as _unit
 
 # OpenFF imports
-from openff.interchange.components._packmol import UNIT_CUBE as _UNIT_CUBE
-from openff.interchange.components._packmol import pack_box as _pack_box
 from openff.interchange.components.mdconfig import MDConfig as _MDConfig
 from openff.interchange.exceptions import UnsupportedExportError as _UnsupportedExportError
-from openff.interchange.interop.openmm._positions import to_openmm_positions as _to_openmm_positions
-from openff.toolkit import Molecule as _Molecule
-from openff.toolkit import Topology as _Topology
+from openff.toolkit import Molecule as _Molecule, Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 
 # FES-ML imports
+from ..._compat.openff import pack_box as _pack_box, to_openmm_positions as _to_openmm_positions, unit_cube as _unit_cube
 from ...utils import is_number
 from ..alchemical_state import AlchemicalState
 from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
@@ -58,7 +55,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     }
 
     _PACKMOL_KWARGS = {
-        "box_shape": _UNIT_CUBE,
+        "box_shape": _unit_cube(),
         "target_density": 1.0 * _offunit.gram / _offunit.milliliter,
     }
 
@@ -130,8 +127,14 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         logger.warning("Assuming the water molecule is rigid.")
         water = _Molecule.from_smiles("O")
 
+        is_water_cache: Dict[int, bool] = {}
+
         def _is_water(molecule: _Molecule) -> bool:
-            return molecule.is_isomorphic_with(water)
+            # One isomorphism check per molecule, not per bond
+            key = id(molecule)
+            if key not in is_water_cache:
+                is_water_cache[key] = molecule.is_isomorphic_with(water)
+            return is_water_cache[key]
 
         for bond in interchange.topology.bonds:
             heavy_atom, hydrogen_atom = bond.atoms
@@ -345,8 +348,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 logger.warning(f"The size of the alchemical region is {len(alchemical_atoms)}. This seems like too much.")
 
         else:
-            assert isinstance(alchemical_atoms, list), "Alchemical_atoms must be a list of int."
-
+            if not isinstance(alchemical_atoms, list):
+                raise TypeError("Alchemical_atoms must be a list of int.")
         logger.debug(f"Alchemical atoms: {alchemical_atoms}")
         return alchemical_atoms
 
@@ -496,7 +499,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             If not None, the topology is created from this file, which is assumed to contain all the molecules.
         write_pdb : bool, optional, default=True
             Save coordinates and topology to a PDB file.
-        write_system_xml : bool, optional, default=False
+        write_system_xml : bool, optional, default=True
             Save the OpenMM system to an XML file.
         partial_charges_method : str, optional, default="am1bcc"
             The method to use for assigning partial charges to the ligand.
@@ -729,7 +732,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         if integrator is None:
             integrator = self._create_integrator(temperature, friction, timestep)
         else:
-            assert isinstance(integrator, _mm.Integrator), "integrator must be an OpenMM Integrator."
+            if not isinstance(integrator, _mm.Integrator):
+                raise TypeError("integrator must be an OpenMM Integrator.")
             integrator = _deepcopy(integrator)
 
         # Create the simulation

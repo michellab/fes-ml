@@ -225,19 +225,21 @@ The customizable options can be found [here](https://github.com/openforcefield/o
 
 ## Logging Settings
 
-By default, fes-ml logs messages at the `INFO` level, showing informative messages about overall progress without detailed debugging information. You can control the logging verbosity by setting the `FES_ML_LOG_LEVEL` environment variable:
+Importing fes-ml does not configure logging, so it does not change your application's log output. To print fes-ml's progress messages in a script, call `config_logger()` once:
+
+```python
+from fes_ml import config_logger
+
+config_logger()
+```
+
+You can control the logging verbosity by setting the `FES_ML_LOG_LEVEL` environment variable (default `INFO`):
 
 ```bash
 export FES_ML_LOG_LEVEL="DEBUG"
 ```
 
-To include log messages from packages other than fes-ml, set the `FES_ML_FILTER_LOGGERS` variable to 0:
-
-```bash
-export FES_ML_FILTER_LOGGERS=0
-```
-
-By default, this variable is set to 1, filtering out log messages from other packages.
+To show only fes-ml's messages and hide those of other packages, set `FES_ML_FILTER_LOGGERS=1`.
 
 For debugging purposes, you can report the energy decomposition of each alchemical state before and after the alchemical modification by setting the `FES_ML_LOG_DEVEL` variable to 1:
 

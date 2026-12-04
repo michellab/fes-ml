@@ -1,10 +1,12 @@
 """Module that defines the AlchemicalStateFactory class."""
 
+import importlib
 import logging
+from typing import Dict, Union
 
+from .._optional import require
 from .alchemical_state import AlchemicalState
-from .strategies import (AlchemicalStateCreationStrategy,
-                         OpenFFCreationStrategy, SireCreationStrategy)
+from .strategies.base_strategy import AlchemicalStateCreationStrategy
 
 logger = logging.getLogger(__name__)
 
@@ -17,14 +19,15 @@ class AlchemicalStateFactory:
     ----------
     strategies : dict
         A dictionary with the available strategies to create alchemical states.
-        Currently, the available strategies are: "sire".
+        Values are strategy instances, or ``"module:Class"`` paths imported on first use,
+        so that each strategy's dependencies are only needed when it is used.
     """
 
     def __init__(self) -> None:
         """Initialize the AlchemicalStateFactory."""
-        self.strategies: dict = {}
+        self.strategies: Dict[str, Union[str, AlchemicalStateCreationStrategy]] = {}
 
-    def register_strategy(self, name: str, strategy: AlchemicalStateCreationStrategy) -> None:
+    def register_strategy(self, name: str, strategy: Union[str, AlchemicalStateCreationStrategy]) -> None:
         """
         Register a new strategy to create alchemical states.
 
@@ -51,7 +54,19 @@ class AlchemicalStateFactory:
         AlchemicalStateCreationStrategy
             The strategy to create alchemical states.
         """
-        return self.strategies.get(name, None)
+        if name not in self.strategies:
+            raise ValueError(f"Unknown strategy '{name}'. Available strategies: {sorted(self.strategies)}.")
+        strategy = self.strategies[name]
+        if isinstance(strategy, str):
+            module_name, class_name = strategy.split(":")
+            try:
+                module = importlib.import_module(module_name)
+            except ImportError as error:
+                missing = (error.name or "").split(".")[0] or str(error)
+                require(f"The '{name}' strategy", missing)  # raises with an installation hint
+                raise
+            strategy = self.strategies[name] = getattr(module, class_name)()
+        return strategy
 
     def create_alchemical_state(self, strategy_name: str = "sire", *args, **kwargs) -> AlchemicalState:
         """
@@ -77,5 +92,5 @@ class AlchemicalStateFactory:
 
 # Create the alchemical factory and register the available strategies
 alchemical_factory = AlchemicalStateFactory()
-alchemical_factory.register_strategy("sire", SireCreationStrategy())
-alchemical_factory.register_strategy("openff", OpenFFCreationStrategy())
+alchemical_factory.register_strategy("sire", "fes_ml.alchemical.strategies.sire_strategy:SireCreationStrategy")
+alchemical_factory.register_strategy("openff", "fes_ml.alchemical.strategies.openff_strategy:OpenFFCreationStrategy")

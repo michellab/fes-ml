@@ -6,8 +6,7 @@ from typing import List
 import openmm as _mm
 
 from .base_modification import BaseModification, BaseModificationFactory, Phase
-from .intramolecular import (IntraMolecularNonBondedExceptionsModification,
-                             IntraMolecularNonBondedForcesModification)
+from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
 
@@ -71,10 +70,9 @@ class ChargeScalingModification(BaseModification):
             return system
         else:
             force = nonbondedforces[0]
-            for index in range(system.getNumParticles()):
-                [charge, sigma, epsilon] = force.getParticleParameters(index)
-                if index in alchemical_atoms:
-                    # Scale the charges of the alchemical atoms
-                    force.setParticleParameters(index, charge * lambda_value, sigma, epsilon)
+            for index in sorted(set(alchemical_atoms)):
+                # Scale the charges of the alchemical atoms
+                charge, sigma, epsilon = force.getParticleParameters(index)
+                force.setParticleParameters(index, charge * lambda_value, sigma, epsilon)
 
         return system

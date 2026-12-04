@@ -5,22 +5,30 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fes_ml"
 description = "A package to run hybrid ML/MM free energy simulations."
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 keywords = ["free energy simulations", "free energy", "force field", "machine learning", "openmm"]
-authors = [{email = "jmorado@ed.ac.uk"},{name = "Joao Morado"}]
+authors = [{name = "Joao Morado", email = "jmorado@ed.ac.uk"}]
 maintainers = [{name = "Joao Morado", email = "jmorado@ed.ac.uk"}]
 classifiers = [
-  "License :: OSI Approved :: GPL License",
+  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
   "Intended Audience :: Science/Research",
   "Intended Audience :: Developers",
-  "Topic :: Scientific/Engineering",
-  "Programming Language :: Python",
-  "Programming Language :: Python :: 2"
+  "Topic :: Scientific/Engineering :: Chemistry",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
 ]
 
-dynamic = [
-  "version",
-  "dependencies"
+dynamic = ["version"]
+
+# Core dependencies. Sire, AmberTools and openmm-torch are realistically conda-only:
+# the extras below describe the groups, and the conda environment files install them.
+dependencies = [
+  "openmm>=8.1",
+  "numpy",
+  "networkx",
 ]
 
 [project.readme]
@@ -32,10 +40,14 @@ file = "LICENSE.md"
 content-type = "text/markdown"
 
 [project.optional-dependencies]
-tests = [
-  "pytest",
-  "pytest-cov"
-]
+sire = ["sire"]
+openff = ["openff-toolkit", "openff-interchange"]
+ml = ["openmm-ml", "openmm-torch", "torch", "torchani"]
+emle = ["emle-engine", "sire"]
+viz = ["matplotlib"]
+analysis = ["pymbar"]
+tests = ["pytest", "pytest-cov"]
+dev = ["pytest", "pytest-cov", "ruff", "mypy", "pre-commit"]
 
 [project.urls]
 repository = "https://github.com/michellab/fes-ml"
@@ -57,14 +69,11 @@ ChargeTransfer = "fes_ml.alchemical.modifications.charge_transfer:ChargeTransfer
 source = ['src/fes_ml']
 
 [tool.setuptools.dynamic]
-version = {attr = "fes_ml.__init__.__version__"}
-# dependencies = {file = ["requirements.txt"]}
+version = {attr = "fes_ml.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["*"]
-exclude = ["*__pycache__*"]
-namespaces = true
+include = ["fes_ml*"]
 
 [tool.ruff]
 fix = true
@@ -72,7 +81,7 @@ line-length = 144
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
-ignore = ["E203", "I001"]
+ignore = ["E203"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["fes_ml"]
@@ -83,3 +92,15 @@ force-single-line = false
 python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
+# Lenient start (Phase 4): tighten module by module.
+ignore_missing_imports = true
+implicit_optional = true
+files = ["src/fes_ml"]
+
+[[tool.mypy.overrides]]
+# Not yet clean; remove a module from this list once mypy passes on it.
+module = ["fes_ml.fes", "fes_ml.alchemical.strategies.openff_strategy"]
+ignore_errors = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

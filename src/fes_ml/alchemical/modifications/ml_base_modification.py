@@ -19,6 +19,8 @@ class MLBaseModification:
     group ``g`` uses ``TorchForce:g``, ``PythonForce:g`` and ``lambda_interpolate_g``.
     """
 
+    alchemical_group: str  # provided by BaseModification
+
     ML_FORCE_NAMES: Tuple[str, ...] = ("TorchForce", "PythonForce")
 
     @staticmethod

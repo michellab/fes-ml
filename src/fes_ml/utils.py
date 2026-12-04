@@ -1,6 +1,7 @@
 """Module with utility functions."""
 
 import numbers
+from typing import Any, Dict
 
 import openmm as _mm
 
@@ -50,7 +51,7 @@ def energy_decomposition(system: _mm.System, context: _mm.Context) -> dict:
             force.setForceGroup(group)
         context.reinitialize(preserveState=True)
 
-    energy_decomposition = {}
+    energy_decomposition: Dict[str, Any] = {}
     for force, energy in zip(forces, energies):
         key, copy = force.getName(), 1
         while key in energy_decomposition:

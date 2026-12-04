@@ -9,7 +9,9 @@ import openmm as mm
 import openmm.app as app
 import openmm.unit as unit
 
-from fes_ml import FES, MTS
+from fes_ml import FES, MTS, config_logger
+
+config_logger()  # print fes-ml's progress messages
 
 logger = logging.getLogger(__name__)
 

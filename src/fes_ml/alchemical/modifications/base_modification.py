@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -118,10 +118,11 @@ class BaseModification(ABC):
     NAME: str = NotImplemented
     phase: Phase = Phase.PARAMETERS
     requires_lambda: bool = False  # True if apply() needs a lambda value (B17)
-    pre_dependencies: Tuple[str, ...] = ()
-    post_dependencies: Tuple[str, ...] = ()
-    excludes: Tuple[str, ...] = ()
-    skip_dependencies: Tuple[str, ...] = ()  # old name of ``excludes``
+    # Subclasses may assign lists; __init_subclass__ turns them into tuples
+    pre_dependencies: Sequence[str] = ()
+    post_dependencies: Sequence[str] = ()
+    excludes: Sequence[str] = ()
+    skip_dependencies: Sequence[str] = ()  # old name of ``excludes``
     alchemical_context: Optional[AlchemicalContext] = None
 
     def __init__(self, modification_name: str = None):
@@ -135,9 +136,10 @@ class BaseModification(ABC):
             uses the class NAME.
         """
         modification_name = modification_name or self.NAME
-        assert modification_name.count(":") <= 1, (
-            f"Invalid modification_name '{modification_name}': it may contain at most one ':' to indicate the alchemical group."
-        )
+        if modification_name.count(":") > 1:
+            raise ValueError(
+                f"Invalid modification_name '{modification_name}': it may contain at most one ':' to indicate the alchemical group."
+            )
         self.modification_name = modification_name
 
     def __init_subclass__(cls, **kwargs):
