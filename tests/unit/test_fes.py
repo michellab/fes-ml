@@ -175,3 +175,26 @@ def test_extra_positional_arguments_are_rejected(tmp_path):
     """B28: positional extras were passed after keyword arguments ("multiple values")."""
     with pytest.raises(TypeError, match="keyword arguments only"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states({"Toy": [1.0]}, [0], None, "sire", "extra")
+
+
+@pytest.mark.parametrize(
+    ("schedule", "message"),
+    [
+        ({}, "empty"),
+        ({"Toy": []}, "no windows"),
+        ({"Toy": [1.0, "a"]}, "not a finite number"),
+        ({"Toy": [1.0, float("nan")]}, "not a finite number"),
+        ({"Toy": [True]}, "not a finite number"),
+        ({"Toy": [1.0, None], "Other": [0.5, None]}, "Window 1 has no"),
+    ],
+)
+def test_invalid_lambda_schedules_are_rejected_before_building_states(tmp_path, schedule, message, monkeypatch):
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("state built"))
+    with pytest.raises(ValueError, match=message):
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=[0])
+
+
+def test_lambda_outside_unit_interval_warns(tmp_path, states, monkeypatch):
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: states[0])
+    with pytest.warns(UserWarning, match="outside"):
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(lambda_schedule={"Toy": [1.2]}, alchemical_atoms=[0])

@@ -69,10 +69,6 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             The name of the ML potential to use.
         modelPath : str
             The path to the deployed model.
-        name : str
-            The name of the ML potential to use.
-        modelPath : str
-            The path to the deployed model.
         forceGroup : int
             The force group to assign the ML potential forces to.
 

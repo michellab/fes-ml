@@ -6,6 +6,14 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- **Importing fes-ml no longer configures logging** or prints the banner. Call
+  `fes_ml.config_logger()` in scripts to print progress messages; it no longer hides other
+  packages' messages unless `FES_ML_FILTER_LOGGERS=1`.
+- Invalid arguments raise `TypeError`, `ValueError` or `RuntimeError` instead of `AssertionError`
+  (asserts are removed under `python -O`).
+- The λ schedule is checked before any state is built: empty schedules, rows of different lengths,
+  non-numeric or non-finite values and windows with only `None` raise `ValueError`; values outside
+  [0, 1] warn.
 - **Sire, OpenFF, EMLE and the ML packages are optional.** `import fes_ml` needs only OpenMM, NumPy
   and networkx; each strategy or modification imports its packages when used and says what to
   install if they are missing. A missing package now raises when the feature is used, not on import.

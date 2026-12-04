@@ -1,4 +1,10 @@
-"""Logging configuration for the fes-ml package."""
+"""
+Logging for the fes-ml package.
+
+Importing fes-ml does not configure logging: the ``fes_ml`` logger only has a ``NullHandler``,
+so applications decide where messages go. Scripts can call :func:`config_logger` to print
+fes-ml's messages to stdout, as fes-ml did on import before 0.3.
+"""
 
 import logging
 import logging.config
@@ -7,6 +13,7 @@ import os
 from . import __version__
 
 logger = logging.getLogger(__name__)
+logging.getLogger("fes_ml").addHandler(logging.NullHandler())
 
 
 def log_banner() -> None:
@@ -40,11 +47,20 @@ class BlockFilter(logging.Filter):
         return record.name.startswith("fes_ml")
 
 
-def config_logger() -> None:
-    """Configure the logger for the fes-ml package."""
+def config_logger(banner: bool = True) -> None:
+    """
+    Print log messages to stdout (root logger), at the level in ``FES_ML_LOG_LEVEL`` (default INFO).
+
+    Messages from other packages are shown too, unless ``FES_ML_FILTER_LOGGERS=1``.
+
+    Parameters
+    ----------
+    banner : bool, optional, default=True
+        Log the fes-ml banner with the version.
+    """
     # Define log level
     log_level = os.environ.get("FES_ML_LOG_LEVEL", default="INFO").upper()
-    silence_loggers = int(os.environ.get("FES_ML_FILTER_LOGGERS", default=1))
+    silence_loggers = int(os.environ.get("FES_ML_FILTER_LOGGERS", default=0))
 
     fmt = "%(asctime)s %(levelname)-8s %(name)-50s %(message)s"
     datefmt = "%Y-%m-%d %H:%M:%S"
@@ -79,6 +95,5 @@ def config_logger() -> None:
         for handler in logging.getLogger().handlers:
             handler.addFilter(BlockFilter())
 
-
-config_logger()
-log_banner()
+    if banner:
+        log_banner()

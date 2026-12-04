@@ -19,7 +19,9 @@ if __name__ == "__main__":
     import numpy as np
     import openmm.unit as unit
 
-    from fes_ml import FES, MTS
+    from fes_ml import FES, MTS, config_logger
+
+    config_logger()  # print fes-ml's progress messages
 
     # Set up the alchemical modifications
     n_ChargeScaling = 5

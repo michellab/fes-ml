@@ -96,7 +96,7 @@ class EMLEPotentialModification(BaseModification):
             Requires the feature_aev branch of the emle package.
         cutoff : str, optional, default="12A"
             The cutoff to use for the EMLE calculation.
-        neighbour_list_frequency : int, optional, default=20
+        neighbour_list_frequency : int, optional, default=0
             The frequency at which to update the neighbour list.
         device : str, optional, default=None
             The device to use for the EMLE calculation.

@@ -136,9 +136,10 @@ class BaseModification(ABC):
             uses the class NAME.
         """
         modification_name = modification_name or self.NAME
-        assert modification_name.count(":") <= 1, (
-            f"Invalid modification_name '{modification_name}': it may contain at most one ':' to indicate the alchemical group."
-        )
+        if modification_name.count(":") > 1:
+            raise ValueError(
+                f"Invalid modification_name '{modification_name}': it may contain at most one ':' to indicate the alchemical group."
+            )
         self.modification_name = modification_name
 
     def __init_subclass__(cls, **kwargs):

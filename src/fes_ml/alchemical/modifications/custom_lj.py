@@ -1,3 +1,10 @@
+"""
+CustomLJ modification: interpolate the Lennard-Jones parameters of the alchemical atoms.
+
+At lambda = 0 the original parameters are used; at lambda = 1 those from another offxml file
+(for example LJ parameters refitted for ML/MM).
+"""
+
 import logging
 from typing import TYPE_CHECKING, List, Union
 
@@ -58,7 +65,7 @@ class CustomLJModification(BaseModification):
         **kwargs,
     ) -> _mm.System:
         """
-        Apply the LJ soft core modification to the system.
+        Interpolate the Lennard-Jones parameters of the alchemical atoms (CustomLJ).
 
         Parameters
         ----------
@@ -75,9 +82,9 @@ class CustomLJModification(BaseModification):
         topology_off : openff.toolkit.topology.Topology
             The topology of the system.
         alchemical_atoms_only : bool
-            Whether to only apply the LJ soft core modification to the alchemical atoms.
+            Whether to only apply the modified parameters to the alchemical atoms.
         non_alchemical_atoms_only : bool
-            Whether to only apply the LJ soft core modification to the non-alchemical atoms.
+            Whether to only apply the modified parameters to the non-alchemical atoms.
         args : tuple
             Additional arguments to be passed to the modification.
         kwargs : dict
@@ -148,8 +155,9 @@ class CustomLJModification(BaseModification):
         ]
 
         # Update the Lennard-Jones parameters in a single loop
+        alchemical_set = set(alchemical_atoms)
         for index, parameters in enumerate(vdw_parameters):
-            if alchemical_atoms_only and index not in alchemical_atoms or non_alchemical_atoms_only and index in alchemical_atoms:
+            if alchemical_atoms_only and index not in alchemical_set or non_alchemical_atoms_only and index in alchemical_set:
                 continue
             custom_nb_force.setParticleParameters(index, parameters)
 

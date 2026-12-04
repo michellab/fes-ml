@@ -108,14 +108,16 @@ class MTS:
         - If a group is not provided, all forces are set to the fastest force group.
         """
         if alchemical_states is not None:
-            assert isinstance(alchemical_states, list), "alchemical_states must be a list."
+            if not isinstance(alchemical_states, list):
+                raise TypeError("alchemical_states must be a list.")
             for alc in alchemical_states:
-                assert isinstance(alc, AlchemicalState), "All elements in alchemical_states must be AlchemicalState."
+                if not isinstance(alc, AlchemicalState):
+                    raise TypeError("All elements in alchemical_states must be AlchemicalState.")
                 alc.check_integrity()
             self.alchemical_states = alchemical_states
         else:
-            assert self.alchemical_states is not None, "alchemical_states must be provided to set the force groups."
-
+            if self.alchemical_states is None:
+                raise RuntimeError("alchemical_states must be provided to set the force groups.")
         if self._groups is None:
             raise RuntimeError("Call create_integrator before set_force_groups: the fastest force group comes from its groups.")
         force_group_dict = force_group_dict or {}
