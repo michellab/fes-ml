@@ -1,7 +1,6 @@
 """Sire alchemical state creation strategy."""
 
 import logging
-import shutil as _shutil
 from copy import deepcopy as _deepcopy
 from typing import Any, Dict, Optional, Union
 
@@ -21,7 +20,7 @@ logger = logging.getLogger(__name__)
 class SireCreationStrategy(AlchemicalStateCreationStrategy):
     """Strategy for creating alchemical states using Sire."""
 
-    _TMP_DIR = "tmp_fes_ml_sire"
+    _TMP_PREFIX = "tmp_fes_ml_sire_"
 
     _DYNAMIC_KWARGS = {
         "timestep": "1fs",
@@ -73,6 +72,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         integrator: Optional[Any] = None,
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
+        work_dir: Optional[str] = None,
         *args,
         **kwargs,
     ) -> AlchemicalState:
@@ -103,9 +103,12 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             The OpenMM integrator to use. If None, the integrator is the one used in the dynamics_kwargs, if provided.
             Otherwise, the default is a LangevinMiddle integrator with a 1 fs timestep and a 298.15 K temperature.
         keep_tmp_files : bool, optional, default=True
-            Whether to keep the temporary files created by the strategy.
+            Whether to keep the files written by the strategy. A ``work_dir`` given by the caller is never deleted.
         modifications_kwargs : dict
             A dictionary of keyword arguments for the modifications.
+        work_dir : str, optional, default=None
+            Directory for the files written by the strategy. By default a new ``tmp_fes_ml_sire_*``
+            directory in the current directory, unique to this state.
 
         Returns
         -------
@@ -123,6 +126,8 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         # Report the creation settings
         self._report_dict(passed_args, dict_name="Sire creation settings")
 
+        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
+
         # Load the molecular system.
         mols = _sr.load(top_file, crd_file, show_warnings=True)
 
@@ -136,14 +141,14 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         # Write the alchemical subsystem and full system parm7 to temp files
         alchemical_prm7 = _sr.save(
             alchemical_subsystem,
-            directory=self._TMP_DIR,
+            directory=work_dir,
             filename="alchemical_subsystem.prm7",
             format=["prm7"],
         )
 
         parm7 = _sr.save(
             mols,
-            directory=self._TMP_DIR,
+            directory=work_dir,
             filename="full_system.prm7",
             format=["prm7"],
         )
@@ -179,7 +184,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             if sorted(group_atoms) != all_atoms:
                 parm7 = _sr.save(
                     mols.atoms(group_atoms),
-                    directory=self._TMP_DIR,
+                    directory=work_dir,
                     filename=f"alchemical_subsystem_{group}.prm7",
                     format=["prm7"],
                 )[0]
@@ -240,9 +245,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             modifications=lambda_schedule,
         )
 
-        if not keep_tmp_files:
-            # Clean up the temporary directory
-            _shutil.rmtree(self._TMP_DIR)
+        alc_state.work_dir = self._remove_work_dir(work_dir, created_work_dir, keep_tmp_files)
 
         logger.debug("Alchemical state created successfully.")
         logger.debug("=" * 100)

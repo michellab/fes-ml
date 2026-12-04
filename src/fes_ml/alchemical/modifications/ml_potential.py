@@ -1,7 +1,6 @@
 """Module for the MLPotentialModification class and its factory."""
 
 import logging
-from copy import deepcopy
 from typing import List, Optional
 
 import openmm as _mm
@@ -83,8 +82,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             The modified System.
         """
         from openmmml import MLPotential
-        kwargs_copy = deepcopy(kwargs)
-        del kwargs_copy["lambda_value"]
+        kwargs_copy = dict(kwargs)  # shallow: topologies and Sire objects must not be copied (B18)
+        kwargs_copy.pop("lambda_value", None)
 
         mlp = MLPotential(name=name, modelPath=modelPath)
         n_forces = system.getNumForces()

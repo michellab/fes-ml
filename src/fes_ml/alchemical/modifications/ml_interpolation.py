@@ -40,6 +40,7 @@ class MLInterpolationModification(MLBaseModification, BaseModification):
 
     NAME = "MLInterpolation"
     phase = Phase.INTERPOLATION
+    requires_lambda = True
     pre_dependencies = [MLPotentialModification.NAME]
     post_dependencies: List[str] = [
         IntraMolecularBondedRemovalModification.NAME,

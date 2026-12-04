@@ -391,8 +391,18 @@ class Alchemist:
         openmm.System
             The modified system.
         """
+        if args:
+            # They would fill apply()'s alchemical_atoms and lambda_value slots ("multiple values", B28)
+            raise TypeError("apply_modifications takes no extra positional arguments: pass them as keyword arguments.")
         modifications_kwargs = modifications_kwargs or {}
         order = self.application_order()
+        for name in order:
+            node = self._graph.nodes[name]
+            if node["lambda_value"] is None and node["modification"].requires_lambda:
+                raise ValueError(
+                    f"'{name}' needs a lambda value, but it has none: it was added as a dependency or through "
+                    "additional_modifications. Give it a value in the lambda schedule."
+                )
         context = AlchemicalContext(
             tuple(
                 GroupModification(
@@ -420,7 +430,6 @@ class Alchemist:
                 logger.debug(f"Applying {name} modification with λ={lambda_value}")
             system = modification.apply(
                 system,
-                *args,
                 alchemical_atoms=atoms,
                 lambda_value=lambda_value,
                 **mod_kwargs,

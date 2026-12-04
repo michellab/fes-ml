@@ -32,6 +32,7 @@ class ChargeScalingModification(BaseModification):
 
     NAME = "ChargeScaling"
     phase = Phase.PARAMETERS
+    requires_lambda = True
     pre_dependencies: List[str] = [IntraMolecularNonBondedForcesModification.NAME]
     post_dependencies: List[str] = [IntraMolecularNonBondedExceptionsModification.NAME]
 

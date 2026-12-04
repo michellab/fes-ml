@@ -169,3 +169,9 @@ def test_emle_kwargs_is_passed_to_emle_with_a_deprecation_warning(tmp_path, stat
     assert calls[0]["modifications_kwargs"]["EMLEPotential"] == {"method": "mechanical", "device": "cpu"}  # explicit kwargs win
     assert "emle_kwargs" not in calls[0]
     assert given == {"EMLEPotential": {"device": "cpu"}}  # caller's dictionary unchanged
+
+
+def test_extra_positional_arguments_are_rejected(tmp_path):
+    """B28: positional extras were passed after keyword arguments ("multiple values")."""
+    with pytest.raises(TypeError, match="keyword arguments only"):
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states({"Toy": [1.0]}, [0], None, "sire", "extra")

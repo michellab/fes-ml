@@ -117,6 +117,7 @@ class BaseModification(ABC):
 
     NAME: str = NotImplemented
     phase: Phase = Phase.PARAMETERS
+    requires_lambda: bool = False  # True if apply() needs a lambda value (B17)
     pre_dependencies: Tuple[str, ...] = ()
     post_dependencies: Tuple[str, ...] = ()
     excludes: Tuple[str, ...] = ()

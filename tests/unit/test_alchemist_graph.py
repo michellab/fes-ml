@@ -468,3 +468,37 @@ def test_context_lists_every_modification_with_its_group(make_mod):
 
     expected = {"l1": (0.2, (0,)), "l2": (0.7, (1, 2))}
     assert seen == {"A:l1": expected, "A:l2": expected}
+
+
+# --------------------------------------------------------------------------- #
+# Lambda values and arguments (B17, B28)
+# --------------------------------------------------------------------------- #
+def test_dependency_that_needs_a_lambda_raises_a_clear_error(make_mod):
+    """B17: a modification that needs a lambda used to fail inside apply() with a TypeError."""
+    needs = make_mod("Needs")
+    needs.requires_lambda = True
+    make_mod("A", pre=["Needs"])
+
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"A": 0.5})
+    with pytest.raises(ValueError, match="'Needs:default' needs a lambda value"):
+        alchemist.apply_modifications(object(), [0], {})
+    assert make_mod.calls == []  # checked before anything is applied
+
+
+def test_builtin_modifications_that_need_a_lambda(registry):
+    from fes_ml.alchemical.modifications.charge_scaling import ChargeScalingModification
+    from fes_ml.alchemical.modifications.intramolecular import IntraMolecularNonBondedForcesModification
+    from fes_ml.alchemical.modifications.lj_softcore import LJSoftCoreModification
+
+    assert LJSoftCoreModification.requires_lambda and ChargeScalingModification.requires_lambda
+    assert not IntraMolecularNonBondedForcesModification.requires_lambda
+
+
+def test_extra_positional_arguments_are_rejected(make_mod):
+    """B28: extra positional arguments filled apply()'s alchemical_atoms slot ("multiple values")."""
+    make_mod("A")
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({"A": 0.5})
+    with pytest.raises(TypeError, match="keyword arguments"):
+        alchemist.apply_modifications(object(), [0], {}, "extra")

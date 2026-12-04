@@ -40,6 +40,7 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
 
     NAME = "MLCorrection"
     phase = Phase.INTERPOLATION
+    requires_lambda = True
     pre_dependencies: List[str] = [MLPotentialModification.NAME]
     post_dependencies = [IntraMolecularNonBondedExceptionsModification.NAME]
     # Keeps the MM bonded terms of the alchemical region: the correction is added on top of them

@@ -37,6 +37,7 @@ class CustomLJModification(BaseModification):
 
     NAME = "CustomLJ"
     phase = Phase.PARAMETERS
+    requires_lambda = True
 
     pre_dependencies: List[str] = [LJSoftCoreModification.NAME]
     post_dependencies: List[str] = []

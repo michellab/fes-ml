@@ -3,7 +3,6 @@
 import logging
 import os as _os
 import re as _re
-import shutil as _shutil
 from copy import deepcopy as _deepcopy
 from typing import Any, Dict, List, Mapping, Optional, Union
 
@@ -35,7 +34,7 @@ logger = logging.getLogger(__name__)
 class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     """Strategy for creating alchemical states using OpenFF."""
 
-    _TMP_DIR = "tmp_fes_ml_openmm"
+    _TMP_PREFIX = "tmp_fes_ml_openff_"
 
     _MDCONFIG_DICT = {
         "periodic": True,
@@ -443,6 +442,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         emle_plus: bool = False,
+        work_dir: Optional[str] = None,
         *args,
         **kwargs,
     ) -> AlchemicalState:
@@ -504,11 +504,14 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         ligand_geometry : str, optional, default=None
             The geometry of the ligand.
         keep_tmp_files : bool, optional, default=True
-            Whether to keep the temporary files created by the strategy.
+            Whether to keep the files written by the strategy. A ``work_dir`` given by the caller is never deleted.
         emle_plus : bool, optional, default=False
             Whether to use EMLE+ instead of EMLE. If True, the EMLE+ modifications will be applied to the system.
         modifications_kwargs : dict
             A dictionary of keyword arguments for the modifications.
+        work_dir : str, optional, default=None
+            Directory for the files written by the strategy. By default a new ``tmp_fes_ml_openff_*``
+            directory in the current directory, unique to this state.
 
         Returns
         -------
@@ -530,8 +533,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Report the creation settings
         self._report_dict(passed_args, dict_name="OpenFF creation settings")
 
-        # Create temporary directory if it does not exist
-        _os.makedirs(self._TMP_DIR, exist_ok=True)
+        # Directory for the files written here, unique to this state unless given (B19)
+        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
 
         # Create local variables
         additional_forces: List[Union[_mm.Force, None]] = []
@@ -629,7 +632,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         # Report the energy decomposition before applying the alchemical modifications
         positions = _to_openmm_positions(interchange, include_virtual_sites=True)
-        if int(_os.getenv("FES_ML_LOG_DEVEL", False)):
+        if self._energy_report_enabled():
             # Only build this Context when reporting: it may allocate a GPU (B13)
             tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
             tmp_context.setPositions(positions)
@@ -654,10 +657,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 modifications_kwargs[modification_name] = modifications_kwargs.get(modification_name, {})
 
             # Write .top and .gro files via the OpenFF interchange
-            if _os.path.exists(self._TMP_DIR):
-                _shutil.rmtree(self._TMP_DIR)
-            _os.makedirs(self._TMP_DIR, exist_ok=True)
-            files_prefix = _os.path.join(self._TMP_DIR, "interchange")
+            files_prefix = _os.path.join(work_dir, "interchange")
             interchange.to_gro(files_prefix + ".gro")
             interchange.to_top(files_prefix + ".top")
 
@@ -670,7 +670,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             # Write the alchemical subsystem and full system parm7 to temp files
             alchemical_prm7 = _sr.save(
                 alchemical_subsystem,
-                directory=self._TMP_DIR,
+                directory=work_dir,
                 filename="alchemical_subsystem.prm7",
                 format=["prm7"],
             )
@@ -742,7 +742,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Set the positions
         simulation.context.setPositions(positions)
 
-        if int(_os.getenv("FES_ML_LOG_DEVEL", False)):
+        if self._energy_report_enabled():
             # Report the energy decomposition after applying the alchemical modifications
             # Expensive!
             self._report_energy_decomposition(simulation.context, simulation.system)
@@ -760,17 +760,16 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Save the topology and positions to a PDB file
         if write_pdb:
             topology_off.to_file(
-                _os.path.join(self._TMP_DIR, "topology.pdb"),
+                _os.path.join(work_dir, "topology.pdb"),
                 _to_openmm_positions(interchange, include_virtual_sites=False),
             )
 
         if write_system_xml:
-            with open(_os.path.join(self._TMP_DIR, "system.xml"), "w") as f:
+            with open(_os.path.join(work_dir, "system.xml"), "w") as f:
                 f.write(_mm.XmlSerializer.serialize(system))
 
         # Clean up the temporary directory
-        if not keep_tmp_files:
-            _shutil.rmtree(self._TMP_DIR)
+        alc_state.work_dir = self._remove_work_dir(work_dir, created_work_dir, keep_tmp_files)
 
         logger.debug("Alchemical state created successfully.")
         logger.debug("=" * 100)

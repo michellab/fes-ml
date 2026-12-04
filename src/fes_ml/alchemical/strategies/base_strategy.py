@@ -1,6 +1,9 @@
 """Base strategy for alchemical state creation."""
 
 import logging
+import os
+import shutil
+import tempfile
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Iterable, List, Optional, Union
 
@@ -105,6 +108,30 @@ class AlchemicalStateCreationStrategy(ABC):
             logger.debug("+" + "-" * 98 + "+")
 
     @staticmethod
+    def _make_work_dir(work_dir: Optional[str], prefix: str) -> "tuple[str, bool]":
+        """
+        Directory for the files a strategy writes, and whether this call created it.
+
+        Without ``work_dir``, each call gets a new directory in the current directory, so that
+        states created at the same time (for example parallel windows) never share files (B19).
+        """
+        if work_dir is not None:
+            os.makedirs(work_dir, exist_ok=True)
+            return str(work_dir), False
+        return tempfile.mkdtemp(prefix=prefix, dir=os.getcwd()), True
+
+    @staticmethod
+    def _remove_work_dir(work_dir: str, created: bool, keep_tmp_files: bool) -> Optional[str]:
+        """Remove ``work_dir`` if it is not to be kept and this strategy created it. Returns the directory left, if any."""
+        if keep_tmp_files:
+            return work_dir
+        if not created:
+            logger.info(f"Keeping {work_dir}: it was given as work_dir, so fes-ml does not delete it.")
+            return work_dir
+        shutil.rmtree(work_dir)
+        return None
+
+    @staticmethod
     def _planned_modifications(
         lambda_schedule: Dict[str, Union[float, int]],
         alchemical_atoms: AlchemicalAtoms,
@@ -171,6 +198,11 @@ class AlchemicalStateCreationStrategy(ABC):
         return modifications_kwargs[full]
 
     @staticmethod
+    def _energy_report_enabled() -> bool:
+        """Whether energy decompositions are reported (environment variable ``FES_ML_LOG_DEVEL=1``)."""
+        return bool(int(os.getenv("FES_ML_LOG_DEVEL", "0") or 0))
+
+    @staticmethod
     def _report_energy_decomposition(context, system) -> None:
         """
         Report the energy decomposition of the system.
@@ -182,6 +214,8 @@ class AlchemicalStateCreationStrategy(ABC):
         context : openmm.Context
             The OpenMM context.
         """
+        if not AlchemicalStateCreationStrategy._energy_report_enabled():
+            return  # expensive (reinitialises the Context): only with FES_ML_LOG_DEVEL=1 (B12)
         logger.debug("")
         logger.debug("-" * 100)
         logger.debug("ENERGY DECOMPOSITION")

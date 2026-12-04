@@ -193,6 +193,9 @@ class FES:
         alchemical_states : list of AlchemicalState
             List of alchemical states.
         """
+        if args:
+            # They would be passed positionally after keyword arguments ("multiple values", B28)
+            raise TypeError("create_alchemical_states takes keyword arguments only after strategy_name.")
         if "emle_kwargs" in kwargs:
             # Removed in an earlier release, after which it was silently ignored (B35)
             warnings.warn(

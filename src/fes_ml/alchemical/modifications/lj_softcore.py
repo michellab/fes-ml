@@ -33,6 +33,7 @@ class LJSoftCoreModification(BaseModification):
 
     NAME = "LJSoftCore"
     phase = Phase.PARAMETERS
+    requires_lambda = True
 
     _NON_BONDED_METHODS = {
         0: _app.NoCutoff,

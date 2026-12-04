@@ -1,7 +1,7 @@
 """Module that defines the AlchemicalState dataclass."""
 
 from dataclasses import dataclass, field
-from typing import Dict, Union
+from typing import Dict, Optional, Union
 
 import openmm as _mm
 import openmm.app as _app
@@ -27,6 +27,8 @@ class AlchemicalState:
     modifications : dict
         Dictionary mapping the name of the alchemical modifications
         applied to the system to the λ value.
+    work_dir : str, optional
+        Directory with the files the creation strategy wrote for this state (None if removed).
     """
 
     # OpenMM objects
@@ -38,6 +40,9 @@ class AlchemicalState:
 
     # Alchemical state parameters
     modifications: Dict[str, Union[float, int]] = field(repr=True, default=None)
+
+    # Files written by the creation strategy
+    work_dir: Optional[str] = field(repr=False, default=None)
 
     def check_integrity(self):
         """

@@ -6,6 +6,15 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- **Each alchemical state writes its files to its own directory** (`tmp_fes_ml_sire_*` or
+  `tmp_fes_ml_openff_*` in the current directory), or to `work_dir=` if given. Before, all states
+  shared `tmp_fes_ml_sire` / `tmp_fes_ml_openmm`, so parallel windows overwrote or deleted each
+  other's files (B19). The directory is `AlchemicalState.work_dir`; a given `work_dir` is never deleted.
+- The Sire strategy computes energy decompositions only with `FES_ML_LOG_DEVEL=1`, as OpenFF does (B12).
+- A modification that needs a lambda but has none (added as a dependency or through
+  `additional_modifications`) raises a clear `ValueError` before anything is applied (B17).
+- Extra positional arguments to `FES.create_alchemical_states` and `Alchemist.apply_modifications`
+  raise `TypeError` instead of a confusing "multiple values" error (B28).
 - **Alchemical groups are declared once**: pass `alchemical_atoms={"ligand1": [...], "ligand2": [...]}`
   (a list is still the `default` group). Undeclared groups, partly overlapping groups, and one kind
   of modification acting twice on an atom raise `ValueError`.
@@ -28,6 +37,8 @@ All notable changes to fes-ml are listed here.
 
 ### Fixed
 
+- `ChargeTransfer` failed in vacuum (hard-coded periodic cutoff) and had no force name (B23).
+- `MLPotential` deep-copied all its keyword arguments, including topologies and Sire objects (B18).
 - **OpenFF ignored `partial_charges_method` (B36).** The force field always assigned its own
   AM1-BCC charges. The ligand's charges are now used; with the default (AM1-BCC) they are identical.
 - **`emle_kwargs` was silently ignored (B35).** It is now passed to `EMLEPotential`, with a
