@@ -6,11 +6,12 @@ import os
 import numpy as np
 import openmm.unit as unit
 import pytest
-import yaml
 
 from fes_ml import FES, cli, protocol
 
 from .toy_systems import harmonic_pair, pair_positions, toy_alchemical_state
+
+yaml = pytest.importorskip("yaml")  # protocol files need the protocol extra
 
 SIRE = {
     "name": "benzene",
