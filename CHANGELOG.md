@@ -2,7 +2,10 @@
 
 All notable changes to fes-ml are listed here.
 
-## Unreleased
+## 0.4.0 (2026-12-04)
+
+This release adds protocol files, one output file per window, MBAR analysis and provenance
+records. Energies do not change.
 
 ### Upgrading
 
@@ -31,6 +34,11 @@ All notable changes to fes-ml are listed here.
 - `reporters` in `equilibrate`, `run_single_state` and `run_production_batch` can be a function.
   It gets the window index and gives the reporters of that window, so each window can write its
   own files.
+
+### Known issues
+
+- EMLEPotential does not work with the next Sire release, as in 0.3.0.
+- EMLE windows are slow, because the EMLE calculator runs in Python at each step.
 
 ### Fixed
 
