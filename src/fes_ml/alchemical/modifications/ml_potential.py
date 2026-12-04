@@ -82,6 +82,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             The modified System.
         """
         from openmmml import MLPotential
+
         kwargs_copy = dict(kwargs)  # shallow: topologies and Sire objects must not be copied (B18)
         kwargs_copy.pop("lambda_value", None)
 
