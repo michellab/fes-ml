@@ -64,6 +64,24 @@ The checkpoint holds plain data: progress counters, the reduced potentials so fa
 (NumPy, nm) and the arguments that created the states. It does not depend on the attributes of
 `FES`, and checkpoints written by older fes-ml versions are still read.
 
+## Provenance
+
+Each time a window starts or restarts, `FES` adds a record to `<output_prefix>_provenance.json`
+and to the checkpoint. A record has:
+
+- the versions of fes-ml, OpenMM, NumPy, Sire, OpenFF and the ML packages, and the git commit of
+  fes-ml when it is installed from a checkout;
+- the host, the date, `CUDA_VISIBLE_DEVICES` and the Slurm job ID;
+- the platform of the window and its properties, for example the precision and the device;
+- the integrator: type, step size, temperature, friction and random seed;
+- the forces of the System, with the settings that change energies, for example the cutoff, the
+  PME tolerance and the dispersion correction;
+- the lambda schedule, the alchemical atoms and the options of the modifications and the strategy.
+
+Use these records to find the results that a bug in one version changes. When a run restarts with
+other package versions, another fes-ml commit, or another platform or integrator, `FES` logs a
+warning. `fes.provenance` gives the records of a run.
+
 ## Working files
 
 Each state is built in its own directory `tmp_fes_ml_<strategy>_*` in the current directory. It is

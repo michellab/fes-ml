@@ -6,6 +6,12 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- Provenance records. Each time a window starts or restarts, `FES` adds a record to
+  `<output_prefix>_provenance.json` and to the checkpoint. A record has the package versions, the
+  host, the platform and its precision, the integrator and its seed, the force settings of the
+  System, and the arguments of the run. `fes_ml.provenance.collect` makes a record.
+- A warning when a run restarts with other package versions, another fes-ml commit, or another
+  platform or integrator.
 - `reporters` in `equilibrate`, `run_single_state` and `run_production_batch` can be a function.
   It gets the window index and gives the reporters of that window, so each window can write its
   own files.

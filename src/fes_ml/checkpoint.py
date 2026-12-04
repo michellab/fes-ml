@@ -40,6 +40,8 @@ class Checkpoint:
     # FES settings
     output_prefix: Optional[str] = None
     checkpoint_frequency: Optional[int] = None
+    # Provenance records (fes_ml.provenance), one for each start or restart of a window
+    provenance: Optional[List[Dict[str, Any]]] = None
 
     def save(self, path: str) -> None:
         """Write the checkpoint to ``path``."""
