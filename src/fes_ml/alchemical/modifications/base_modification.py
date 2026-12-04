@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -125,6 +125,24 @@ class BaseModification(ABC):
     LAMBDA_PARAMETER: Optional[str] = None  # base name of the global parameter holding lambda (R3)
     # Modification (in the same group) whose lambda this one uses when it has none of its own
     LAMBDA_FROM: Optional[str] = None
+    # Base name of a lambda held outside OpenMM (e.g. in a Python calculator) that a callback can change
+    LAMBDA_LEVER: Optional[str] = None
+
+    @classmethod
+    def lambda_lever_for(cls, group: str) -> Optional[str]:
+        """Name of the external lambda lever of ``group``, or None."""
+        if cls.LAMBDA_LEVER is None:
+            return None
+        return cls.LAMBDA_LEVER if group in ("", "default") else f"{cls.LAMBDA_LEVER}_{group}"
+
+    @property
+    def lambda_levers(self) -> Dict[str, Callable[[float], None]]:
+        """
+        Callbacks that change a lambda held outside OpenMM, by name, set by ``apply`` (R3).
+
+        A shared Context calls them together with ``Context.setParameter`` for the same name.
+        """
+        return getattr(self, "_lambda_levers", {})
 
     @classmethod
     def lambda_parameter_for(cls, group: str) -> Optional[str]:

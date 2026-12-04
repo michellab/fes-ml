@@ -224,9 +224,11 @@ class FES:
         parameter_of: Dict[str, Optional[str]] = {}
         for key in lambda_schedule:
             name = ModificationName(key)
-            parameter_of[key] = type(alchemist._create(name)).lambda_parameter_for(name.group)
+            cls = type(alchemist._create(name))
+            parameter_of[key] = cls.lambda_parameter_for(name.group) or cls.lambda_lever_for(name.group)
         built_in = [key for key, parameter in parameter_of.items() if parameter is None and len(set(lambda_schedule[key])) > 1]
         # Modifications added as dependencies may take their lambda from another one (EMLE from MLInterpolation)
+        needs_lever: List[Tuple[str, str]] = []
         groups = alchemical_atoms if isinstance(alchemical_atoms, dict) else None
         alchemist.create_alchemical_graph(windows[0], modifications_kwargs=_deepcopy(modifications_kwargs), alchemical_groups=groups)
         for node in alchemist.application_order():
@@ -235,8 +237,12 @@ class FES:
             if cls.LAMBDA_PARAMETER is not None or cls.LAMBDA_FROM is None or node in lambda_schedule or name.base in lambda_schedule:
                 continue
             source = [key for key in lambda_schedule if ModificationName(key) == ModificationName(cls.LAMBDA_FROM, name.group)]
-            if any(len(set(lambda_schedule[key])) > 1 for key in source):
+            if not any(len(set(lambda_schedule[key])) > 1 for key in source):
+                continue
+            if cls.LAMBDA_LEVER is None:
                 built_in.append(f"{node} (λ from {source[0]})")
+            else:
+                needs_lever.append((node, str(parameter_of[source[0]])))
         if built_in:
             raise ValueError(f"shared_context: {built_in} build λ into the System, so their λ must be the same in every window.")
 
@@ -266,12 +272,16 @@ class FES:
             modifications_kwargs=kwargs_by_name,
             **kwargs,
         )
+        levers = first.levers or {}
         known = set(first.context.getParameters().keys())
-        missing = sorted({p for values in parameters for p in values} - known)
+        missing = sorted({p for values in parameters for p in values} - known - set(levers))
         if missing:
             raise ValueError(f"shared_context: the System has no global parameters {missing}.")
+        without = [node for node, parameter in needs_lever if parameter not in levers]
+        if without:
+            raise ValueError(f"shared_context: {without} cannot change λ after the System is built (no lever, e.g. EMLE's Torch backend).")
 
-        shared = SharedContext(first.context)
+        shared = SharedContext(first.context, levers)
         states = []
         for window, values in zip(windows, parameters):
             modifications = dict(first.modifications or {})
@@ -288,6 +298,7 @@ class FES:
                     work_dir=first.work_dir,
                     parameters=values,
                     shared=shared,
+                    levers=first.levers,
                 )
             )
         shared.activate(states[0])

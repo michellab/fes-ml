@@ -72,9 +72,9 @@ class AlchemicalStateCreationStrategy(ABC):
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         *args,
         **kwargs,
-    ) -> None:
+    ) -> Alchemist:
         """
-        Run the alchemist to apply the alchemical modifications to the system.
+        Run the alchemist to apply the alchemical modifications to the system; returns the Alchemist.
 
         Parameters
         ----------
@@ -113,6 +113,7 @@ class AlchemicalStateCreationStrategy(ABC):
             *args,
             **kwargs,
         )
+        return alchemist
 
     @staticmethod
     def _report_dict(
@@ -171,7 +172,11 @@ class AlchemicalStateCreationStrategy(ABC):
         modifications_kwargs = deepcopy(modifications_kwargs) or {}
         planned = self._planned_modifications(lambda_schedule, base.alchemical_atoms, modifications_kwargs)
         self._provide_inputs(planned, modifications_kwargs, base.inputs, groups, all_atoms)
-        self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
+        alchemist = self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
+        levers: Dict[str, List[Any]] = {}
+        for modification in alchemist.modifications():
+            for name, lever in modification.lambda_levers.items():
+                levers.setdefault(name, []).append(lever)
 
         integrator = base.integrator if integrator is None else integrator
         if not isinstance(integrator, _mm.Integrator):
@@ -194,6 +199,7 @@ class AlchemicalStateCreationStrategy(ABC):
             simulation=simulation,
             topology=base.topology,
             modifications=lambda_schedule,
+            levers=levers or None,
         )
         if base.after_state is not None:
             base.after_state(state)

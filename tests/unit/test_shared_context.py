@@ -121,11 +121,83 @@ def test_lambda_built_into_the_system_must_not_change(tmp_path, toy_factory, mon
     assert len(_create(tmp_path, {"LJSoftCore": [1.0, 0.5], "BuiltInLambda": [1.0, 1.0]}, shared_context=True).alchemical_states) == 2
 
 
-def test_inherited_lambda_built_into_the_system_is_rejected(tmp_path, toy_factory, monkeypatch):
-    """EMLE added as a dependency takes MLInterpolation's lambda into its calculator: it cannot change by parameter."""
-    from fes_ml.alchemical.modifications.ml_interpolation import MLInterpolationModification
+class _Source(BaseModification):
+    """λ as an OpenMM parameter; adds _Follower, which inherits its λ (like MLInterpolation and EMLE)."""
 
-    monkeypatch.setattr(MLInterpolationModification, "post_dependencies", [*MLInterpolationModification.post_dependencies, "EMLEPotential"])
+    NAME = "FakeSource"
+    LAMBDA_PARAMETER = "lambda_fake"
+    requires_lambda = True
+    post_dependencies = ["FakeFollower"]
 
-    with pytest.raises(ValueError, match=r"EMLEPotential:default \(λ from MLInterpolation\)"):
-        _create(tmp_path, {"MLInterpolation": [0.0, 1.0]}, shared_context=True)
+    def apply(self, system, alchemical_atoms, lambda_value, *args, **kwargs):
+        force = mm.CustomExternalForce("0*lambda_fake*x")
+        force.addGlobalParameter("lambda_fake", lambda_value)
+        force.addParticle(0, [])
+        system.addForce(force)
+        return system
+
+
+class _Follower(BaseModification):
+    """Holds λ outside OpenMM, like EMLE's calculator; with a lever unless WITH_LEVER is False."""
+
+    NAME = "FakeFollower"
+    LAMBDA_FROM = "FakeSource"
+    LAMBDA_LEVER = "lambda_follower"
+    WITH_LEVER = True
+    seen: list = []
+
+    def apply(self, system, alchemical_atoms, lambda_value=None, *args, **kwargs):
+        if self.WITH_LEVER:
+            self._lambda_levers = {"lambda_fake": _Follower.seen.append}
+        return system
+
+
+@pytest.fixture
+def fake_pair(monkeypatch):
+    for name in ("FakeSource", "FakeFollower"):
+        monkeypatch.setitem(Alchemist._modification_factories, name, None)
+    Alchemist.register_modification("FakeSource", _Source)
+    Alchemist.register_modification("FakeFollower", _Follower)
+    monkeypatch.setattr(_Follower, "seen", [])
+
+
+def test_inherited_lambda_outside_openmm_follows_the_windows(tmp_path, monkeypatch, reference_platform, fake_pair):
+    """A modification holding its λ outside OpenMM gets each window's value through its lever (EMLE)."""
+
+    def create(strategy_name, alchemical_atoms, lambda_schedule, modifications_kwargs=None, **kwargs):
+        system = oracle.copy_system(_toy_system(periodic=False))
+        alchemist = Alchemist()
+        alchemist.create_alchemical_graph(lambda_schedule)
+        alchemist.apply_modifications(system, LIGAND, modifications_kwargs or {})
+        state = toy_alchemical_state(system, reference_platform, _positions(), modifications=dict(lambda_schedule))
+        levers: dict = {}
+        for modification in alchemist.modifications():
+            for name, lever in modification.lambda_levers.items():
+                levers.setdefault(name, []).append(lever)
+        state.levers = levers or None
+        return state
+
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", create)
+    states = _create(tmp_path, {"FakeSource": [0.0, 0.5, 1.0]}, shared_context=True).alchemical_states
+    _Follower.seen.clear()
+
+    states[2].activate()
+    assert _Follower.seen == [1.0] and states[2].context.getParameter("lambda_fake") == 1.0
+    _Follower.seen.clear()
+    reduced_potentials(states, _positions(), [mm.Vec3(3, 0, 0), mm.Vec3(0, 3, 0), mm.Vec3(0, 0, 3)] * unit.nanometer, KT)
+    assert _Follower.seen == [0.0, 0.5, 1.0, 1.0]  # every window, then back to the active one
+
+
+def test_inherited_lambda_without_a_lever_is_rejected(tmp_path, toy_factory, monkeypatch, fake_pair):
+    """EMLE's Torch backend keeps λ fixed: it cannot follow the windows."""
+    monkeypatch.setattr(_Follower, "WITH_LEVER", False)
+
+    with pytest.raises(ValueError, match=r"FakeFollower:default.*no lever"):
+        _create(tmp_path, {"FakeSource": [0.0, 1.0]}, shared_context=True)
+
+
+def test_inherited_lambda_built_in_without_lever_support_is_rejected(tmp_path, toy_factory, monkeypatch, fake_pair):
+    monkeypatch.setattr(_Follower, "LAMBDA_LEVER", None)
+
+    with pytest.raises(ValueError, match=r"FakeFollower:default \(λ from FakeSource\)"):
+        _create(tmp_path, {"FakeSource": [0.0, 1.0]}, shared_context=True)
