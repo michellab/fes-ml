@@ -1,7 +1,7 @@
 """Module that defines the AlchemicalState dataclass."""
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Dict, Optional, Union
 
 import openmm as _mm
 import openmm.app as _app
@@ -34,8 +34,6 @@ class AlchemicalState:
         windows (``FES.create_alchemical_states(..., shared_context=True)``).
     shared : fes_ml.sampling.SharedContext, optional
         The shared Context, or None if the state has a Context of its own.
-    levers : dict, optional
-        Callbacks that change lambdas held outside OpenMM (EMLE's calculator), by parameter name.
     """
 
     # OpenMM objects
@@ -54,7 +52,6 @@ class AlchemicalState:
     # Windows that share one Context (R3)
     parameters: Optional[Dict[str, float]] = field(repr=False, default=None)
     shared: Optional[Any] = field(repr=False, default=None)
-    levers: Optional[Dict[str, List[Callable[[float], None]]]] = field(repr=False, default=None)
 
     def activate(self) -> None:
         """Make the Context simulate this window (a no-op unless the Context is shared)."""

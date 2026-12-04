@@ -182,11 +182,7 @@ class AlchemicalStateCreationStrategy(ABC):
         modifications_kwargs = deepcopy(modifications_kwargs) or {}
         planned = self._planned_modifications(lambda_schedule, base.alchemical_atoms, modifications_kwargs)
         self._provide_inputs(planned, modifications_kwargs, base.inputs, groups, all_atoms)
-        alchemist = self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
-        levers: Dict[str, List[Any]] = {}
-        for modification in alchemist.modifications():
-            for name, lever in modification.lambda_levers.items():
-                levers.setdefault(name, []).append(lever)
+        self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
 
         integrator = deepcopy(integrator)
         simulation_topology = base.topology if base.simulation_topology is None else base.simulation_topology
@@ -206,7 +202,6 @@ class AlchemicalStateCreationStrategy(ABC):
             simulation=simulation,
             topology=base.topology,
             modifications=lambda_schedule,
-            levers=levers or None,
         )
         if base.after_state is not None:
             base.after_state(state)

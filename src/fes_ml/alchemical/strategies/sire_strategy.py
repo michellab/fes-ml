@@ -2,9 +2,8 @@
 
 import logging
 from copy import deepcopy as _deepcopy
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Optional, Union
 
-import numpy as _np
 import openmm as _mm
 import openmm.app as _app
 import sire as _sr
@@ -127,7 +126,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         """
         logger.debug("=" * 100)
 
-        # Generate local copies of the dynamics and EMLE kwargs
+        # Generate a local copy of the dynamics kwargs
         dynamics_kwargs = _deepcopy(self._DYNAMIC_KWARGS) if dynamics_kwargs is None else _deepcopy(dynamics_kwargs)
 
         passed_args = locals()
@@ -145,17 +144,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         alchemical_groups = normalise_alchemical_groups(alchemical_atoms)
         all_atoms = all_alchemical_atoms(alchemical_groups)
 
-        # Select the alchemical subsystem
-        alchemical_subsystem = mols.atoms(all_atoms)
-
-        # Write the alchemical subsystem and full system parm7 to temp files
-        alchemical_prm7 = _sr.save(
-            alchemical_subsystem,
-            directory=work_dir,
-            filename="alchemical_subsystem.prm7",
-            format=["prm7"],
-        )
-
+        # Write the full system parm7, for its OpenMM topology
         parm7 = _sr.save(
             mols,
             directory=work_dir,
@@ -184,11 +173,6 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         # Recent Sire keeps the dispersion correction in a context parameter, which the new Simulation would lose
         self._use_nonbonded_dispersion_correction(omm_context, omm_system)
 
-        def group_parm7(group: str, atoms: List[int]) -> str:
-            if sorted(atoms) == all_atoms:
-                return str(alchemical_prm7[0])
-            return str(_sr.save(mols.atoms(atoms), directory=work_dir, filename=f"alchemical_subsystem_{group}.prm7", format=["prm7"])[0])
-
         base = BaseSystem(
             system=omm_system,
             topology=topology,
@@ -198,9 +182,6 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             work_dir=work_dir,
             created_work_dir=created_work_dir,
             inputs={
-                "mols": lambda group, atoms: mols,
-                "parm7": group_parm7,
-                "mm_charges": lambda group, atoms: _np.asarray([atom.charge().value() for atom in mols.atoms(atoms)]),
                 "topology": lambda group, atoms: topology,
             },
             platform=omm_platform,

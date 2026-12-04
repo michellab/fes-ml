@@ -17,6 +17,7 @@ nav:
       - λ schedules and modifications: guide/schedules.md
       - Running simulations: guide/running.md
       - Output files and analysis: guide/analysis.md
+      - EMLE embedding: guide/emle.md
       - Creation strategies: guide/strategies.md
       - Groups and dependencies: guide/groups.md
       - Writing a modification: guide/extending.md

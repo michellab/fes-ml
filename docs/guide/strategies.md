@@ -43,15 +43,13 @@ Results can depend on the Sire version that built the system, so record it with 
 
 ### EMLE
 
-Options of the [`EMLECalculator`](https://github.com/chemle/emle-engine) go to the
-`EMLEPotential` modification:
+`EMLEPotential` works with both strategies and does not need Sire; see [EMLE embedding](emle.md):
 
 ```python
-modifications_kwargs = {"EMLEPotential": {"method": "electrostatic", "backend": "torchani", "device": "cpu"}}
+modifications_kwargs = {"EMLEPotential": {"method": "electrostatic", "cutoff": "12A"}}
 ```
 
-The strategy provides the files and charges EMLE needs. The old `emle_kwargs` argument still works
-but is deprecated.
+The old `emle_kwargs` argument still works but is deprecated.
 
 ## OpenFF
 

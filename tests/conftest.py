@@ -14,7 +14,7 @@ _OPTIONAL_MARKERS = {
     "requires_sire": ["sire"],
     "requires_openff": ["openff.toolkit", "openff.interchange"],
     "requires_ml": ["openmmml", "openmmtorch", "torchani"],
-    "requires_emle": ["emle", "sire"],
+    "requires_emle": ["emle", "openmmtorch"],
 }
 
 

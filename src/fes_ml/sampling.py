@@ -1,6 +1,6 @@
 """Energy evaluation shared by the samplers, and λ windows that share one OpenMM Context (R3, R4)."""
 
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import openmm as _mm
 import openmm.unit as _unit
@@ -17,20 +17,17 @@ class SharedContext:
     each window keeps its own trajectory, as it would with its own Context.
     """
 
-    def __init__(self, context: _mm.Context, levers: Optional[Dict[str, List[Callable[[float], None]]]] = None) -> None:
+    def __init__(self, context: _mm.Context) -> None:
         self.context = context
-        self.levers = levers or {}
         self.active: Optional[AlchemicalState] = None
         self._saved: Dict[int, _mm.State] = {}
         self._known = set(context.getParameters().keys())
 
     def set_parameters(self, parameters: Dict[str, float]) -> None:
-        """Set global parameters, and call the levers of lambdas held outside OpenMM, without touching coordinates."""
+        """Set global parameters without touching coordinates."""
         for name, value in parameters.items():
             if name in self._known:
                 self.context.setParameter(name, value)
-            for lever in self.levers.get(name, ()):
-                lever(value)
 
     def activate(self, state: AlchemicalState) -> None:
         """Make ``state`` the window the Context simulates."""
