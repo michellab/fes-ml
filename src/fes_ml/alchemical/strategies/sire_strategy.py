@@ -2,7 +2,7 @@
 
 import logging
 from copy import deepcopy as _deepcopy
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as _np
 import openmm as _mm
@@ -11,8 +11,7 @@ import sire as _sr
 
 from ..alchemical_state import AlchemicalState
 from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
-from ..modifications.base_modification import ModificationName
-from .base_strategy import AlchemicalStateCreationStrategy
+from .base_strategy import AlchemicalStateCreationStrategy, BaseSystem
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +58,17 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
                     raise ValueError(f"Expected one NonbondedForce to carry the dispersion correction, found {len(nonbonded)}")
                 nonbonded[0].setUseDispersionCorrection(True)
                 logger.info("Moved Sire's background dispersion correction to the NonbondedForce")
+
+    @staticmethod
+    def _kelvin(temperature: Any) -> Optional[float]:
+        """Temperature in K from Sire's dynamics option (e.g. ``"298.15K"``), or None if it cannot be read."""
+        try:
+            return float(_sr.u(str(temperature)).to("K"))
+        except Exception:
+            try:
+                return float(str(temperature)[:-1])
+            except ValueError:
+                return None
 
     def create_alchemical_state(
         self,
@@ -171,80 +181,30 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         # Report the energy decomposition before applying the alchemical modifications
         self._report_energy_decomposition(omm_context, omm_system)
 
-        modifications_kwargs = _deepcopy(modifications_kwargs) or {}
-
-        # Every modification that will be applied, including those added only as dependencies
-        planned = self._planned_modifications(lambda_schedule, alchemical_atoms, modifications_kwargs)
-
-        # Handle EMLEPotential modifications
-        for modification_name in self._get_modification_instances(planned, "EMLEPotential"):
-            group = ModificationName(modification_name).group
-            group_atoms = alchemical_groups.get(group, all_atoms)
-            parm7 = alchemical_prm7[0]
-            if sorted(group_atoms) != all_atoms:
-                parm7 = _sr.save(
-                    mols.atoms(group_atoms),
-                    directory=work_dir,
-                    filename=f"alchemical_subsystem_{group}.prm7",
-                    format=["prm7"],
-                )[0]
-            emle_kwargs_instance = self._instance_kwargs(modifications_kwargs, modification_name)
-            emle_kwargs_instance["mols"] = mols
-            emle_kwargs_instance["parm7"] = parm7
-            emle_kwargs_instance["mm_charges"] = _np.asarray([atom.charge().value() for atom in mols.atoms(group_atoms)])
-
-        # Handle ML-related modifications
-        for modification_name in self._get_modification_instances(planned, "MLPotential"):
-            self._instance_kwargs(modifications_kwargs, modification_name)["topology"] = topology
-
-        # Remove constraints involving alchemical atoms
-        if remove_constraints:
-            self._remove_constraints(omm_system, all_atoms)
-
         # Recent Sire keeps the dispersion correction in a context parameter, which the new Simulation would lose
         self._use_nonbonded_dispersion_correction(omm_context, omm_system)
 
-        # Run the Alchemist
-        self._run_alchemist(
-            omm_system,
-            alchemical_atoms,
-            lambda_schedule,
-            modifications_kwargs=modifications_kwargs,
-        )
+        def group_parm7(group: str, atoms: List[int]) -> str:
+            if sorted(atoms) == all_atoms:
+                return str(alchemical_prm7[0])
+            return str(_sr.save(mols.atoms(atoms), directory=work_dir, filename=f"alchemical_subsystem_{group}.prm7", format=["prm7"])[0])
 
-        # Create the final integrator
-        if integrator is None:
-            integrator = _deepcopy(omm_integrator)
-        else:
-            integrator = _deepcopy(integrator)
-
-        # Create a simulation object
-        simulation = _mm.app.Simulation(topology, omm_system, integrator, omm_platform)
-
-        # Set the positions and velocities
-        simulation.context.setPositions(omm_context.getState(getPositions=True).getPositions())
-
-        try:
-            simulation.context.setVelocitiesToTemperature(integrator.getTemperature())
-        except AttributeError:
-            simulation.context.setVelocitiesToTemperature(float(str(dynamics_kwargs["temperature"])[:-1]))
-
-        # Report the energy decomposition after applying the alchemical modifications
-        self._report_energy_decomposition(simulation.context, omm_system)
-
-        # Create the AlchemicalState
-        alc_state = AlchemicalState(
+        base = BaseSystem(
             system=omm_system,
-            context=simulation.context,
-            integrator=integrator,
-            simulation=simulation,
             topology=topology,
-            modifications=lambda_schedule,
+            positions=omm_context.getState(getPositions=True).getPositions(),
+            integrator=omm_integrator,
+            alchemical_atoms=alchemical_atoms,
+            work_dir=work_dir,
+            created_work_dir=created_work_dir,
+            inputs={
+                "mols": lambda group, atoms: mols,
+                "parm7": group_parm7,
+                "mm_charges": lambda group, atoms: _np.asarray([atom.charge().value() for atom in mols.atoms(atoms)]),
+                "topology": lambda group, atoms: topology,
+            },
+            platform=omm_platform,
+            set_velocities=True,
+            velocities_temperature=self._kelvin(dynamics_kwargs.get("temperature")),
         )
-
-        alc_state.work_dir = self._remove_work_dir(work_dir, created_work_dir, keep_tmp_files)
-
-        logger.debug("Alchemical state created successfully.")
-        logger.debug("=" * 100)
-
-        return alc_state
+        return self._finish_state(base, lambda_schedule, modifications_kwargs, remove_constraints, integrator, keep_tmp_files)

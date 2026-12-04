@@ -43,6 +43,7 @@ class EMLEPotentialModification(BaseModification):
 
     NAME = "EMLEPotential"
     phase = Phase.POTENTIALS
+    inputs = ("mols", "parm7", "mm_charges", "openmm_charges", "top_file", "crd_file")
 
     pre_dependencies = ["IntraMolecularNonBondedForces"]
     post_dependencies = ["IntraMolecularNonBondedExceptions"]

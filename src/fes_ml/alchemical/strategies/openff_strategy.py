@@ -23,7 +23,7 @@ from ..._compat.openff import pack_box as _pack_box, to_openmm_positions as _to_
 from ...utils import is_number
 from ..alchemical_state import AlchemicalState
 from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
-from .base_strategy import AlchemicalStateCreationStrategy
+from .base_strategy import AlchemicalStateCreationStrategy, BaseSystem
 
 logger = logging.getLogger(__name__)
 
@@ -641,141 +641,62 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             tmp_context.setPositions(positions)
             self._report_energy_decomposition(tmp_context, system)
 
-        # Remove constraints involving the alchemical atoms
-        if remove_constraints:
-            system = self._remove_constraints(system, alchemical_atoms)
+        # Inputs for EMLE: Sire molecules and files written from the Interchange, made once and only if needed
+        emle_files: Dict[str, Any] = {}
 
-        # Create/update the modifications kwargs
-        modifications_kwargs = _deepcopy(modifications_kwargs) or {}
+        def emle_input(name: str) -> Any:
+            if not emle_files:
+                import numpy as _np
 
-        # Handle EMLEPotential modifications
-        emle_instances = self._get_modification_instances(lambda_schedule, "EMLEPotential")
-        if emle_instances:
-            import numpy as _np
-            import sire as _sr
+                from ..._optional import require
 
-            # For now, we apply the same kwargs to all instances
-            # In the future, this could be made per-instance specific
-            for modification_name in emle_instances:
-                modifications_kwargs[modification_name] = modifications_kwargs.get(modification_name, {})
-
-            # Write .top and .gro files via the OpenFF interchange
-            files_prefix = _os.path.join(work_dir, "interchange")
-            interchange.to_gro(files_prefix + ".gro")
-            interchange.to_top(files_prefix + ".top")
-
-            # Read back those files using Sire
-            sr_mols = _sr.load(files_prefix + ".top", files_prefix + ".gro", show_warnings=True)
-
-            # Select the alchemical subsystem
-            alchemical_subsystem = sr_mols.atoms(alchemical_atoms)
-
-            # Write the alchemical subsystem and full system parm7 to temp files
-            alchemical_prm7 = _sr.save(
-                alchemical_subsystem,
-                directory=work_dir,
-                filename="alchemical_subsystem.prm7",
-                format=["prm7"],
-            )
-
-            # Get the original charges of the OpenMM system
-            openmm_charges = self._get_openmm_charges(system)
-
-            # Add required EMLEPotential kwargs to all instances
-            for modification_name in emle_instances:
-                modifications_kwargs[modification_name]["mols"] = sr_mols
-                modifications_kwargs[modification_name]["parm7"] = alchemical_prm7[0]
-                if emle_plus:
-                    modifications_kwargs[modification_name]["top_file"] = files_prefix + ".top"
-                    modifications_kwargs[modification_name]["crd_file"] = files_prefix + ".gro"
-                modifications_kwargs[modification_name]["mm_charges"] = _np.asarray(
-                    [atom.charge().value() for atom in sr_mols.atoms(alchemical_atoms)]
+                _sr = require("EMLEPotential", "sire")
+                files_prefix = _os.path.join(work_dir, "interchange")
+                interchange.to_gro(files_prefix + ".gro")
+                interchange.to_top(files_prefix + ".top")
+                sr_mols = _sr.load(files_prefix + ".top", files_prefix + ".gro", show_warnings=True)
+                emle_files.update(
+                    mols=sr_mols,
+                    parm7=_sr.save(sr_mols.atoms(alchemical_atoms), directory=work_dir, filename="alchemical_subsystem.prm7", format=["prm7"])[
+                        0
+                    ],
+                    mm_charges=_np.asarray([atom.charge().value() for atom in sr_mols.atoms(alchemical_atoms)]),
+                    top_file=files_prefix + ".top",
+                    crd_file=files_prefix + ".gro",
                 )
-                modifications_kwargs[modification_name]["openmm_charges"] = openmm_charges
+            return emle_files[name]
 
-        # Handle ML-related modifications
-        ml_types = ["MLPotential", "MLInterpolation", "MLCorrection"]
-        ml_instances = []
-        for ml_type in ml_types:
-            ml_instances.extend(self._get_modification_instances(lambda_schedule, ml_type))
-
-        if ml_instances:
-            modifications_kwargs["MLPotential"] = modifications_kwargs.get("MLPotential", {})
-            modifications_kwargs["MLPotential"]["topology"] = topology
-
-        # Handle CustomLJ modifications
-        customlj_instances = self._get_modification_instances(lambda_schedule, "CustomLJ")
-        if customlj_instances:
-            for modification_name in customlj_instances:
-                modifications_kwargs[modification_name] = modifications_kwargs.get(modification_name, {})
-                modifications_kwargs[modification_name]["original_offxml"] = ffs
-                modifications_kwargs[modification_name]["topology_off"] = topology_off
-                modifications_kwargs[modification_name]["positions"] = positions
-
-        # Handle ChargeTransfer modifications
-        chargetransfer_instances = self._get_modification_instances(lambda_schedule, "ChargeTransfer")
-        if chargetransfer_instances:
-            for modification_name in chargetransfer_instances:
-                modifications_kwargs[modification_name] = modifications_kwargs.get(modification_name, {})
-                modifications_kwargs[modification_name]["original_offxml"] = ffs
-                modifications_kwargs[modification_name]["topology_off"] = topology_off
-
-        # Run the Alchemist
-        self._run_alchemist(
-            system,
-            alchemical_groups,
-            lambda_schedule,
-            modifications_kwargs=modifications_kwargs,
+        # The same EMLE inputs for every group (the union of the alchemical atoms), as before
+        inputs: Dict[str, Any] = {name: (lambda group, atoms, name=name: emle_input(name)) for name in ("mols", "parm7", "mm_charges")}
+        if emle_plus:
+            inputs.update({name: (lambda group, atoms, name=name: emle_input(name)) for name in ("top_file", "crd_file")})
+        inputs.update(
+            {
+                "openmm_charges": lambda group, atoms: self._get_openmm_charges(system),  # before the modifications
+                "topology": lambda group, atoms: topology,
+                "original_offxml": lambda group, atoms: ffs,
+                "topology_off": lambda group, atoms: topology_off,
+                "positions": lambda group, atoms: positions,
+            }
         )
 
-        # Create the integrator
-        if integrator is None:
-            integrator = self._create_integrator(temperature, friction, timestep)
-        else:
-            if not isinstance(integrator, _mm.Integrator):
-                raise TypeError("integrator must be an OpenMM Integrator.")
-            integrator = _deepcopy(integrator)
+        def write_files(state: AlchemicalState) -> None:
+            if write_pdb:
+                topology_off.to_file(_os.path.join(work_dir, "topology.pdb"), _to_openmm_positions(interchange, include_virtual_sites=False))
+            if write_system_xml:
+                with open(_os.path.join(work_dir, "system.xml"), "w") as f:
+                    f.write(_mm.XmlSerializer.serialize(state.system))
 
-        # Create the simulation
-        simulation = _app.Simulation(
-            topology=interchange.to_openmm_topology(),
+        base = BaseSystem(
             system=system,
-            integrator=integrator,
-        )
-
-        # Set the positions
-        simulation.context.setPositions(positions)
-
-        if self._energy_report_enabled():
-            # Report the energy decomposition after applying the alchemical modifications
-            # Expensive!
-            self._report_energy_decomposition(simulation.context, simulation.system)
-
-        # Create the AlchemicalState
-        alc_state = AlchemicalState(
-            system=simulation.system,
-            context=simulation.context,
-            integrator=simulation.integrator,
-            simulation=simulation,
             topology=topology,
-            modifications=lambda_schedule,
+            positions=positions,
+            integrator=self._create_integrator(temperature, friction, timestep) if integrator is None else integrator,
+            alchemical_atoms=alchemical_groups,
+            work_dir=work_dir,
+            created_work_dir=created_work_dir,
+            inputs=inputs,
+            simulation_topology=interchange.to_openmm_topology(),
+            after_state=write_files,
         )
-
-        # Save the topology and positions to a PDB file
-        if write_pdb:
-            topology_off.to_file(
-                _os.path.join(work_dir, "topology.pdb"),
-                _to_openmm_positions(interchange, include_virtual_sites=False),
-            )
-
-        if write_system_xml:
-            with open(_os.path.join(work_dir, "system.xml"), "w") as f:
-                f.write(_mm.XmlSerializer.serialize(system))
-
-        # Clean up the temporary directory
-        alc_state.work_dir = self._remove_work_dir(work_dir, created_work_dir, keep_tmp_files)
-
-        logger.debug("Alchemical state created successfully.")
-        logger.debug("=" * 100)
-
-        return alc_state
+        return self._finish_state(base, lambda_schedule, modifications_kwargs, remove_constraints, integrator, keep_tmp_files)

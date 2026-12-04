@@ -40,6 +40,7 @@ class ChargeTransferModification(BaseModification):
 
     NAME = "ChargeTransfer"
     phase = Phase.PARAMETERS
+    inputs = ("original_offxml", "topology_off")
     requires_lambda = True
 
     pre_dependencies: List[str] = []

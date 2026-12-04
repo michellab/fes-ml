@@ -6,6 +6,11 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- **Modifications can be registered by class**: `Alchemist.register_modification(name, cls)`, and
+  entry points may point to the class. Factories still work.
+- **Modifications declare the inputs they need** (`inputs = ("topology",)`, ...), and the creation
+  strategies provide them by name. A new modification that needs, for example, the topology no
+  longer requires changes to the strategies.
 - **Importing fes-ml no longer configures logging** or prints the banner. Call
   `fes_ml.config_logger()` in scripts to print progress messages; it no longer hides other
   packages' messages unless `FES_ML_FILTER_LOGGERS=1`.

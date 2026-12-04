@@ -118,6 +118,9 @@ class BaseModification(ABC):
     NAME: str = NotImplemented
     phase: Phase = Phase.PARAMETERS
     requires_lambda: bool = False  # True if apply() needs a lambda value (B17)
+    # Keyword arguments of apply() that the creation strategy provides when it can (R1), for example
+    # "topology" or "mols". See AlchemicalStateCreationStrategy.INPUTS for the names strategies know.
+    inputs: Tuple[str, ...] = ()
     # Subclasses may assign lists; __init_subclass__ turns them into tuples
     pre_dependencies: Sequence[str] = ()
     post_dependencies: Sequence[str] = ()

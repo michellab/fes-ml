@@ -5,9 +5,12 @@ import os
 import shutil
 import tempfile
 from abc import ABC, abstractmethod
-from typing import Any, Dict, Iterable, List, Optional, Union
+from copy import deepcopy
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import openmm as _mm
+import openmm.app as _app
 
 from ...utils import energy_decomposition as energy_decomposition
 from ..alchemical_state import AlchemicalState
@@ -16,6 +19,34 @@ from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical
 from ..modifications.base_modification import ModificationName
 
 logger = logging.getLogger(__name__)
+
+
+# Provider of one modification input, called with the modification's group and atoms
+InputProvider = Callable[[str, List[int]], Any]
+
+
+@dataclass
+class BaseSystem:
+    """
+    What a strategy builds before the alchemical modifications: the strategy-specific part (R2).
+
+    :meth:`AlchemicalStateCreationStrategy._finish_state` runs the shared steps on it.
+    """
+
+    system: _mm.System
+    topology: _app.Topology  # stored in the AlchemicalState
+    positions: Any
+    integrator: _mm.Integrator  # used unless the caller passes one
+    alchemical_atoms: AlchemicalAtoms  # as given to the Alchemist: a list, or {group: atoms}
+    work_dir: str
+    created_work_dir: bool
+    # Inputs that modifications may declare in ``inputs`` (R1), computed only when a planned modification needs them
+    inputs: Dict[str, InputProvider] = field(default_factory=dict)
+    simulation_topology: Optional[_app.Topology] = None  # for the Simulation; defaults to ``topology``
+    platform: Optional[_mm.Platform] = None
+    set_velocities: bool = False
+    velocities_temperature: Optional[float] = None  # kelvin, if the integrator has no temperature
+    after_state: Optional[Callable[[AlchemicalState], None]] = None  # e.g. write files
 
 
 class AlchemicalStateCreationStrategy(ABC):
@@ -107,6 +138,101 @@ class AlchemicalStateCreationStrategy(ABC):
         if initial:
             logger.debug("+" + "-" * 98 + "+")
 
+    def _finish_state(
+        self,
+        base: BaseSystem,
+        lambda_schedule: Dict[str, Union[float, int]],
+        modifications_kwargs: Optional[Dict[str, Dict[str, Any]]],
+        remove_constraints: bool,
+        integrator: Optional[_mm.Integrator],
+        keep_tmp_files: bool,
+    ) -> AlchemicalState:
+        """
+        Steps shared by all strategies (R2): constraints, modification inputs, Alchemist, Simulation, state.
+
+        Parameters
+        ----------
+        base : BaseSystem
+            The strategy-specific part, built by the strategy.
+        lambda_schedule, modifications_kwargs
+            As given to ``create_alchemical_state``.
+        remove_constraints : bool
+            Remove constraints involving alchemical atoms.
+        integrator : openmm.Integrator, optional
+            Integrator to copy; ``base.integrator`` if None.
+        keep_tmp_files : bool
+            Keep ``base.work_dir`` (a directory given by the caller is always kept).
+        """
+        groups = normalise_alchemical_groups(base.alchemical_atoms)
+        all_atoms = all_alchemical_atoms(groups)
+        if remove_constraints:
+            self._remove_constraints(base.system, all_atoms)
+
+        modifications_kwargs = deepcopy(modifications_kwargs) or {}
+        planned = self._planned_modifications(lambda_schedule, base.alchemical_atoms, modifications_kwargs)
+        self._provide_inputs(planned, modifications_kwargs, base.inputs, groups, all_atoms)
+        self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
+
+        integrator = base.integrator if integrator is None else integrator
+        if not isinstance(integrator, _mm.Integrator):
+            raise TypeError("integrator must be an OpenMM Integrator.")
+        integrator = deepcopy(integrator)
+        simulation_topology = base.topology if base.simulation_topology is None else base.simulation_topology
+        simulation = _app.Simulation(simulation_topology, base.system, integrator, base.platform)
+        simulation.context.setPositions(base.positions)
+        if base.set_velocities:
+            try:
+                simulation.context.setVelocitiesToTemperature(integrator.getTemperature())
+            except AttributeError:
+                simulation.context.setVelocitiesToTemperature(base.velocities_temperature)
+        self._report_energy_decomposition(simulation.context, base.system)
+
+        state = AlchemicalState(
+            system=base.system,
+            context=simulation.context,
+            integrator=integrator,
+            simulation=simulation,
+            topology=base.topology,
+            modifications=lambda_schedule,
+        )
+        if base.after_state is not None:
+            base.after_state(state)
+        state.work_dir = self._remove_work_dir(base.work_dir, base.created_work_dir, keep_tmp_files)
+        logger.debug("Alchemical state created successfully.")
+        logger.debug("=" * 100)
+        return state
+
+    @staticmethod
+    def _provide_inputs(
+        planned: List[str],
+        modifications_kwargs: Dict[str, Dict[str, Any]],
+        providers: Dict[str, InputProvider],
+        groups: Dict[str, List[int]],
+        all_atoms: List[int],
+    ) -> None:
+        """
+        Give each planned modification the inputs it declares and the strategy provides (R1).
+
+        A provider is called once per (input, group). Strategy inputs replace values given in
+        ``modifications_kwargs``, as before.
+        """
+        computed: Dict[Any, Any] = {}
+        for name in planned:
+            modification_name = ModificationName(name)
+            factory = Alchemist._modification_factories[modification_name.base]
+            cls = getattr(factory, "cls", None)  # modifications registered by class (R5)
+            modification = cls if cls is not None else factory.create_modification(modification_name=str(name))
+            declared: Tuple[str, ...] = tuple(getattr(modification, "inputs", ()))
+            group = modification_name.group
+            atoms = groups.get(group, all_atoms)
+            for input_name in declared:
+                if input_name not in providers:
+                    continue
+                key = (input_name, group)
+                if key not in computed:
+                    computed[key] = providers[input_name](group, atoms)
+                AlchemicalStateCreationStrategy._instance_kwargs(modifications_kwargs, name)[input_name] = computed[key]
+
     @staticmethod
     def _make_work_dir(work_dir: Optional[str], prefix: str) -> "tuple[str, bool]":
         """
@@ -146,39 +272,6 @@ class AlchemicalStateCreationStrategy(ABC):
         alchemist = Alchemist()
         alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=alchemical_atoms)
         return alchemist.application_order()
-
-    @staticmethod
-    def _has_modification_type(names: Iterable[str], base_name: str) -> bool:
-        """
-        Check if any modification of a given base type is in ``names``.
-
-        Parameters
-        ----------
-        names : iterable of str
-            Modification names, e.g. the keys of a lambda schedule or :meth:`_planned_modifications`.
-        base_name : str
-            The base modification type name (e.g., "EMLEPotential", "CustomLJ").
-        """
-        return bool(AlchemicalStateCreationStrategy._get_modification_instances(names, base_name))
-
-    @staticmethod
-    def _get_modification_instances(names: Iterable[str], base_name: str) -> List[str]:
-        """
-        Get all modification names of a given base type.
-
-        Parameters
-        ----------
-        names : iterable of str
-            Modification names, e.g. the keys of a lambda schedule or :meth:`_planned_modifications`.
-        base_name : str
-            The base modification type name (e.g., "EMLEPotential", "CustomLJ").
-
-        Returns
-        -------
-        List[str]
-            Examples: ["CustomLJ", "CustomLJ:region1", "CustomLJ:region2"]
-        """
-        return [name for name in names if name == base_name or name.startswith(f"{base_name}:")]
 
     @staticmethod
     def _instance_kwargs(modifications_kwargs: Dict[str, Dict[str, Any]], name: str) -> Dict[str, Any]:

@@ -53,3 +53,38 @@ def test_energy_decomposition_only_with_log_devel(monkeypatch, value, reported):
 
     Strategy._report_energy_decomposition(_Context(), object())
     assert bool(calls) == reported
+
+
+def test_planned_modifications_get_only_the_inputs_they_declare(monkeypatch):
+    """R1: strategies provide inputs by name; each modification takes what it declares, once per group."""
+    from fes_ml.alchemical.alchemist import Alchemist
+    from fes_ml.alchemical.modifications.base_modification import BaseModification, Phase
+
+    class Wants(BaseModification):
+        NAME = "Wants"
+        phase = Phase.PARAMETERS
+        inputs = ("topology", "mols", "not_provided")
+
+        def apply(self, system, *args, **kwargs):
+            return system
+
+    class Plain(Wants):
+        NAME = "Plain"
+        inputs = ()
+
+    monkeypatch.setattr(Alchemist, "_modification_factories", dict(Alchemist._modification_factories))
+    Alchemist.register_modification("Wants", Wants)  # R5: a class, no factory
+    Alchemist.register_modification("Plain", Plain)
+    calls = []
+
+    def provider(name):
+        return lambda group, atoms: calls.append((name, group)) or f"{name}-{group}"
+
+    kwargs = {"Wants": {"opt": 1}}
+    groups = {"a": [0], "b": [1]}
+    Strategy._provide_inputs(["Wants:a", "Wants:b", "Plain:a"], kwargs, {"topology": provider("topology"), "mols": provider("mols")}, groups, [0, 1])
+
+    assert kwargs["Wants:a"] == {"opt": 1, "topology": "topology-a", "mols": "mols-a"}  # keeps the Name-level options
+    assert kwargs["Wants:b"] == {"opt": 1, "topology": "topology-b", "mols": "mols-b"}
+    assert "Plain:a" not in kwargs and "Plain" not in kwargs
+    assert sorted(calls) == [("mols", "a"), ("mols", "b"), ("topology", "a"), ("topology", "b")]

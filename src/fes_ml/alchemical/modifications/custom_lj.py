@@ -46,6 +46,7 @@ class CustomLJModification(BaseModification):
 
     NAME = "CustomLJ"
     phase = Phase.PARAMETERS
+    inputs = ("original_offxml", "topology_off", "positions")
     requires_lambda = True
 
     pre_dependencies: List[str] = [LJSoftCoreModification.NAME]

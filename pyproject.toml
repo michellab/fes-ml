@@ -53,17 +53,17 @@ dev = ["pytest", "pytest-cov", "ruff", "mypy", "pre-commit"]
 repository = "https://github.com/michellab/fes-ml"
 
 [project.entry-points."alchemical.modifications"]
-LJSoftCore = "fes_ml.alchemical.modifications.lj_softcore:LJSoftCoreModificationFactory"
-ChargeScaling = "fes_ml.alchemical.modifications.charge_scaling:ChargeScalingModificationFactory"
-IntraMolecularNonBondedForces = "fes_ml.alchemical.modifications.intramolecular:IntraMolecularNonBondedForcesModificationFactory"
-IntraMolecularNonBondedExceptions = "fes_ml.alchemical.modifications.intramolecular:IntraMolecularNonBondedExceptionsModificationFactory"
-IntraMolecularBondedRemoval = "fes_ml.alchemical.modifications.intramolecular:IntraMolecularBondedRemovalModificationFactory"
-MLPotential = "fes_ml.alchemical.modifications.ml_potential:MLPotentialModificationFactory"
-MLInterpolation = "fes_ml.alchemical.modifications.ml_interpolation:MLInterpolationModificationFactory"
-MLCorrection = "fes_ml.alchemical.modifications.ml_correction:MLCorrectionModificationFactory"
-EMLEPotential = "fes_ml.alchemical.modifications.emle_potential:EMLEPotentialModificationFactory"
-CustomLJ = "fes_ml.alchemical.modifications.custom_lj:CustomLJModificationFactory"
-ChargeTransfer = "fes_ml.alchemical.modifications.charge_transfer:ChargeTransferModificationFactory"
+LJSoftCore = "fes_ml.alchemical.modifications.lj_softcore:LJSoftCoreModification"
+ChargeScaling = "fes_ml.alchemical.modifications.charge_scaling:ChargeScalingModification"
+IntraMolecularNonBondedForces = "fes_ml.alchemical.modifications.intramolecular:IntraMolecularNonBondedForcesModification"
+IntraMolecularNonBondedExceptions = "fes_ml.alchemical.modifications.intramolecular:IntraMolecularNonBondedExceptionsModification"
+IntraMolecularBondedRemoval = "fes_ml.alchemical.modifications.intramolecular:IntraMolecularBondedRemovalModification"
+MLPotential = "fes_ml.alchemical.modifications.ml_potential:MLPotentialModification"
+MLInterpolation = "fes_ml.alchemical.modifications.ml_interpolation:MLInterpolationModification"
+MLCorrection = "fes_ml.alchemical.modifications.ml_correction:MLCorrectionModification"
+EMLEPotential = "fes_ml.alchemical.modifications.emle_potential:EMLEPotentialModification"
+CustomLJ = "fes_ml.alchemical.modifications.custom_lj:CustomLJModification"
+ChargeTransfer = "fes_ml.alchemical.modifications.charge_transfer:ChargeTransferModification"
 
 [tool.coverage.run]
 source = ['src/fes_ml']
