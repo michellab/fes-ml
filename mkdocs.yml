@@ -1,0 +1,53 @@
+site_name: fes-ml
+site_description: Alchemical free energies with hybrid ML/MM potentials on OpenMM
+repo_url: https://github.com/michellab/fes-ml
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  features:
+    - content.code.copy
+    - navigation.sections
+
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - User guide:
+      - λ schedules and modifications: guide/schedules.md
+      - Running simulations: guide/running.md
+      - Creation strategies: guide/strategies.md
+      - Groups and dependencies: guide/groups.md
+      - Writing a modification: guide/extending.md
+      - Logging: guide/logging.md
+  - API reference:
+      - FES and sampling: api/fes.md
+      - Alchemist and states: api/alchemical.md
+      - Modifications: api/modifications.md
+      - Creation strategies: api/strategies.md
+  - Changelog: changelog.md
+
+exclude_docs: |
+  design/
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      check_paths: true
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: numpy
+            show_source: false
+            show_root_heading: true
+            members_order: source
+            filters: ["!^_"]

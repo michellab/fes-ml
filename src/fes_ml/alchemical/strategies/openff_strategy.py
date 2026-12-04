@@ -464,10 +464,10 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         sdf_file_solvent : str, optional, default=None
             The path to the SDF file containing a solvent molecule.
         smiles_ligand : str, optional, default=None
-            The SMARTS pattern for the ligand.
+            The SMILES of the ligand (used if ``sdf_file_ligand`` is not given).
         smiles_solvent : str, optional
-            The SMARTS pattern for the solvent. If None, the ligand is assumed to be in vacuum.
-            For water use '[H:2][O:1][H:3]'.
+            The SMILES of the solvent. If None, the ligand is assumed to be in vacuum.
+            For water use ``"[H:2][O:1][H:3]"``.
         temperature : float or _unit.Quantity, optional, default=298.15
             The temperature in Kelvin.
         mdconfig_dict
@@ -504,8 +504,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         partial_charges_method : str, optional, default="am1bcc"
             The method to use for assigning partial charges to the ligand.
             See: https://docs.openforcefield.org/projects/toolkit/en/latest/api/generated/openff.toolkit.topology.Molecule.html#openff.toolkit.topology.Molecule.assign_partial_charges
-        ligand_geometry : str, optional, default=None
-            The geometry of the ligand.
         keep_tmp_files : bool, optional, default=True
             Whether to keep the files written by the strategy. A ``work_dir`` given by the caller is never deleted.
         emle_plus : bool, optional, default=False

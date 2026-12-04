@@ -45,14 +45,7 @@ class AlchemicalState:
     work_dir: Optional[str] = field(repr=False, default=None)
 
     def check_integrity(self):
-        """
-        Check the integrity of the alchemical state.
-
-        Parameters
-        ----------
-        alchemical_state : AlchemicalState
-            Alchemical state to check.
-        """
+        """Check that the state holds OpenMM objects and a modifications dict; raise ``TypeError`` if not."""
         if not isinstance(self.system, _mm.System):
             raise TypeError("System is not an OpenMM System.")
         if not isinstance(self.integrator, _mm.Integrator):

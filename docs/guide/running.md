@@ -1,0 +1,60 @@
+# Running simulations
+
+`FES` creates the alchemical states, runs them, and checkpoints the run.
+
+```python
+from fes_ml import FES
+
+fes = FES(output_prefix="run", checkpoint_frequency=10)
+fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=ligand,
+                             top_file="system.prm7", crd_file="system.rst7")
+fes.minimize(max_iterations=1000)
+fes.equilibrate(100_000)
+U_kln = fes.run_production_batch(niterations=1000, nsteps=1000)
+```
+
+- `minimize(tolerance=..., max_iterations=0, window=None)` minimises every state, or one window.
+- `equilibrate(nsteps, window=None)` runs `nsteps` of dynamics on every state, or one window.
+- `run_production_batch(niterations, nsteps)` samples every state in turn. After each block of
+  `nsteps` it evaluates the configuration in **every** state, so `U_kln[k][l][n]` is the reduced
+  potential (energy / kT) of sample *n* from state *k* evaluated in state *l*, ready for MBAR.
+
+## One window per job
+
+To spread the windows over several jobs or GPUs, run one window in each:
+
+```python
+U_kl = fes.run_single_state(niterations=1000, nsteps=1000, window=6)
+np.save("U_kl_6.npy", np.asarray(U_kl))
+```
+
+Every job still creates all the states, because each sample is evaluated in all of them.
+
+## Checkpoints and restarts
+
+Every `checkpoint_frequency` iterations, `FES` writes `<output_prefix>.pickle` and the OpenMM state
+of the running window. With `restart=True` (the default), a new `FES` with the same `output_prefix`
+reads the checkpoint and continues where the run stopped:
+
+```python
+fes = FES(output_prefix="run", restart=True, recreate_alchemical_states=True)
+U_kln = fes.run_production_batch(1000, 1000)
+```
+
+With `recreate_alchemical_states=True` the states are created again from the arguments stored in
+the checkpoint; otherwise call `create_alchemical_states` yourself before continuing.
+
+The checkpoint holds plain data: progress counters, the reduced potentials so far, positions and box
+(NumPy, nm) and the arguments that created the states. It does not depend on the attributes of
+`FES`, and checkpoints written by older fes-ml versions are still read.
+
+## Working files
+
+Each state is built in its own directory `tmp_fes_ml_<strategy>_*` in the current directory. It is
+kept by default; pass `keep_tmp_files=False` to remove it once the state is built. Pass
+`work_dir=...` to use your own directory; that one is never deleted. `AlchemicalState.work_dir` says where a state's files are.
+
+## Multiple time stepping
+
+`fes_ml.MTS` sets up multiple-time-step integration, so that the expensive ML forces are evaluated
+less often than the MM forces; see the [API reference](../api/fes.md#fes_ml.mts.MTS).

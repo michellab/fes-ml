@@ -119,7 +119,7 @@ class BaseModification(ABC):
     phase: Phase = Phase.PARAMETERS
     requires_lambda: bool = False  # True if apply() needs a lambda value (B17)
     # Keyword arguments of apply() that the creation strategy provides when it can (R1), for example
-    # "topology" or "mols". See AlchemicalStateCreationStrategy.INPUTS for the names strategies know.
+    # "topology" or "mols". The names each strategy provides are its BaseSystem.inputs providers.
     inputs: Tuple[str, ...] = ()
 
     LAMBDA_PARAMETER: Optional[str] = None  # base name of the global parameter holding lambda (R3)
