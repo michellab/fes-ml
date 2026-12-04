@@ -44,7 +44,8 @@ fes-ml-analyse benzene_water_window_*.h5 --decorrelate
 - [Installation](installation.md): which extras you need.
 - [λ schedules and modifications](guide/schedules.md): what each modification does.
 - [Running simulations](guide/running.md): minimisation, equilibration, production, restarts.
-- [Creation strategies](guide/strategies.md): Sire or OpenFF, dynamics options and EMLE.
+- [EMLE embedding](guide/emle.md): electrostatic embedding of the ML region, without Sire.
+- [Creation strategies](guide/strategies.md): Sire or OpenFF, and dynamics options.
 - [Alchemical groups and dependencies](guide/groups.md): several regions in one schedule, and how
   the modifications are ordered.
 - [Writing a modification](guide/extending.md): add your own.

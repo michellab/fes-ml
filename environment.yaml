@@ -16,7 +16,7 @@ dependencies:
   # OpenMM 8.5 is built against NumPy 2, which mace-torch (pip) installs (#17)
   - openmm>=8.5
   - coloredlogs
-  # Sire strategy, EMLE
+  # Sire strategy
   - sire
   # OpenFF strategy, CustomLJ, ChargeTransfer
   - openff-toolkit
@@ -24,7 +24,7 @@ dependencies:
   - ambertools
   # packmol-memgen (ambertools) imports pkg_resources, which setuptools 82 removes
   - setuptools<82
-  # ML modifications
+  # ML modifications and EMLE
   - openmm-torch
   - openmm-ml
   - pytorch=*=*cuda*
@@ -34,6 +34,6 @@ dependencies:
   - pymbar
   - pip
   - pip:
-    # Pinned: the default branch moves (2026-12-03)
-    - git+https://github.com/chemle/emle-engine.git@85bb26207bff651fda4c765b16516a11ae1625db
+    # Pinned: PME for EMLE (electrostatics="pme") is in chemle/emle-engine pull request 133, not merged yet
+    - git+https://github.com/JMorado/emle-engine.git@17af21f2263672551c4e59be21a04651cca5e0ca
     - mace-torch

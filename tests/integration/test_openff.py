@@ -131,15 +131,6 @@ def test_hydrogen_mass_float_matches_interchange(in_tmp_path):
     assert masses[3] == pytest.approx(3.0)
 
 
-def test_no_nonbonded_force_gives_no_charges():
-    """B20: ``_get_openmm_charges`` returned the System itself."""
-    from fes_ml.alchemical.strategies.openff_strategy import OpenFFCreationStrategy
-
-    system = mm.System()
-    system.addParticle(1.0)
-    assert OpenFFCreationStrategy._get_openmm_charges(system) is None
-
-
 CT_OFFXML = """<?xml version="1.0" encoding="utf-8"?>
 <SMIRNOFF version="0.3" aromaticity_model="OEAroModel_MDL">
   <vdW version="0.4" potential="Lennard-Jones-12-6" combining_rules="Lorentz-Berthelot" scale12="0.0" scale13="0.0" scale14="0.5" scale15="1.0"

@@ -11,4 +11,3 @@ from . import (
     ml_interpolation as ml_interpolation,
     ml_potential as ml_potential,
 )
-from .emle_potential import _EMLE_CALCULATORS as _EMLE_CALCULATORS

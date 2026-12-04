@@ -8,9 +8,9 @@ force field in solution.
 The alchemical schedule consists of a single stage:
 1. ML Interpolation: Gradually transitions from MM to ML representation of the solute in solution
    (MLInterpolation: 1.0 -> 0.0, where 1.0 is ML and 0.0 is MM)
-2. EMLE Potential: Gradually transitions from mechanical embedding to electrostatic embedding (EMLE)
-    representation of the solute in solution
-   (EMLEPotential: 1.0 -> 0.0, where 1.0 is electrostatic embedding and 0.0 is mechanical embedding)
+2. EMLE Potential: Gradually transitions from MM electrostatics to the EMLE electrostatic embedding
+   of the solute in solution
+   (EMLEPotential: 1.0 -> 0.0, where 1.0 is EMLE embedding and 0.0 is MM electrostatics)
 
 Usage:
     python ml_mm_emle.py <script> <window> [options]
@@ -101,8 +101,7 @@ if __name__ == "__main__":
     modifications_kwargs = {
         "MLPotential": {"name": "mace-off23-small"},
         "EMLEPotential": {
-            "torch_model": False,
-            "device": "cuda",
+            "device": "cuda",  # PME for the embedding by default
             "model": None,  # use the default model
             "qm_charge": 0,
         },
