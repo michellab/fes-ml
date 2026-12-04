@@ -6,6 +6,9 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- **Checkpoints store plain data** (counters, reduced potentials, positions and box in nm, the
+  arguments that created the states) instead of pickling the `FES` object. Checkpoints written by
+  earlier versions are still read.
 - **Modifications can be registered by class**: `Alchemist.register_modification(name, cls)`, and
   entry points may point to the class. Factories still work.
 - **Modifications declare the inputs they need** (`inputs = ("topology",)`, ...), and the creation

@@ -3,7 +3,6 @@
 import logging
 import math
 import os
-import pickle
 import warnings
 from copy import deepcopy as _deepcopy
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -12,6 +11,8 @@ import openmm as _mm
 import openmm.unit as _unit
 
 from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory
+from .checkpoint import Checkpoint, box_to_nm, box_vectors, positions_to_nm
+from .sampling import reduced_potentials, thermal_energy
 from .utils import is_number
 
 logger = logging.getLogger(__name__)
@@ -112,44 +113,80 @@ class FES:
         return state
 
     def __setstate__(self, state: Dict[str, Any], recreate_alchemical_states: bool = False) -> None:
-        """Set the state of the object."""
+        """Set the state of the object (used when an ``FES`` object itself is unpickled)."""
         for key, value in state.items():
             setattr(self, key, value)
-
         if recreate_alchemical_states:
-            self.alchemical_states = []
-            # Checkpoints written before these attributes existed fall back to the old defaults
-            self.create_alchemical_states(
-                self._lambda_schedule,
-                self._alchemical_atoms,
-                getattr(self, "_modifications_kwargs", None),
-                getattr(self, "_strategy_name", "sire"),
-                *self._create_alchemical_states_args,
-                **self._create_alchemical_states_kwargs,
-            )
+            self._recreate_alchemical_states()
 
-            for alc in self.alchemical_states:
-                if not isinstance(alc, AlchemicalState):
-                    raise TypeError("alchemical_state must be an AlchemicalState object.")
-                alc.check_integrity()
-                if getattr(self, "_positions", None) is not None:
-                    alc.context.setPositions(self._positions)
-                if getattr(self, "_pbc", None) is not None:
-                    alc.context.setPeriodicBoxVectors(*self._pbc)
+    def _recreate_alchemical_states(self) -> None:
+        """Create the alchemical states again from the stored arguments, at the stored configuration."""
+        self.alchemical_states = []
+        self.create_alchemical_states(
+            self._lambda_schedule,
+            self._alchemical_atoms,
+            getattr(self, "_modifications_kwargs", None),
+            getattr(self, "_strategy_name", "sire"),
+            *(self._create_alchemical_states_args or ()),
+            **(self._create_alchemical_states_kwargs or {}),
+        )
+        for alc in self.alchemical_states:
+            if not isinstance(alc, AlchemicalState):
+                raise TypeError("alchemical_state must be an AlchemicalState object.")
+            alc.check_integrity()
+            if getattr(self, "_positions", None) is not None:
+                alc.context.setPositions(self._positions)
+            if getattr(self, "_pbc", None) is not None:
+                alc.context.setPeriodicBoxVectors(*self._pbc)
+
+    def _checkpoint(self) -> Checkpoint:
+        """The state of the run as plain data (R4)."""
+        return Checkpoint(
+            iteration=self._iter,
+            window=self._alc_id,
+            u_kl=self._U_kl,
+            u_kln=self._U_kln,
+            positions_nm=positions_to_nm(self._positions),
+            box_nm=box_to_nm(self._pbc),
+            lambda_schedule=self._lambda_schedule,
+            alchemical_atoms=self._alchemical_atoms,
+            modifications_kwargs=self._modifications_kwargs,
+            strategy_name=self._strategy_name,
+            create_args=tuple(self._create_alchemical_states_args or ()),
+            create_kwargs=self._create_alchemical_states_kwargs,
+            output_prefix=self.output_prefix,
+            checkpoint_frequency=self.checkpoint_frequency,
+        )
+
+    def _apply_checkpoint(self, checkpoint: Checkpoint) -> None:
+        """Restore the state of the run from a checkpoint."""
+        self._iter = checkpoint.iteration
+        self._alc_id = checkpoint.window
+        self._U_kl = checkpoint.u_kl
+        self._U_kln = checkpoint.u_kln
+        self._positions = checkpoint.positions_nm
+        self._pbc = None if checkpoint.box_nm is None else box_vectors(checkpoint.box_nm)
+        self._lambda_schedule = checkpoint.lambda_schedule
+        self._alchemical_atoms = checkpoint.alchemical_atoms
+        self._modifications_kwargs = checkpoint.modifications_kwargs
+        self._strategy_name = checkpoint.strategy_name
+        self._create_alchemical_states_args = checkpoint.create_args
+        self._create_alchemical_states_kwargs = checkpoint.create_kwargs
+        if checkpoint.output_prefix is not None:
+            self.output_prefix = checkpoint.output_prefix
+        if checkpoint.checkpoint_frequency is not None:
+            self.checkpoint_frequency = checkpoint.checkpoint_frequency
 
     def _load_state(self, recreate_alchemical_states: bool) -> None:
-        """Reload the state of the object."""
+        """Reload the state of the run from the checkpoint file."""
         logger.info(f"Simulation will restart from {self.checkpoint_file}")
-        with open(self.checkpoint_file, "rb") as f:
-            state = pickle.load(f)
-        self.__setstate__(state, recreate_alchemical_states)
+        self._apply_checkpoint(Checkpoint.load(self.checkpoint_file))
+        if recreate_alchemical_states:
+            self._recreate_alchemical_states()
 
     def _save_state(self) -> None:
-        """Save the state of the object."""
-        state = self.__getstate__()
-        with open(self.checkpoint_file, "wb") as f:
-            pickle.dump(state, f)
-
+        """Save the state of the run to the checkpoint file."""
+        self._checkpoint().save(self.checkpoint_file)
         logger.info(f"Saved state to {self.checkpoint_file}")
 
     @staticmethod
@@ -512,12 +549,7 @@ class FES:
 
         logger.info(f"Running production for {alchemical_state} with {niterations} iterations and {nsteps} steps per iteration")
 
-        try:
-            integrator_temperature = alchemical_state.integrator.getTemperature()
-        except AttributeError:
-            integrator_temperature = alchemical_state.integrator.temperature
-
-        kT = _unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB * integrator_temperature
+        kT = thermal_energy(alchemical_state)
 
         # Append reporters to the simulation
         if reporters is not None:
@@ -531,11 +563,9 @@ class FES:
             self._positions = alchemical_state.context.getState(getPositions=True).getPositions()
             self._pbc = alchemical_state.context.getState().getPeriodicBoxVectors()
 
-            # Compute energies at all alchemical states
-            for alc_id, alc_ in enumerate(self.alchemical_states):
-                alc_.context.setPositions(self._positions)
-                alc_.context.setPeriodicBoxVectors(*self._pbc)
-                self._U_kl[alc_id].append(alc_.context.getState(getEnergy=True).getPotentialEnergy() / kT)
+            # Reduced potential of this configuration in every state
+            for alc_id, energy in enumerate(reduced_potentials(self.alchemical_states, self._positions, self._pbc, kT)):
+                self._U_kl[alc_id].append(energy)
 
             # Save the checkpoint
             if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
