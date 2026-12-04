@@ -23,6 +23,14 @@ micromamba activate fes-ml
 pip install -e .
 ```
 
+The environment installs the CUDA build of PyTorch and OpenMM. Conda selects the CUDA build only if
+it finds a GPU driver. On a login node without a GPU, set the CUDA version before you create the
+environment:
+
+```bash
+CONDA_OVERRIDE_CUDA=12.9 micromamba env create -f environment.yaml
+```
+
 With the heavy packages already present, pip extras pick the rest:
 
 ```bash
