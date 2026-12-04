@@ -61,6 +61,13 @@ All notable changes to fes-ml are listed here.
   related methods no longer change other classes (B26).
 - `Alchemist.add_modification_to_graph` was removed; use `create_alchemical_graph`.
 
+### Added
+
+- **Documentation site** (MkDocs, `docs/`, `pip install -e ".[docs]"`; `mkdocs serve`) with a user
+  guide and an API reference generated from the docstrings, and `CONTRIBUTING.md`. The README is
+  now short. Its examples `fes.minimize(1000)` (which set the tolerance, not the iterations) and
+  `run_single_state(1000, 1000, 6)` (which passed 6 as a state) are corrected.
+
 ### Fixed
 
 - `ChargeTransfer` failed in vacuum (hard-coded periodic cutoff) and had no force name (B23).
