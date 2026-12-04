@@ -7,8 +7,7 @@ import openmm as _mm
 import openmm.app as _app
 
 from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
-from .intramolecular import (IntraMolecularNonBondedExceptionsModification,
-                             IntraMolecularNonBondedForcesModification)
+from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +49,7 @@ class LJSoftCoreModification(BaseModification):
         self,
         system: _mm.System,
         alchemical_atoms: List[int],
-        lambda_value: Optional[Union[float, int]] = 1.0,
+        lambda_value: Union[float, int] = 1.0,
         include_repulsion: bool = True,
         include_attraction: bool = True,
         useSwitchingFunction: Optional[bool] = None,
@@ -128,7 +127,7 @@ class LJSoftCoreModification(BaseModification):
                     f"'{self.modification_name}' and '{other.name}' use different softcore options; "
                     "interactions between LJSoftCore groups need the same options."
                 )
-            cross_force = self._softcore_force(nb_force, lambda_value * other.lambda_value, *options)
+            cross_force = self._softcore_force(nb_force, lambda_value * float(other.lambda_value), *options)  # type: ignore[arg-type]
             for index, (sigma, epsilon) in enumerate(parameters):
                 if index in own_set:
                     cross_force.addParticle([sigma, epsilon])

@@ -18,7 +18,7 @@ class MTS:
     def __init__(self, alchemical_states: Optional[List[AlchemicalState]] = None) -> None:
         """Initialize the MTS object."""
         self.alchemical_states = alchemical_states
-        self._groups: List[Tuple[int, int]] = None
+        self._groups: Optional[List[Tuple[int, int]]] = None
 
     def create_integrator(
         self,

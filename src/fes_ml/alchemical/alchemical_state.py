@@ -39,7 +39,7 @@ class AlchemicalState:
     topology: _mm.app.Topology = field(repr=False, default=None)
 
     # Alchemical state parameters
-    modifications: Dict[str, Union[float, int]] = field(repr=True, default=None)
+    modifications: Optional[Dict[str, Union[float, int]]] = field(repr=True, default=None)
 
     # Files written by the creation strategy
     work_dir: Optional[str] = field(repr=False, default=None)

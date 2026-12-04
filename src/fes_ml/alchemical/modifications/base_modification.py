@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -118,10 +118,11 @@ class BaseModification(ABC):
     NAME: str = NotImplemented
     phase: Phase = Phase.PARAMETERS
     requires_lambda: bool = False  # True if apply() needs a lambda value (B17)
-    pre_dependencies: Tuple[str, ...] = ()
-    post_dependencies: Tuple[str, ...] = ()
-    excludes: Tuple[str, ...] = ()
-    skip_dependencies: Tuple[str, ...] = ()  # old name of ``excludes``
+    # Subclasses may assign lists; __init_subclass__ turns them into tuples
+    pre_dependencies: Sequence[str] = ()
+    post_dependencies: Sequence[str] = ()
+    excludes: Sequence[str] = ()
+    skip_dependencies: Sequence[str] = ()  # old name of ``excludes``
     alchemical_context: Optional[AlchemicalContext] = None
 
     def __init__(self, modification_name: str = None):

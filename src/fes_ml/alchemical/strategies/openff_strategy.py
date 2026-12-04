@@ -12,13 +12,11 @@ import openmm.app as _app
 import openmm.unit as _unit
 
 # OpenFF imports
-from openff.interchange.components._packmol import UNIT_CUBE as _UNIT_CUBE
-from openff.interchange.components._packmol import pack_box as _pack_box
+from openff.interchange.components._packmol import UNIT_CUBE as _UNIT_CUBE, pack_box as _pack_box
 from openff.interchange.components.mdconfig import MDConfig as _MDConfig
 from openff.interchange.exceptions import UnsupportedExportError as _UnsupportedExportError
 from openff.interchange.interop.openmm._positions import to_openmm_positions as _to_openmm_positions
-from openff.toolkit import Molecule as _Molecule
-from openff.toolkit import Topology as _Topology
+from openff.toolkit import Molecule as _Molecule, Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 

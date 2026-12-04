@@ -6,8 +6,7 @@ from typing import List
 import openmm as _mm
 
 from .base_modification import BaseModification, BaseModificationFactory, Phase
-from .intramolecular import (IntraMolecularNonBondedExceptionsModification,
-                             IntraMolecularNonBondedForcesModification)
+from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
 

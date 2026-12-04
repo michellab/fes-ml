@@ -1,13 +1,16 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.12.8 
+    rev: v0.12.8
     hooks:
       - id: ruff
-        args: ["--fix"] 
+        args: ["--fix"]
+      - id: ruff-format
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.17.1  
+    rev: v2.4.1
     hooks:
       - id: mypy
-        verbose: true
-        entry: bash -c 'mypy "$@" || true' --
+        # Checks src/fes_ml with the settings in pyproject.toml (lenient to start; see [tool.mypy])
+        pass_filenames: false
+        args: []
+        additional_dependencies: ["numpy"]

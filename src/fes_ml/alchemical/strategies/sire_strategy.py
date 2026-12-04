@@ -230,7 +230,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         try:
             simulation.context.setVelocitiesToTemperature(integrator.getTemperature())
         except AttributeError:
-            simulation.context.setVelocitiesToTemperature(float(dynamics_kwargs["temperature"][:-1]))
+            simulation.context.setVelocitiesToTemperature(float(str(dynamics_kwargs["temperature"])[:-1]))
 
         # Report the energy decomposition after applying the alchemical modifications
         self._report_energy_decomposition(simulation.context, omm_system)

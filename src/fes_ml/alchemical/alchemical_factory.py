@@ -3,8 +3,7 @@
 import logging
 
 from .alchemical_state import AlchemicalState
-from .strategies import (AlchemicalStateCreationStrategy,
-                         OpenFFCreationStrategy, SireCreationStrategy)
+from .strategies import AlchemicalStateCreationStrategy, OpenFFCreationStrategy, SireCreationStrategy
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +50,10 @@ class AlchemicalStateFactory:
         AlchemicalStateCreationStrategy
             The strategy to create alchemical states.
         """
-        return self.strategies.get(name, None)
+        if name not in self.strategies:
+            raise ValueError(f"Unknown strategy '{name}'. Available strategies: {sorted(self.strategies)}.")
+        strategy: AlchemicalStateCreationStrategy = self.strategies[name]
+        return strategy
 
     def create_alchemical_state(self, strategy_name: str = "sire", *args, **kwargs) -> AlchemicalState:
         """

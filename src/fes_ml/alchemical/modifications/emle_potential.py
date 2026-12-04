@@ -11,7 +11,7 @@ from .base_modification import BaseModification, BaseModificationFactory, Phase
 
 logger = logging.getLogger(__name__)
 
-_EMLE_CALCULATORS = []
+_EMLE_CALCULATORS: List = []
 
 
 class EMLEPotentialModificationFactory(BaseModificationFactory):

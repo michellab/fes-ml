@@ -10,8 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import openmm as _mm
 import openmm.unit as _unit
 
-from .alchemical import AlchemicalState
-from .alchemical import alchemical_factory as alchemical_factory
+from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory
 from .utils import is_number
 
 logger = logging.getLogger(__name__)

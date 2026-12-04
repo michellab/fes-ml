@@ -1,5 +1,5 @@
 import logging
-from typing import List, Optional, Union
+from typing import List, Union
 
 import openmm as _mm
 import openmm.unit as _unit
@@ -46,7 +46,7 @@ class CustomLJModification(BaseModification):
         self,
         system: _mm.System,
         alchemical_atoms: List[int],
-        lambda_value: Optional[Union[float, int]],
+        lambda_value: Union[float, int],
         original_offxml: List[str],
         lj_offxml: str,
         topology_off: _Topology,
