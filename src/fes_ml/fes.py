@@ -20,6 +20,10 @@ from .utils import is_number
 logger = logging.getLogger(__name__)
 
 
+# Strategy used when create_alchemical_states gets no strategy_name
+DEFAULT_STRATEGY = "openff"
+
+
 class FES:
     """
     A class to perform free energy calculations.
@@ -99,7 +103,7 @@ class FES:
         self._lambda_schedule: Dict[str, List[Union[float, None]]] = None
         self._alchemical_atoms: List[int] = None
         self._modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None
-        self._strategy_name: str = "sire"
+        self._strategy_name: str = DEFAULT_STRATEGY
         self._create_alchemical_states_args: Optional[Tuple[Any, ...]] = None
         self._create_alchemical_states_kwargs: Optional[Dict[str, Any]] = None
 
@@ -339,7 +343,7 @@ class FES:
         lambda_schedule: Dict[str, List[Union[float, None]]],
         alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
-        strategy_name: str = "sire",
+        strategy_name: Optional[str] = None,
         *args,
         **kwargs,
     ) -> List[AlchemicalState]:
@@ -364,9 +368,9 @@ class FES:
                 },
                 ...
             }
-        strategy_name : str, optional, default='sire'
-            The name of the strategy to create the alchemical state.
-            Available strategies are: "sire".
+        strategy_name : str, optional, default='openff'
+            The name of the strategy that builds the System: "openff" (SMILES or SDF input)
+            or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
 
         Returns
         -------
@@ -386,6 +390,15 @@ class FES:
             modifications_kwargs = _deepcopy(modifications_kwargs) or {}
             emle = kwargs.pop("emle_kwargs") or {}
             modifications_kwargs["EMLEPotential"] = {**emle, **modifications_kwargs.get("EMLEPotential", {})}
+
+        if strategy_name is None:
+            sire_inputs = sorted(key for key in ("top_file", "crd_file") if key in kwargs)
+            if sire_inputs:
+                # The default was "sire" before 0.3.0: do not send Amber files to OpenFF
+                raise ValueError(
+                    f"{sire_inputs} are inputs of the Sire strategy, and the default strategy is 'openff'. Pass strategy_name='sire'."
+                )
+            strategy_name = DEFAULT_STRATEGY
 
         kwargs = dict(kwargs)
         shared_context = bool(kwargs.pop("shared_context", False))

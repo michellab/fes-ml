@@ -6,7 +6,7 @@
 from fes_ml import FES
 
 fes = FES(output_prefix="run", checkpoint_frequency=10)
-fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=ligand,
+fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=ligand, strategy_name="sire",
                              top_file="system.prm7", crd_file="system.rst7")
 fes.minimize(max_iterations=1000)
 fes.equilibrate(100_000)
@@ -36,7 +36,7 @@ With `shared_context=True`, fes-ml builds one System and one OpenMM Context, and
 set of λ global-parameter values:
 
 ```python
-fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=ligand,
+fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=ligand, strategy_name="sire",
                              top_file="system.prm7", crd_file="system.rst7", shared_context=True)
 ```
 

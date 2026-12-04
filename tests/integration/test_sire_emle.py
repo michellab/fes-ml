@@ -63,7 +63,11 @@ def test_shared_context_emle_matches_one_context_per_window(in_tmp_path, benzene
     lambdas = [0.0, 0.4, 1.0]
     options = dict(top_file=top, crd_file=crd, alchemical_atoms=ligand, minimise_iterations=0, modifications_kwargs=_emle_kwargs())
     shared = FES(restart=False).create_alchemical_states(
-        lambda_schedule={"MLInterpolation": lambdas}, dynamics_kwargs=deepcopy(dynamics_pme), shared_context=True, **options
+        strategy_name="sire",
+        lambda_schedule={"MLInterpolation": lambdas},
+        dynamics_kwargs=deepcopy(dynamics_pme),
+        shared_context=True,
+        **options,
     )
     positions = shared[0].context.getState(getPositions=True).getPositions()
 
@@ -76,7 +80,7 @@ def test_shared_context_emle_matches_one_context_per_window(in_tmp_path, benzene
     expected = []
     for lam, state in zip(lambdas, shared):
         separate = FES(restart=False).create_alchemical_states(
-            lambda_schedule={"MLInterpolation": [lam]}, dynamics_kwargs=deepcopy(dynamics_pme), **options
+            strategy_name="sire", lambda_schedule={"MLInterpolation": [lam]}, dynamics_kwargs=deepcopy(dynamics_pme), **options
         )[0]
         expected.append(energy(separate))
         state.activate()
@@ -85,6 +89,6 @@ def test_shared_context_emle_matches_one_context_per_window(in_tmp_path, benzene
     # Switching back gives the first window's energy again (nothing cached at the old λ)
     shared[0].activate()
     first = FES(restart=False).create_alchemical_states(
-        lambda_schedule={"MLInterpolation": [lambdas[0]]}, dynamics_kwargs=deepcopy(dynamics_pme), **options
+        strategy_name="sire", lambda_schedule={"MLInterpolation": [lambdas[0]]}, dynamics_kwargs=deepcopy(dynamics_pme), **options
     )[0]
     assert energy(shared[0]) == pytest.approx(energy(first), abs=tolerance)

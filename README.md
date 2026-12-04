@@ -20,7 +20,7 @@ pip install -e .
 ```
 
 The core needs only OpenMM, NumPy and networkx. Sire, OpenFF, the ML packages and EMLE are optional
-extras (`pip install -e ".[openff,ml]"`); see [Installation](docs/installation.md).
+extras (`pip install -e ".[openff,ml]"`); see [Installation](https://michellab.github.io/fes-ml/installation/).
 
 ## Quick start
 
@@ -39,9 +39,9 @@ lambda_schedule = {
 fes = FES(output_prefix="benzene_water")
 fes.create_alchemical_states(
     lambda_schedule=lambda_schedule,
-    alchemical_atoms=list(range(12)),
-    top_file="benzene_water.prm7",
-    crd_file="benzene_water.rst7",
+    alchemical_atoms=list(range(12)),  # benzene is the first molecule: atoms 0 to 11
+    smiles_ligand="c1ccccc1",
+    smiles_solvent="O",
 )
 fes.minimize(max_iterations=1000)
 fes.equilibrate(100_000)
@@ -50,12 +50,12 @@ np.save("U_kln.npy", np.asarray(U_kln))
 ```
 
 More in the user guide:
-[λ schedules and modifications](docs/guide/schedules.md),
-[running simulations](docs/guide/running.md) (one window per job, restarts),
-[Sire and OpenFF strategies, EMLE](docs/guide/strategies.md),
-[alchemical groups](docs/guide/groups.md),
-[writing a modification](docs/guide/extending.md),
-[logging](docs/guide/logging.md).
+[λ schedules and modifications](https://michellab.github.io/fes-ml/guide/schedules/),
+[running simulations](https://michellab.github.io/fes-ml/guide/running/) (one window per job, restarts),
+[Sire and OpenFF strategies, EMLE](https://michellab.github.io/fes-ml/guide/strategies/),
+[alchemical groups](https://michellab.github.io/fes-ml/guide/groups/),
+[writing a modification](https://michellab.github.io/fes-ml/guide/extending/),
+[logging](https://michellab.github.io/fes-ml/guide/logging/).
 Examples are in [`examples/`](examples/).
 
 ## Contributing

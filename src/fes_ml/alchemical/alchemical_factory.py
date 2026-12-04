@@ -68,13 +68,13 @@ class AlchemicalStateFactory:
             strategy = self.strategies[name] = getattr(module, class_name)()
         return strategy
 
-    def create_alchemical_state(self, strategy_name: str = "sire", *args, **kwargs) -> AlchemicalState:
+    def create_alchemical_state(self, strategy_name: str = "openff", *args, **kwargs) -> AlchemicalState:
         """
         Create an alchemical state for the given λ values.
 
         Parameters
         ----------
-        strategy_name : str, default='sire'
+        strategy_name : str, default='openff'
             The name of the strategy to create the alchemical state.
 
         Returns

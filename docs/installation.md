@@ -5,8 +5,8 @@ system builders and potentials are optional extras, so you install only what you
 
 | Extra | Gives you | Packages |
 |---|---|---|
-| `sire` | the default Sire creation strategy (Amber files) | `sire` |
-| `openff` | the OpenFF creation strategy, `CustomLJ`, `ChargeTransfer` | `openff-toolkit`, `openff-interchange` |
+| `sire` | the Sire creation strategy (Amber files) | `sire` |
+| `openff` | the OpenFF creation strategy (the default), `CustomLJ`, `ChargeTransfer` | `openff-toolkit`, `openff-interchange` |
 | `ml` | `MLPotential`, `MLInterpolation`, `MLCorrection` | `openmm-ml`, `openmm-torch`, `torch`, `torchani` |
 | `emle` | `EMLEPotential` (electrostatic embedding) | `emle-engine`, `sire` |
 | `analysis` | MBAR | `pymbar` |

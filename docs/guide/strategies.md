@@ -1,13 +1,16 @@
 # Creation strategies
 
 A creation strategy builds the unmodified OpenMM System from your input, then hands it to the
-modifications. Choose one with `strategy_name` in `create_alchemical_states`; its options are passed
-as keyword arguments there too.
+modifications. Choose one with `strategy_name` in `create_alchemical_states`. Pass the options of
+the strategy as keyword arguments to the same call.
 
 | `strategy_name` | Input | Extra |
 |---|---|---|
-| `"sire"` (default) | Amber (or any Sire-readable) topology and coordinates: `top_file`, `crd_file` | `sire` |
-| `"openff"` | SMILES and a force field; the box is built with Packmol | `openff` |
+| `"openff"` (default) | SMILES or SDF files and a force field. Packmol builds the box. | `openff` |
+| `"sire"` | Amber (or any Sire-readable) topology and coordinates: `top_file`, `crd_file` | `sire` |
+
+Before 0.3.0 the default was `"sire"`. If you pass `top_file` or `crd_file` without
+`strategy_name`, fes-ml stops with an error that tells you to pass `strategy_name="sire"`.
 
 ## Sire
 
@@ -29,6 +32,7 @@ dynamics_kwargs = {
 fes.create_alchemical_states(
     lambda_schedule=schedule,
     alchemical_atoms=ligand,
+    strategy_name="sire",
     top_file="system.prm7",
     crd_file="system.rst7",
     dynamics_kwargs=dynamics_kwargs,
