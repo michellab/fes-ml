@@ -1,8 +1,8 @@
 """
 ML (mechanical embedding) to MM free energy calculation.
 
-This script performs an absolute free energy calculation by interpolating between a 
-machine learning potential (mechanical embedding) and a molecular mechanics (MM) 
+This script performs an absolute free energy calculation by interpolating between a
+machine learning potential (mechanical embedding) and a molecular mechanics (MM)
 force field in solution.
 
 The alchemical schedule consists of a single stage:
@@ -55,11 +55,12 @@ args = parser.parse_args()
 
 if __name__ == "__main__":
     import numpy as np
-    from openff.units import unit as offunit
-    from openff.interchange.components._packmol import UNIT_CUBE
     import openmm.app as app
     import openmm.unit as unit
     import torch
+    from openff.interchange.components._packmol import UNIT_CUBE
+    from openff.units import unit as offunit
+
     from fes_ml import FES, MTS, config_logger
 
     config_logger()  # print fes-ml's progress messages
@@ -202,9 +203,8 @@ if __name__ == "__main__":
     if use_mts:
         mts.set_force_groups(
             alchemical_states=fes.alchemical_states,
-            slow_forces=["MLCorrection"],
-            fast_force_group=0,
-            slow_force_group=1,
+            # MLCorrection goes in group 0, the slowest group. All other forces go in the fastest group.
+            force_group_dict={"MLCorrection": 0},
         )
 
     if not restart:

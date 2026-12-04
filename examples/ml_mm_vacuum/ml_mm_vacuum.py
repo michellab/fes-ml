@@ -179,9 +179,8 @@ if __name__ == "__main__":
     if use_mts:
         mts.set_force_groups(
             alchemical_states=fes.alchemical_states,
-            slow_forces=["MLCorrection"],
-            fast_force_group=0,
-            slow_force_group=1,
+            # MLCorrection goes in group 0, the slowest group. All other forces go in the fastest group.
+            force_group_dict={"MLCorrection": 0},
         )
 
     if not restart:
