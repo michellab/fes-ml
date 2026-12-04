@@ -7,6 +7,7 @@ All notable changes to fes-ml are listed here.
 ### Removed
 
 - The job that published releases to PyPI. fes-ml is not on PyPI yet. Install it from source.
+- `utils/prepare_ligand.py`, an old BioSimSpace script that fes-ml does not use.
 
 ## 0.3.0 (2026-12-04)
 
