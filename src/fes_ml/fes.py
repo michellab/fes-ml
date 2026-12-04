@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 import openmm as _mm
 import openmm.unit as _unit
 
+from . import output, provenance
 from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory
 from .alchemical.alchemist import Alchemist
 from .alchemical.modifications.base_modification import ModificationName
@@ -27,6 +28,19 @@ Reporters = Optional[Union[List[Any], Callable[[int], List[Any]]]]
 
 # Strategy used when create_alchemical_states gets no strategy_name
 DEFAULT_STRATEGY = "openff"
+
+
+class _NoWindowFile:
+    """Stands in for a WindowWriter when no window file is written."""
+
+    def add_sample(self, reduced_potentials: Any) -> None:
+        pass
+
+    def __enter__(self) -> "_NoWindowFile":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        pass
 
 
 class FES:
@@ -74,6 +88,7 @@ class FES:
         checkpoint_file: Optional[str] = None,
         restart: bool = True,
         recreate_alchemical_states: bool = False,
+        write_window_files: bool = True,
     ) -> None:
         """
         Initialize the FES object.
@@ -90,9 +105,14 @@ class FES:
             Whether to restart from the last checkpoint.
         recreate_alchemical_states : bool, optional, default=False
             Whether to recreate the alchemical states upon deserialization.
+        write_window_files : bool, optional, default=True
+            Write the reduced potentials, the temperature and the provenance of each window to
+            ``<output_prefix>_window_<k>.h5`` (see :mod:`fes_ml.output`), for
+            :mod:`fes_ml.analysis`.
         """
         self.alchemical_states: List[AlchemicalState] = None
         self.output_prefix = output_prefix
+        self.write_window_files = write_window_files
         self.checkpoint_frequency = checkpoint_frequency
         self.checkpoint_file = checkpoint_file or f"{output_prefix}.pickle"
 
@@ -111,6 +131,8 @@ class FES:
         self._strategy_name: str = DEFAULT_STRATEGY
         self._create_alchemical_states_args: Optional[Tuple[Any, ...]] = None
         self._create_alchemical_states_kwargs: Optional[Dict[str, Any]] = None
+        # One record for each start or restart of a window (see fes_ml.provenance)
+        self._provenance: List[Dict[str, Any]] = []
 
         # Automatically load the state if restart is True
         if os.path.exists(self.checkpoint_file) and restart:
@@ -167,6 +189,7 @@ class FES:
             create_kwargs=self._create_alchemical_states_kwargs,
             output_prefix=self.output_prefix,
             checkpoint_frequency=self.checkpoint_frequency,
+            provenance=self._provenance,
         )
 
     def _apply_checkpoint(self, checkpoint: Checkpoint) -> None:
@@ -187,6 +210,7 @@ class FES:
             self.output_prefix = checkpoint.output_prefix
         if checkpoint.checkpoint_frequency is not None:
             self.checkpoint_frequency = checkpoint.checkpoint_frequency
+        self._provenance = list(checkpoint.provenance or [])
 
     def _load_state(self, recreate_alchemical_states: bool) -> None:
         """Reload the state of the run from the checkpoint file."""
@@ -194,6 +218,54 @@ class FES:
         self._apply_checkpoint(Checkpoint.load(self.checkpoint_file))
         if recreate_alchemical_states:
             self._recreate_alchemical_states()
+
+    @property
+    def provenance_file(self) -> str:
+        """The JSON file with the provenance records of the run."""
+        return f"{self.output_prefix}_provenance.json"
+
+    @property
+    def provenance(self) -> List[Dict[str, Any]]:
+        """The provenance records of the run: one for each start or restart of a window."""
+        return getattr(self, "_provenance", [])
+
+    def _record_provenance(self, alchemical_state: AlchemicalState, window: Optional[int], **run: Any) -> None:
+        """Add a provenance record for a window that starts, and warn if the setup changed."""
+        settings = {
+            "window": window,
+            "run": run,
+            "lambda_schedule": self._lambda_schedule,
+            "alchemical_atoms": self._alchemical_atoms,
+            "modifications_kwargs": self._modifications_kwargs,
+            "strategy_name": self._strategy_name,
+            "create_kwargs": self._create_alchemical_states_kwargs,
+        }
+        record = provenance.collect([alchemical_state], settings)
+        if self.provenance:
+            changed = provenance.differences(self.provenance[0], record)
+            if changed:
+                logger.warning(f"The setup of this run differs from its first record in {self.provenance_file}: {changed}")
+        self._provenance = [*self.provenance, record]
+        provenance.write(self._provenance, self.provenance_file)
+
+    def _window_writer(self, window: Optional[int], kT: _unit.Quantity) -> Any:
+        """The writer of the output file of ``window``, or one that writes nothing."""
+        if not getattr(self, "write_window_files", True) or window is None:
+            return _NoWindowFile()
+        path = output.window_file(self.output_prefix, window)
+        temperature = (kT / (_unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB)).value_in_unit(_unit.kelvin)
+        done = len(self._U_kl[0]) if self._U_kl else 0  # samples in the checkpoint
+        labels = [str(state) for state in self.alchemical_states]
+        resume = done > 0 and os.path.exists(path)
+        writer = output.WindowWriter(path, window, temperature, labels, self._lambda_schedule, keep_samples=done if resume else None)
+        if done and not resume:
+            # A checkpoint from a run without a window file: write its samples first
+            for sample in zip(*self._U_kl):
+                writer.add_sample(sample)
+        for record in self.provenance if not resume else self.provenance[-1:]:
+            if record.get("settings", {}).get("window") == window:
+                writer.add_provenance(record)
+        return writer
 
     def _save_state(self) -> None:
         """Save the state of the run to the checkpoint file."""
@@ -712,10 +784,13 @@ class FES:
             alchemical_state.simulation.loadState(f"{self.output_prefix}_openmm.chk")
 
         logger.info(f"Running production for {alchemical_state} with {niterations} iterations and {nsteps} steps per iteration")
+        window = next((i for i, alc in enumerate(self.alchemical_states or []) if alc is alchemical_state), None)
+        self._record_provenance(alchemical_state, window, niterations=niterations, nsteps=nsteps, first_iteration=self._iter)
 
         kT = thermal_energy(alchemical_state)
+        writer = self._window_writer(window, kT)
 
-        with self._reporters_attached(alchemical_state, reporters):
+        with self._reporters_attached(alchemical_state, reporters), writer:
             for iteration in range(self._iter, niterations):
                 logger.info(f"{alchemical_state} iteration {iteration + 1} / {niterations}")
 
@@ -724,8 +799,10 @@ class FES:
                 self._pbc = alchemical_state.context.getState().getPeriodicBoxVectors()
 
                 # Reduced potential of this configuration in every state
-                for alc_id, energy in enumerate(reduced_potentials(self.alchemical_states, self._positions, self._pbc, kT)):
+                sample = reduced_potentials(self.alchemical_states, self._positions, self._pbc, kT)
+                for alc_id, energy in enumerate(sample):
                     self._U_kl[alc_id].append(energy)
+                writer.add_sample(sample)
 
                 # Save the checkpoint
                 if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:

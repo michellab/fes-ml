@@ -4,19 +4,42 @@ All notable changes to fes-ml are listed here.
 
 ## Unreleased
 
+### Upgrading
+
+- Install h5py, which is now a core dependency (`conda env update -f environment.yaml`, or
+  `pip install h5py`).
+
 ### Added
 
+- Window output files. Each window writes `<output_prefix>_window_<k>.h5`, with its reduced
+  potentials, temperature, state labels, lambda schedule and provenance. fes-ml adds a sample at
+  each iteration, and a restart continues the file from the checkpoint.
+  `FES(write_window_files=False)` turns them off.
+- `fes_ml.analysis` and the `fes-ml-analyse` command. They read the window files, check that the
+  windows belong to one run, and compute the free energies with MBAR. They also read the `.npy`
+  files of earlier versions.
+- Provenance records. Each time a window starts or restarts, `FES` adds a record to
+  `<output_prefix>_provenance.json` and to the checkpoint. A record has the package versions, the
+  host, the platform and its precision, the integrator and its seed, the force settings of the
+  System, and the arguments of the run. `fes_ml.provenance.collect` makes a record.
+- A warning when a run restarts with other package versions, another fes-ml commit, or another
+  platform or integrator.
 - `reporters` in `equilibrate`, `run_single_state` and `run_production_batch` can be a function.
   It gets the window index and gives the reporters of that window, so each window can write its
   own files.
 
 ### Fixed
 
+- A state with an integrator that has no temperature failed late with an unclear error, for
+  example `TypeError` from `setVelocitiesToTemperature`. This happened with the Sire strategy when
+  `dynamics_kwargs` had no `temperature`, because Sire then uses a VerletIntegrator. Now the
+  strategy gives a `ValueError` before it applies the modifications.
 - A batch run attached the same reporters to every window, and the Simulations kept them after
   the window finished. Now each window removes its reporters when it finishes.
 
 ### Removed
 
+- `agg_output.py`, `analysis.py` and `extract.py` in the examples. Use `fes-ml-analyse`.
 - The job that published releases to PyPI. fes-ml is not on PyPI yet. Install it from source.
 - `utils/prepare_ligand.py`, an old BioSimSpace script that fes-ml does not use.
 - The `data` folder. The two benzene files that the tests use are now in `tests/test_data`.

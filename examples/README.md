@@ -9,18 +9,14 @@ chmod 750 ./run_fes.sh
 
 This command submits one job per window.
 
-2. Once all simulations have finished, merge the output from each one:
+2. Once all simulations have finished, compute the free energy with MBAR:
 
 ```bash
-python agg_output.py
+fes-ml-analyse OUTPUT_*/fes_window_*.h5 --decorrelate
 ```
 
-This will create a file named `U_kln_agg.npy` containing the aggregated data.
-
-3. Calculate the free energy using PyMBAR:
-
-```bash
-python analysis.py U_kln_agg.npy 298.15
-```
-
-Here, the first positional argument is the name of the input file, and the second is the temperature in Kelvin.
+Each window writes its reduced potentials to `OUTPUT_<k>/fes_window_<k>.h5` while it runs, so you
+can also run this command on the windows that are not finished yet. The command checks that the
+windows come from one run, and prints the free energy of the last state minus that of the first,
+in kJ/mol and kcal/mol. Add `--json result.json` to keep the full result, with the overlap matrix.
+It needs pymbar (`pip install pymbar`, or the `analysis` extra).

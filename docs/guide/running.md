@@ -17,15 +17,16 @@ U_kln = fes.run_production_batch(niterations=1000, nsteps=1000)
 - `equilibrate(nsteps, window=None)` runs `nsteps` of dynamics on every state, or one window.
 - `run_production_batch(niterations, nsteps)` samples every state in turn. After each block of
   `nsteps` it evaluates the configuration in **every** state, so `U_kln[k][l][n]` is the reduced
-  potential (energy / kT) of sample *n* from state *k* evaluated in state *l*, ready for MBAR.
+  potential (energy / kT) of sample *n* from state *k* evaluated in state *l*.
+- Each window also writes its samples to `<output_prefix>_window_<k>.h5`. See
+  [Output files and analysis](analysis.md) to get the free energy with MBAR.
 
 ## One window per job
 
 To spread the windows over several jobs or GPUs, run one window in each:
 
 ```python
-U_kl = fes.run_single_state(niterations=1000, nsteps=1000, window=6)
-np.save("U_kl_6.npy", np.asarray(U_kl))
+fes.run_single_state(niterations=1000, nsteps=1000, window=6)  # writes <output_prefix>_window_6.h5
 ```
 
 Every job still creates all the states, because each sample is evaluated in all of them.
@@ -63,6 +64,25 @@ the checkpoint; otherwise call `create_alchemical_states` yourself before contin
 The checkpoint holds plain data: progress counters, the reduced potentials so far, positions and box
 (NumPy, nm) and the arguments that created the states. It does not depend on the attributes of
 `FES`, and checkpoints written by older fes-ml versions are still read.
+
+## Provenance
+
+Each time a window starts or restarts, `FES` adds a record to `<output_prefix>_provenance.json`
+and to the checkpoint. A record has:
+
+- the versions of fes-ml, OpenMM, NumPy, Sire, OpenFF and the ML packages, and the git commit of
+  fes-ml when it is installed from a checkout;
+- the host, the date, `CUDA_VISIBLE_DEVICES` and the Slurm job ID;
+- the platform of the window and its properties, for example the precision and the device;
+- the integrator: type, step size, temperature, friction and random seed. A seed of 0 means
+  that OpenMM chose a random seed, which it does not report;
+- the forces of the System, with the settings that change energies, for example the cutoff, the
+  PME tolerance and the dispersion correction;
+- the lambda schedule, the alchemical atoms and the options of the modifications and the strategy.
+
+Use these records to find the results that a bug in one version changes. When a run restarts with
+other package versions, another fes-ml commit, or another platform or integrator, `FES` logs a
+warning. `fes.provenance` gives the records of a run.
 
 ## Working files
 

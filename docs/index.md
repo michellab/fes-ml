@@ -12,8 +12,6 @@ potentials `U_kln` for MBAR.
 ## Quick start
 
 ```python
-import numpy as np
-
 from fes_ml import FES, config_logger
 
 config_logger()  # print progress messages
@@ -32,8 +30,13 @@ fes.create_alchemical_states(
 )
 fes.minimize(max_iterations=1000)
 fes.equilibrate(100_000)                      # 100 ps at 1 fs per state
-U_kln = fes.run_production_batch(1000, 1000)  # 1000 samples, 1 ps apart, per state
-np.save("U_kln.npy", np.asarray(U_kln))
+fes.run_production_batch(1000, 1000)  # 1000 samples, 1 ps apart; writes benzene_water_window_<k>.h5
+```
+
+Then compute the free energy with MBAR:
+
+```bash
+fes-ml-analyse benzene_water_window_*.h5 --decorrelate
 ```
 
 ## Where to go next
