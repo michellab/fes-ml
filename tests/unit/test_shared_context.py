@@ -119,3 +119,13 @@ def test_lambda_built_into_the_system_must_not_change(tmp_path, toy_factory, mon
         _create(tmp_path, {"LJSoftCore": [1.0, 0.5], "BuiltInLambda": [1.0, 0.5]}, shared_context=True)
     # A constant one is fine
     assert len(_create(tmp_path, {"LJSoftCore": [1.0, 0.5], "BuiltInLambda": [1.0, 1.0]}, shared_context=True).alchemical_states) == 2
+
+
+def test_inherited_lambda_built_into_the_system_is_rejected(tmp_path, toy_factory, monkeypatch):
+    """EMLE added as a dependency takes MLInterpolation's lambda into its calculator: it cannot change by parameter."""
+    from fes_ml.alchemical.modifications.ml_interpolation import MLInterpolationModification
+
+    monkeypatch.setattr(MLInterpolationModification, "post_dependencies", [*MLInterpolationModification.post_dependencies, "EMLEPotential"])
+
+    with pytest.raises(ValueError, match=r"EMLEPotential:default \(λ from MLInterpolation\)"):
+        _create(tmp_path, {"MLInterpolation": [0.0, 1.0]}, shared_context=True)

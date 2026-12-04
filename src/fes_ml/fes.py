@@ -226,6 +226,17 @@ class FES:
             name = ModificationName(key)
             parameter_of[key] = type(alchemist._create(name)).lambda_parameter_for(name.group)
         built_in = [key for key, parameter in parameter_of.items() if parameter is None and len(set(lambda_schedule[key])) > 1]
+        # Modifications added as dependencies may take their lambda from another one (EMLE from MLInterpolation)
+        groups = alchemical_atoms if isinstance(alchemical_atoms, dict) else None
+        alchemist.create_alchemical_graph(windows[0], modifications_kwargs=_deepcopy(modifications_kwargs), alchemical_groups=groups)
+        for node in alchemist.application_order():
+            name = ModificationName(node)
+            cls = type(alchemist._create(name))
+            if cls.LAMBDA_PARAMETER is not None or cls.LAMBDA_FROM is None or node in lambda_schedule or name.base in lambda_schedule:
+                continue
+            source = [key for key in lambda_schedule if ModificationName(key) == ModificationName(cls.LAMBDA_FROM, name.group)]
+            if any(len(set(lambda_schedule[key])) > 1 for key in source):
+                built_in.append(f"{node} (λ from {source[0]})")
         if built_in:
             raise ValueError(f"shared_context: {built_in} build λ into the System, so their λ must be the same in every window.")
 

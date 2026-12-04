@@ -123,6 +123,8 @@ class BaseModification(ABC):
     inputs: Tuple[str, ...] = ()
 
     LAMBDA_PARAMETER: Optional[str] = None  # base name of the global parameter holding lambda (R3)
+    # Modification (in the same group) whose lambda this one uses when it has none of its own
+    LAMBDA_FROM: Optional[str] = None
 
     @classmethod
     def lambda_parameter_for(cls, group: str) -> Optional[str]:
