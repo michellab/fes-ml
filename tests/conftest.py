@@ -7,9 +7,7 @@ from pathlib import Path
 import pytest
 
 TESTS_DIR = Path(__file__).resolve().parent
-REPO_DIR = TESTS_DIR.parent
 TEST_DATA_DIR = TESTS_DIR / "test_data"
-DATA_DIR = REPO_DIR / "data"
 
 # Optional-dependency markers -> modules that must be importable.
 _OPTIONAL_MARKERS = {
@@ -102,8 +100,8 @@ def benzene_water_files():
 def benzene_gas_files():
     """Benzene (Sage) in vacuum."""
     return (
-        str(DATA_DIR / "benzene" / "benzene_sage_gas.prm7"),
-        str(DATA_DIR / "benzene" / "benzene_sage_gas.rst7"),
+        str(TEST_DATA_DIR / "benzene_sage_gas.prm7"),
+        str(TEST_DATA_DIR / "benzene_sage_gas.rst7"),
         list(range(12)),
     )
 

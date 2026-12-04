@@ -7,6 +7,8 @@ All notable changes to fes-ml are listed here.
 ### Removed
 
 - The job that published releases to PyPI. fes-ml is not on PyPI yet. Install it from source.
+- `utils/prepare_ligand.py`, an old BioSimSpace script that fes-ml does not use.
+- The `data` folder. The two benzene files that the tests use are now in `tests/test_data`.
 
 ## 0.3.0 (2026-12-04)
 
