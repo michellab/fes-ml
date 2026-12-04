@@ -1,13 +1,15 @@
 import logging
-from typing import List, Union
+from typing import TYPE_CHECKING, List, Union
 
 import openmm as _mm
 import openmm.unit as _unit
-from openff.toolkit.topology import Topology as _Topology
-from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 
+from ..._optional import require
 from .base_modification import BaseModification, BaseModificationFactory, Phase
 from .lj_softcore import LJSoftCoreModification
+
+if TYPE_CHECKING:
+    from openff.toolkit.topology import Topology as _Topology
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +51,7 @@ class CustomLJModification(BaseModification):
         lambda_value: Union[float, int],
         original_offxml: List[str],
         lj_offxml: str,
-        topology_off: _Topology,
+        topology_off: "_Topology",
         alchemical_atoms_only: bool = True,
         non_alchemical_atoms_only: bool = False,
         *args,
@@ -86,6 +88,7 @@ class CustomLJModification(BaseModification):
         openmm.System
             The modified system.
         """
+        _ForceField = require("CustomLJ", "openff.toolkit").ForceField
         if non_alchemical_atoms_only and alchemical_atoms_only:
             raise ValueError("Cannot set both alchemical_atoms_only and non_alchemical_atoms_only to True.")
 

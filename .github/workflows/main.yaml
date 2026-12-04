@@ -30,6 +30,28 @@ jobs:
       - name: Pre-commit hooks
         uses: pre-commit/action@v3.0.1
 
+  core:
+    # A core install (OpenMM, NumPy, networkx from PyPI): fes_ml must import and the unit tests
+    # must pass without Sire, OpenFF, EMLE or the ML packages.
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install fes-ml (core only)
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install ".[tests]"
+
+      - name: Unit tests
+        run: python3 -m pytest tests/unit -m "not slow"
+
   tests:
     needs: lint
 

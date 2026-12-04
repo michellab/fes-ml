@@ -6,6 +6,11 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- **Sire, OpenFF, EMLE and the ML packages are optional.** `import fes_ml` needs only OpenMM, NumPy
+  and networkx; each strategy or modification imports its packages when used and says what to
+  install if they are missing. A missing package now raises when the feature is used, not on import.
+- `pyproject.toml` declares the core dependencies and extras (`sire`, `openff`, `ml`, `emle`, `viz`,
+  `analysis`, `tests`, `dev`). `environment.yaml` drops unused packages and pins `emle-engine`.
 - **Each alchemical state writes its files to its own directory** (`tmp_fes_ml_sire_*` or
   `tmp_fes_ml_openff_*` in the current directory), or to `work_dir=` if given. Before, all states
   shared `tmp_fes_ml_sire` / `tmp_fes_ml_openmm`, so parallel windows overwrote or deleted each

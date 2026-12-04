@@ -1,13 +1,16 @@
 """Module for the EMLEPotentialModification class and its factory."""
 
 import logging
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 import numpy as _np
 import openmm as _mm
-import sire as _sr
 
+from ..._optional import require
 from .base_modification import BaseModification, BaseModificationFactory, Phase
+
+if TYPE_CHECKING:
+    import sire as _sr  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +52,7 @@ class EMLEPotentialModification(BaseModification):
         system: _mm.System,
         alchemical_atoms: List[int],
         lambda_value: float,
-        mols: _sr.mol.Molecule,
+        mols: "_sr.mol.Molecule",
         parm7: str,
         mm_charges: _np.ndarray,
         openmm_charges: List[float] = None,
@@ -106,7 +109,8 @@ class EMLEPotentialModification(BaseModification):
         system : openmm.System
             The modified OpenMM System with the EMLE potential added.
         """
-        from emle.calculator import EMLECalculator as _EMLECalculator
+        _sr = require("EMLEPotential", "sire")
+        _EMLECalculator = require("EMLEPotential", "emle.calculator").EMLECalculator
 
         if lambda_value is None:
             # This can only occur when MLInterpolation is also being used: take the lambda value

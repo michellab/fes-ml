@@ -12,15 +12,14 @@ import openmm.app as _app
 import openmm.unit as _unit
 
 # OpenFF imports
-from openff.interchange.components._packmol import UNIT_CUBE as _UNIT_CUBE, pack_box as _pack_box
 from openff.interchange.components.mdconfig import MDConfig as _MDConfig
 from openff.interchange.exceptions import UnsupportedExportError as _UnsupportedExportError
-from openff.interchange.interop.openmm._positions import to_openmm_positions as _to_openmm_positions
 from openff.toolkit import Molecule as _Molecule, Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 
 # FES-ML imports
+from ..._compat.openff import pack_box as _pack_box, to_openmm_positions as _to_openmm_positions, unit_cube as _unit_cube
 from ...utils import is_number
 from ..alchemical_state import AlchemicalState
 from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
@@ -56,7 +55,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     }
 
     _PACKMOL_KWARGS = {
-        "box_shape": _UNIT_CUBE,
+        "box_shape": _unit_cube(),
         "target_density": 1.0 * _offunit.gram / _offunit.milliliter,
     }
 

@@ -1,12 +1,14 @@
 import logging
-from typing import List, Optional, Union
+from typing import TYPE_CHECKING, List, Optional, Union
 
 import openmm as _mm
 import openmm.unit as _unit
-from openff.toolkit.topology import Topology as _Topology
-from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 
+from ..._optional import require
 from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
+
+if TYPE_CHECKING:
+    from openff.toolkit.topology import Topology as _Topology
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,7 @@ class ChargeTransferModification(BaseModification):
     post_dependencies: List[str] = []
 
     @staticmethod
-    def get_is_donor_acceptor(topology: _Topology, alchemical_atoms: List[int], symmetric: bool = False) -> tuple[list[int], list[int]]:
+    def get_is_donor_acceptor(topology: "_Topology", alchemical_atoms: List[int], symmetric: bool = False) -> tuple[list[int], list[int]]:
         """
         Generate per-atom flags for donors and acceptors.
 
@@ -91,7 +93,7 @@ class ChargeTransferModification(BaseModification):
         alchemical_atoms: List[int],
         original_offxml: List[str],
         ct_offxml: str,
-        topology_off: _Topology,
+        topology_off: "_Topology",
         lambda_value: Optional[Union[float, int]] = 1.0,
         *args,
         **kwargs,
@@ -123,6 +125,7 @@ class ChargeTransferModification(BaseModification):
         openmm.System
             The modified system.
         """
+        _ForceField = require("ChargeTransfer", "openff.toolkit").ForceField
         # Convert units
         energy_function = f"-{lambda_value}*donor_acceptor*epsilon*exp(-r/sigma);"
         energy_function += "sigma = sqrt(sigma1*sigma2);"

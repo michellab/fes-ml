@@ -1,31 +1,32 @@
-name: fes-ml-aev
+# Full fes-ml environment (GPU): every strategy and modification.
+#   conda env create -f environment.yaml && conda activate fes-ml && pip install -e .
+# For a CPU-only or smaller install, see dev-tools/conda-envs/ and the extras in pyproject.toml.
+name: fes-ml
 
 channels:
   - conda-forge
-  - openbiosim/label/emle
+  - openbiosim
 
 dependencies:
-  - ambertools
-  - compilers
-  - cudatoolkit=11.8
-  - eigen
-  - loguru
+  - python=3.12
+  - numpy
+  - networkx
   - openmm>=8.1
-  - openmm-torch
-  - openmm-ml
-  - openmmforcefields
+  - coloredlogs
+  # Sire strategy, EMLE
+  - sire
+  # OpenFF strategy, CustomLJ, ChargeTransfer
   - openff-toolkit
   - openff-interchange
+  - ambertools
+  # ML modifications
+  - openmm-torch
+  - openmm-ml
+  - pytorch=*=*cuda*
+  - torchani
   - nnpops
   - pip
-  - pybind11
-  - pytorch=*=*cuda*
-  - python
-  - pyyaml
-  - sire
-  - torchani
-  - pygit2
   - pip:
-    - git+https://github.com/chemle/emle-engine.git
-    - coloredlogs
+    # Pinned: the default branch moves (2026-12-03)
+    - git+https://github.com/chemle/emle-engine.git@85bb26207bff651fda4c765b16516a11ae1625db
     - mace-torch
