@@ -350,9 +350,15 @@ def test_default_group_parameter_names(reference_platform):
     assert context.getParameter("lambda_sterics") == pytest.approx(0.6)
 
 
-def test_charge_scaling_builds_lambda_in_by_default(reference_platform):
-    """Without use_global_parameter the charges are scaled in place (as before R3) and there is no parameter."""
+def test_charge_scaling_uses_a_parameter_by_default(reference_platform):
     system = _apply(_toy_system(periodic=False), _schedule(0.3, None))
+    force = next(f for f in system.getForces() if isinstance(f, mm.NonbondedForce))
+    assert force.getNumParticleParameterOffsets() == len(LIGAND) and force.getGlobalParameterName(0) == "lambda_electrostatics"
+
+
+def test_charge_scaling_can_build_lambda_in(reference_platform):
+    """With use_global_parameter=False the charges are scaled in place (as before R3) and there is no parameter."""
+    system = _apply(_toy_system(periodic=False), _schedule(0.3, None), {"ChargeScaling": {"use_global_parameter": False}})
     force = next(f for f in system.getForces() if isinstance(f, mm.NonbondedForce))
     assert force.getNumParticleParameterOffsets() == 0 and force.getNumGlobalParameters() == 0
     base_system = _toy_system(periodic=False)  # keep a reference: the force belongs to it

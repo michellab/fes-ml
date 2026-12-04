@@ -49,3 +49,42 @@ def test_emle_without_lambda_and_without_interpolation_raises(in_tmp_path, benze
             alchemical_state(top, crd, ligand, {"LJSoftCore": [1.0]}, dynamics_pme, modifications_kwargs=_emle_kwargs())
     finally:
         LJSoftCoreModification.remove_post_dependency("EMLEPotential")
+
+
+def test_shared_context_emle_matches_one_context_per_window(in_tmp_path, benzene_water_files, dynamics_pme, emle_after_interpolation):
+    """R3: EMLE's λ lives in its Python calculator; a shared Context changes it through set_lambda_interpolate."""
+    from copy import deepcopy
+
+    import openmm.unit as unit
+
+    from fes_ml import FES
+
+    top, crd, ligand = benzene_water_files
+    lambdas = [0.0, 0.4, 1.0]
+    options = dict(top_file=top, crd_file=crd, alchemical_atoms=ligand, minimise_iterations=0, modifications_kwargs=_emle_kwargs())
+    shared = FES(restart=False).create_alchemical_states(
+        lambda_schedule={"MLInterpolation": lambdas}, dynamics_kwargs=deepcopy(dynamics_pme), shared_context=True, **options
+    )
+    positions = shared[0].context.getState(getPositions=True).getPositions()
+
+    def energy(state):
+        state.context.setPositions(positions)
+        return state.context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
+
+    # Two builds of the same window differ by ~1e-2 kJ/mol (Sire's mixed-precision CUDA, float32 ANI and EMLE)
+    tolerance = 0.05  # kJ/mol
+    expected = []
+    for lam, state in zip(lambdas, shared):
+        separate = FES(restart=False).create_alchemical_states(
+            lambda_schedule={"MLInterpolation": [lam]}, dynamics_kwargs=deepcopy(dynamics_pme), **options
+        )[0]
+        expected.append(energy(separate))
+        state.activate()
+        assert energy(state) == pytest.approx(expected[-1], abs=tolerance), lam
+    assert max(expected) - min(expected) > 100 * tolerance  # the windows differ far more than the tolerance
+    # Switching back gives the first window's energy again (nothing cached at the old λ)
+    shared[0].activate()
+    first = FES(restart=False).create_alchemical_states(
+        lambda_schedule={"MLInterpolation": [lambdas[0]]}, dynamics_kwargs=deepcopy(dynamics_pme), **options
+    )[0]
+    assert energy(shared[0]) == pytest.approx(energy(first), abs=tolerance)

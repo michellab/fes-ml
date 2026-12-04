@@ -134,6 +134,10 @@ class Alchemist:
         """
         self._graph.remove_node(ModificationName(modification))
 
+    def modifications(self) -> List[BaseModification]:
+        """The modification instances of the graph, in application order."""
+        return [self._graph.nodes[name]["modification"] for name in self.application_order()]
+
     def application_order(self) -> List[str]:
         """The order in which :meth:`apply_modifications` applies the modifications."""
         nodes = self._graph.nodes

@@ -42,6 +42,8 @@ class EMLEPotentialModification(BaseModification):
     """Modification to add the EMLE potential to the OpenMM System."""
 
     NAME = "EMLEPotential"
+    LAMBDA_FROM = "MLInterpolation"  # B2: without its own lambda, EMLE takes its group's MLInterpolation lambda
+    LAMBDA_LEVER = "lambda_emle_interpolate"  # EMLECalculator.set_lambda_interpolate
     phase = Phase.POTENTIALS
     inputs = ("mols", "parm7", "mm_charges", "openmm_charges", "top_file", "crd_file")
 
@@ -113,6 +115,7 @@ class EMLEPotentialModification(BaseModification):
         _sr = require("EMLEPotential", "sire")
         _EMLECalculator = require("EMLEPotential", "emle.calculator").EMLECalculator
 
+        inherited = lambda_value is None
         if lambda_value is None:
             # This can only occur when MLInterpolation is also being used: take the lambda value
             # of the MLInterpolation of the same group to create the EMLECalculator.
@@ -157,6 +160,14 @@ class EMLEPotentialModification(BaseModification):
                 **kwargs,
             )
             _EMLE_CALCULATORS.append(calculator)
+            # The calculator reads lambda on every call, so a shared Context can change it (R3)
+            if inherited:
+                from .ml_interpolation import MLInterpolationModification
+
+                lever = MLInterpolationModification.lambda_parameter_for(self.alchemical_group)
+            else:
+                lever = self.lambda_lever_for(self.alchemical_group)
+            self._lambda_levers = {str(lever): calculator.set_lambda_interpolate}
 
         # Create a perturbable molecular system and EMLEEngine. (First molecule is QM region.)
         mols, engine = _sr.qm.emle(

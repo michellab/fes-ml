@@ -11,8 +11,10 @@ import openmm as _mm
 import openmm.unit as _unit
 
 from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory
+from .alchemical.alchemist import Alchemist
+from .alchemical.modifications.base_modification import ModificationName
 from .checkpoint import Checkpoint, box_to_nm, box_vectors, positions_to_nm
-from .sampling import reduced_potentials, thermal_energy
+from .sampling import SharedContext, reduced_potentials, thermal_energy
 from .utils import is_number
 
 logger = logging.getLogger(__name__)
@@ -190,6 +192,120 @@ class FES:
         logger.info(f"Saved state to {self.checkpoint_file}")
 
     @staticmethod
+    def _detach_reporters(alchemical_state: AlchemicalState, reporters: Optional[List[Any]]) -> None:
+        """Windows that share a Simulation must not keep each other's reporters."""
+        if alchemical_state.shared is None or not reporters:
+            return
+        for reporter in reporters:
+            if reporter in alchemical_state.simulation.reporters:
+                alchemical_state.simulation.reporters.remove(reporter)
+
+    def _create_shared_states(
+        self,
+        lambda_schedule: Dict[str, List[Union[float, None]]],
+        nstates: int,
+        alchemical_atoms: Any,
+        modifications_kwargs: Optional[Dict[str, Dict[str, Any]]],
+        strategy_name: str,
+        kwargs: Dict[str, Any],
+    ) -> List[AlchemicalState]:
+        """
+        Build one System and Context, and one window per set of λ global parameters (R3).
+
+        Every λ that changes between windows must live in a global parameter: ChargeScaling is
+        switched to its parameter form, and modifications that build λ into the System (CustomLJ,
+        EMLE) must keep the same λ in every window.
+        """
+        windows = [{key: values[i] for key, values in lambda_schedule.items()} for i in range(nstates)]
+        if any(value is None for window in windows for value in window.values()):
+            raise ValueError("shared_context needs a λ value for every modification in every window: None changes the System.")
+
+        alchemist = Alchemist()
+        parameter_of: Dict[str, Optional[str]] = {}
+        for key in lambda_schedule:
+            name = ModificationName(key)
+            cls = type(alchemist._create(name))
+            parameter_of[key] = cls.lambda_parameter_for(name.group) or cls.lambda_lever_for(name.group)
+        built_in = [key for key, parameter in parameter_of.items() if parameter is None and len(set(lambda_schedule[key])) > 1]
+        # Modifications added as dependencies may take their lambda from another one (EMLE from MLInterpolation)
+        needs_lever: List[Tuple[str, str]] = []
+        groups = alchemical_atoms if isinstance(alchemical_atoms, dict) else None
+        alchemist.create_alchemical_graph(windows[0], modifications_kwargs=_deepcopy(modifications_kwargs), alchemical_groups=groups)
+        for node in alchemist.application_order():
+            name = ModificationName(node)
+            cls = type(alchemist._create(name))
+            if cls.LAMBDA_PARAMETER is not None or cls.LAMBDA_FROM is None or node in lambda_schedule or name.base in lambda_schedule:
+                continue
+            source = [key for key in lambda_schedule if ModificationName(key) == ModificationName(cls.LAMBDA_FROM, name.group)]
+            if not any(len(set(lambda_schedule[key])) > 1 for key in source):
+                continue
+            if cls.LAMBDA_LEVER is None:
+                built_in.append(f"{node} (λ from {source[0]})")
+            else:
+                needs_lever.append((node, str(parameter_of[source[0]])))
+        if built_in:
+            raise ValueError(f"shared_context: {built_in} build λ into the System, so their λ must be the same in every window.")
+
+        kwargs_by_name = _deepcopy(modifications_kwargs) or {}
+        for key in lambda_schedule:
+            name = ModificationName(key)
+            if name.base == "ChargeScaling":
+                target = str(name) if str(name) in kwargs_by_name else key
+                base_kwargs = kwargs_by_name.get(target, kwargs_by_name.get(name.base, {}))
+                kwargs_by_name[target] = {**base_kwargs, "use_global_parameter": True}
+
+        parameters: List[Dict[str, float]] = []
+        for window in windows:
+            values: Dict[str, float] = {}
+            for key, parameter in parameter_of.items():
+                if parameter is None:
+                    continue
+                if parameter in values and values[parameter] != float(window[key]):  # type: ignore[arg-type]
+                    raise ValueError(f"shared_context: two modifications set '{parameter}' to different values in one window.")
+                values[parameter] = float(window[key])  # type: ignore[arg-type]
+            parameters.append(values)
+
+        first = alchemical_factory.create_alchemical_state(
+            strategy_name,
+            alchemical_atoms=alchemical_atoms,
+            lambda_schedule=windows[0],
+            modifications_kwargs=kwargs_by_name,
+            **kwargs,
+        )
+        levers = first.levers or {}
+        known = set(first.context.getParameters().keys())
+        missing = sorted({p for values in parameters for p in values} - known - set(levers))
+        if missing:
+            raise ValueError(f"shared_context: the System has no global parameters {missing}.")
+        without = [node for node, parameter in needs_lever if parameter not in levers]
+        if without:
+            raise ValueError(f"shared_context: {without} cannot change λ after the System is built (no lever, e.g. EMLE's Torch backend).")
+
+        shared = SharedContext(first.context, levers)
+        states = []
+        for window, values in zip(windows, parameters):
+            modifications = dict(first.modifications or {})
+            for key, value in window.items():
+                modifications[str(ModificationName(key))] = value
+            states.append(
+                AlchemicalState(
+                    system=first.system,
+                    integrator=first.integrator,
+                    context=first.context,
+                    simulation=first.simulation,
+                    topology=first.topology,
+                    modifications=modifications,
+                    work_dir=first.work_dir,
+                    parameters=values,
+                    shared=shared,
+                    levers=first.levers,
+                )
+            )
+        shared.activate(states[0])
+        logger.info(f"Created {len(states)} windows sharing one Context; parameters {sorted(known & set(parameters[0]))}")
+        return states
+
+    @staticmethod
     def _check_lambda_schedule(lambda_schedule: Dict[str, List[Union[float, None]]]) -> int:
         """
         Check the λ schedule and return the number of windows.
@@ -271,10 +387,13 @@ class FES:
             emle = kwargs.pop("emle_kwargs") or {}
             modifications_kwargs["EMLEPotential"] = {**emle, **modifications_kwargs.get("EMLEPotential", {})}
 
+        kwargs = dict(kwargs)
+        shared_context = bool(kwargs.pop("shared_context", False))
+
         # Store the arguments and keyword arguments to recreate the alchemical states
         # when the object is deserialized
         self._create_alchemical_states_args = args
-        self._create_alchemical_states_kwargs = kwargs
+        self._create_alchemical_states_kwargs = {**kwargs, "shared_context": True} if shared_context else kwargs
         self._lambda_schedule = lambda_schedule
         self._alchemical_atoms = alchemical_atoms
         self._modifications_kwargs = modifications_kwargs
@@ -282,6 +401,12 @@ class FES:
 
         # Check the schedule before any state is built
         nstates = self._check_lambda_schedule(lambda_schedule)
+
+        if shared_context:
+            self.alchemical_states = self._create_shared_states(
+                lambda_schedule, nstates, alchemical_atoms, modifications_kwargs, strategy_name, kwargs
+            )
+            return self.alchemical_states
 
         self.alchemical_states = []
         for i in range(nstates):
@@ -323,11 +448,13 @@ class FES:
 
         if window is None and alchemical_state is None:
             for alc in self.alchemical_states:
+                alc.activate()
                 alc.context.setVelocitiesToTemperature(temperature)
         else:
             if alchemical_state is None:
                 alchemical_state = self.alchemical_states[window]
 
+            alchemical_state.activate()
             alchemical_state.context.setVelocitiesToTemperature(temperature)
 
         return self.alchemical_states
@@ -372,6 +499,7 @@ class FES:
         alchemical_state.check_integrity()
 
         logger.info(f"Minimizing {alchemical_state} with tolerance {tolerance} and max_iterations {max_iterations}")
+        alchemical_state.activate()
         _mm.LocalEnergyMinimizer.minimize(alchemical_state.context, tolerance, max_iterations, reporter)
 
         return alchemical_state
@@ -459,7 +587,9 @@ class FES:
                 alchemical_state.simulation.reporters.append(reporter)
 
         logger.info(f"Equilibrating {alchemical_state}")
+        alchemical_state.activate()
         alchemical_state.simulation.step(nsteps)
+        self._detach_reporters(alchemical_state, reporters)
 
         return alchemical_state
 
@@ -539,6 +669,7 @@ class FES:
         if not isinstance(alchemical_state, AlchemicalState):
             raise TypeError("alchemical_state must be an AlchemicalState object.")
         alchemical_state.check_integrity()
+        alchemical_state.activate()
 
         if not self._U_kl:
             self._iter = 0
@@ -573,6 +704,7 @@ class FES:
                 self._save_state()
                 alchemical_state.simulation.saveState(f"{self.output_prefix}_openmm.chk")
 
+        self._detach_reporters(alchemical_state, reporters)
         tmp_U_kl = _deepcopy(self._U_kl)
         self._U_kl = None
 
