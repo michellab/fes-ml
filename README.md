@@ -169,11 +169,11 @@ dynamics_kwargs = {
 }
 ```
 
-Similarly, keyword arguments passed to the [`EMLECalculator`](https://github.com/chemle/emle-engine/blob/main/emle/calculator.py#L315) can also be configured:
+Keyword arguments for the [`EMLECalculator`](https://github.com/chemle/emle-engine/blob/main/emle/calculator.py#L315) are given to the `EMLEPotential` modification through `modifications_kwargs`:
 
 ```python
 # Define the parameters for the EMLE potential
-emle_kwargs = {"method": "electrostatic", "backend": "torchani", "device": "cpu"}
+modifications_kwargs = {"EMLEPotential": {"method": "electrostatic", "backend": "torchani", "device": "cpu"}}
 ```
 
 These dictionaries can then be passed when creating the alchemical states:
@@ -184,7 +184,7 @@ fes.create_alchemical_states(
     alchemical_atoms=alchemical_atoms,
     lambda_schedule=lambda_schedule,
     dynamics_kwargs=dynamics_kwargs,
-    emle_kwargs=emle_kwargs
+    modifications_kwargs=modifications_kwargs,
 )
 ```
 

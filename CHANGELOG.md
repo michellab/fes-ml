@@ -28,6 +28,16 @@ All notable changes to fes-ml are listed here.
 
 ### Fixed
 
+- **OpenFF ignored `partial_charges_method` (B36).** The force field always assigned its own
+  AM1-BCC charges. The ligand's charges are now used; with the default (AM1-BCC) they are identical.
+- **`emle_kwargs` was silently ignored (B35).** It is now passed to `EMLEPotential`, with a
+  `DeprecationWarning`; use `modifications_kwargs={"EMLEPotential": {...}}`.
+- EMLEPotential added only as a dependency (for example of MLInterpolation) did not get its inputs
+  from the strategy; the strategies now prepare every planned modification (B2).
+- OpenFF: `hydrogen_mass=None` raised, and the virtual-site fallback failed for a float mass (B4);
+  a temporary `Context` was always created (B13); `_get_openmm_charges` returned the `System` (B20);
+  packmol copies were looked up by position (B21).
+
 - **Per-group `alchemical_atoms` in `modifications_kwargs` crashed (B34)**, the multi-group example
   in the README included.
 

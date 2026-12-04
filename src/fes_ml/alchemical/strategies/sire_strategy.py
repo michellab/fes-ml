@@ -168,33 +168,29 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
         modifications_kwargs = _deepcopy(modifications_kwargs) or {}
 
+        # Every modification that will be applied, including those added only as dependencies
+        planned = self._planned_modifications(lambda_schedule, alchemical_atoms, modifications_kwargs)
+
         # Handle EMLEPotential modifications
-        emle_instances = self._get_modification_instances(lambda_schedule, "EMLEPotential")
-        if emle_instances:
-            for modification_name in emle_instances:
-                group_atoms = alchemical_groups.get(ModificationName(modification_name).group, all_atoms)
-                parm7 = alchemical_prm7[0]
-                if sorted(group_atoms) != all_atoms:
-                    parm7 = _sr.save(
-                        mols.atoms(group_atoms),
-                        directory=self._TMP_DIR,
-                        filename=f"alchemical_subsystem_{ModificationName(modification_name).group}.prm7",
-                        format=["prm7"],
-                    )[0]
-                modifications_kwargs[modification_name] = modifications_kwargs.get(modification_name, {})
-                modifications_kwargs[modification_name]["mols"] = mols
-                modifications_kwargs[modification_name]["parm7"] = parm7
-                modifications_kwargs[modification_name]["mm_charges"] = _np.asarray([atom.charge().value() for atom in mols.atoms(group_atoms)])
+        for modification_name in self._get_modification_instances(planned, "EMLEPotential"):
+            group = ModificationName(modification_name).group
+            group_atoms = alchemical_groups.get(group, all_atoms)
+            parm7 = alchemical_prm7[0]
+            if sorted(group_atoms) != all_atoms:
+                parm7 = _sr.save(
+                    mols.atoms(group_atoms),
+                    directory=self._TMP_DIR,
+                    filename=f"alchemical_subsystem_{group}.prm7",
+                    format=["prm7"],
+                )[0]
+            emle_kwargs_instance = self._instance_kwargs(modifications_kwargs, modification_name)
+            emle_kwargs_instance["mols"] = mols
+            emle_kwargs_instance["parm7"] = parm7
+            emle_kwargs_instance["mm_charges"] = _np.asarray([atom.charge().value() for atom in mols.atoms(group_atoms)])
 
         # Handle ML-related modifications
-        ml_types = ["MLPotential", "MLInterpolation", "MLCorrection"]
-        ml_instances = []
-        for ml_type in ml_types:
-            ml_instances.extend(self._get_modification_instances(lambda_schedule, ml_type))
-
-        if ml_instances:
-            modifications_kwargs["MLPotential"] = modifications_kwargs.get("MLPotential", {})
-            modifications_kwargs["MLPotential"]["topology"] = topology
+        for modification_name in self._get_modification_instances(planned, "MLPotential"):
+            self._instance_kwargs(modifications_kwargs, modification_name)["topology"] = topology
 
         # Remove constraints involving alchemical atoms
         if remove_constraints:

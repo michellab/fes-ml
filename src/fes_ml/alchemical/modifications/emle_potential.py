@@ -131,14 +131,6 @@ class EMLEPotentialModification(BaseModification):
                     "Make sure this is the desired behavior."
                 )
 
-        if backend is not None and self.post_dependencies is None:
-            logger.warning(
-                f"The EMLE potential backend is {backend} but there are no post-dependencies. "
-                "This may cause the EMLE potential to not be applied correctly as the MM intramolecular "
-                "terms may not have been zeroed out in the OpenMM System. "
-                "Make sure this is the desired behavior."
-            )
-
         if torch_model:
             try:
                 from emle.models import EMLE as _EMLE

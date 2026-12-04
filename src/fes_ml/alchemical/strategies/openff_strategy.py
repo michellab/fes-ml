@@ -11,14 +11,13 @@ from typing import Any, Dict, List, Mapping, Optional, Union
 import openmm as _mm
 import openmm.app as _app
 import openmm.unit as _unit
+
 # OpenFF imports
 from openff.interchange.components._packmol import UNIT_CUBE as _UNIT_CUBE
 from openff.interchange.components._packmol import pack_box as _pack_box
 from openff.interchange.components.mdconfig import MDConfig as _MDConfig
-from openff.interchange.exceptions import \
-    UnsupportedExportError as _UnsupportedExportError
-from openff.interchange.interop.openmm._positions import \
-    to_openmm_positions as _to_openmm_positions
+from openff.interchange.exceptions import UnsupportedExportError as _UnsupportedExportError
+from openff.interchange.interop.openmm._positions import to_openmm_positions as _to_openmm_positions
 from openff.toolkit import Molecule as _Molecule
 from openff.toolkit import Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
@@ -115,7 +114,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             The Interchange object.
         system : openmm.System
             The OpenMM System.
-        hmr : float
+        hydrogen_mass : openmm.unit.Quantity
             The mass of the hydrogen atom.
 
         Returns
@@ -308,16 +307,11 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                     **missing_defaults,
                 }
 
-            if "number_of_copies" not in packmol_kwargs_local:
-                number_of_copies = [OpenFFCreationStrategy._N_MOLECULES[mol_name] for mol_name, mol in molecules.items() if mol is not None]
-            else:
-                number_of_copies = [
-                    packmol_kwargs_local["number_of_copies"][mol_name] for mol_name, mol in molecules.items() if mol is not None
-                ]
+            copies_by_name = {**OpenFFCreationStrategy._N_MOLECULES, **packmol_kwargs_local.pop("number_of_copies", {})}
+            names = [mol_name for mol_name, mol in molecules.items() if mol is not None]
+            number_of_copies = [copies_by_name[mol_name] for mol_name in names]
 
-                packmol_kwargs_local.pop("number_of_copies")
-
-            if number_of_copies[1] == 1:
+            if copies_by_name["solvent"] == 1:
                 topology_off = _Topology.from_molecules(mols)
             else:
                 topology_off = _pack_box(
@@ -414,7 +408,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             raise ValueError("The system must not contain more than one NonbondedForce.")
         elif len(nb_forces) == 0:
             logger.warning("The system does not contain a NonbondedForce and therefore no charge scaling will be applied.")
-            return system
+            return None
         else:
             force = nb_forces[0]
             charges = []
@@ -580,7 +574,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         # Create the Interchange object
         ffs = forcefields or self._DEFAULT_FORCEFIELDS
-        interchange = _ForceField(*ffs).create_interchange(topology_off)
+        # Use the ligand charges assigned above; without this the force field assigns its own (B36)
+        charged = [molecules["ligand"]] if molecules["ligand"] is not None and molecules["ligand"].partial_charges is not None else None
+        interchange = _ForceField(*ffs).create_interchange(topology_off, charge_from_molecules=charged)
 
         # Apply the MDConfig settings to the Interchange object
         mdconfig = _MDConfig()
@@ -593,30 +589,27 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             dict_name="MDConfig settings",
         )
 
-        if isinstance(hydrogen_mass, _unit.Quantity):
+        if hydrogen_mass is None:
+            hmr = None  # leave the masses unchanged (B4)
+        elif isinstance(hydrogen_mass, _unit.Quantity):
             hmr = hydrogen_mass.value_in_unit(_unit.amu)
         elif is_number(hydrogen_mass):
-            hmr = hydrogen_mass
+            hmr = float(hydrogen_mass)
         else:
-            raise ValueError("Hydrogen mass must be a float or a Quantity.")
+            raise ValueError("Hydrogen mass must be None, a float (amu) or a Quantity.")
 
         # Create the simulation from the Interchange object
+        export_kwargs = {"combine_nonbonded_forces": True, "add_constrained_forces": True}
         try:
-            system = interchange.to_openmm_system(
-                combine_nonbonded_forces=True,
-                add_constrained_forces=True,
-                hydrogen_mass=hmr,
-            )
+            system = interchange.to_openmm_system(**export_kwargs, **({} if hmr is None else {"hydrogen_mass": hmr}))
         except _UnsupportedExportError as e:
             logger.warning("The OpenFF Interchange object cannot apply HMR on models with virtual sites.")
             logger.warning(f"OpenFF error: {e}")
 
-            system = interchange.to_openmm_system(
-                combine_nonbonded_forces=True,
-                add_constrained_forces=True,
-            )
-            # Apply HMR
-            system = self._apply_hmr(interchange, system, hydrogen_mass)
+            system = interchange.to_openmm_system(**export_kwargs)
+            # Apply HMR (B4: pass the converted mass, as a Quantity)
+            if hmr is not None:
+                system = self._apply_hmr(interchange, system, hmr * _unit.amu)
 
         # Create barostat (only if system is periodic)
         if (topology.getPeriodicBoxVectors() is not None) or system.usesPeriodicBoundaryConditions():
@@ -636,10 +629,10 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         # Report the energy decomposition before applying the alchemical modifications
         positions = _to_openmm_positions(interchange, include_virtual_sites=True)
-        tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
-        tmp_context.setPositions(positions)
-
         if int(_os.getenv("FES_ML_LOG_DEVEL", False)):
+            # Only build this Context when reporting: it may allocate a GPU (B13)
+            tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
+            tmp_context.setPositions(positions)
             self._report_energy_decomposition(tmp_context, system)
 
         # Remove constraints involving the alchemical atoms

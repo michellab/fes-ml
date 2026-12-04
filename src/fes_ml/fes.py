@@ -3,6 +3,7 @@
 import logging
 import os
 import pickle
+import warnings
 from copy import deepcopy as _deepcopy
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -192,6 +193,17 @@ class FES:
         alchemical_states : list of AlchemicalState
             List of alchemical states.
         """
+        if "emle_kwargs" in kwargs:
+            # Removed in an earlier release, after which it was silently ignored (B35)
+            warnings.warn(
+                "'emle_kwargs' is deprecated: pass modifications_kwargs={'EMLEPotential': {...}} instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            modifications_kwargs = _deepcopy(modifications_kwargs) or {}
+            emle = kwargs.pop("emle_kwargs") or {}
+            modifications_kwargs["EMLEPotential"] = {**emle, **modifications_kwargs.get("EMLEPotential", {})}
+
         # Store the arguments and keyword arguments to recreate the alchemical states
         # when the object is deserialized
         self._create_alchemical_states_args = args
