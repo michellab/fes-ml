@@ -7,8 +7,6 @@ on:
   pull_request:
     branches:
       - "*"
-  release:
-    types: [published]
 
 jobs:
   lint:
@@ -109,29 +107,3 @@ jobs:
           message: ${{ steps.coverage-comment.outputs.coverage }}
           color: ${{ steps.coverage-comment.outputs.color }}
           namedLogo: python
-
-  release:
-    # Publishes to PyPI with trusted publishing (no API token). Needs a trusted publisher
-    # for this repository and the "pypi" environment configured on PyPI and GitHub.
-    needs: tests
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Build distributions
-        run: |
-          python3 -m pip install --upgrade pip build
-          python3 -m build --sdist --wheel --outdir dist/
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1

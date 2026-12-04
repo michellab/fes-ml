@@ -2,6 +2,12 @@
 
 All notable changes to fes-ml are listed here.
 
+## Unreleased
+
+### Removed
+
+- The job that published releases to PyPI. fes-ml is not on PyPI yet. Install it from source.
+
 ## 0.3.0 (2026-12-04)
 
 This release fixes 36 bugs, adds a test suite, and changes how you run and configure fes-ml.
