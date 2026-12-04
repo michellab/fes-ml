@@ -101,6 +101,10 @@ def test_openff_protocol_gives_the_openff_arguments():
     assert config["coul_method"] == "pme" and config["constraints"] == "h-bonds"
     assert config["vdw_cutoff"].m_as("angstrom") == pytest.approx(10.0)
     assert config["switching_distance"].m_as("angstrom") == pytest.approx(9.0)
+    # The run records these arguments in its provenance, as JSON
+    from fes_ml import provenance
+
+    json.dumps(provenance.jsonable(kwargs))
 
 
 def test_options_go_to_the_strategy():

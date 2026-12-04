@@ -82,6 +82,21 @@ def test_jsonable_keeps_units_and_does_not_fail_on_objects():
     json.dumps(data)
 
 
+def test_jsonable_reads_pint_quantities():
+    """The OpenFF strategy takes pint quantities, for example in mdconfig_dict."""
+    offunit = pytest.importorskip("openff.units").unit
+    data = provenance.jsonable({"vdw_cutoff": offunit.Quantity(9.0, "angstrom")})
+    assert data == {"vdw_cutoff": {"value": 9.0, "unit": "angstrom"}}
+
+
+def test_jsonable_survives_objects_whose_tolist_fails():
+    class Odd:
+        def tolist(self):
+            raise AttributeError("no")
+
+    assert isinstance(provenance.jsonable(Odd()), str)
+
+
 def test_collect_records_each_state(states):
     record = provenance.collect(states[:1], {"lambda_schedule": {"Toy": [0.0, 1.0]}})
     json.dumps(record)

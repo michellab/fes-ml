@@ -160,10 +160,15 @@ def jsonable(value: Any) -> Any:
         return {str(key): jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple, set)):
         return [jsonable(item) for item in value]
-    if hasattr(value, "tolist"):  # NumPy arrays and scalars
-        return jsonable(value.tolist())
     if hasattr(value, "value_in_unit") and hasattr(value, "unit"):  # OpenMM quantities
         return {"value": jsonable(value._value), "unit": str(value.unit)}
+    if hasattr(value, "magnitude") and hasattr(value, "units"):  # pint quantities, as in OpenFF
+        return {"value": jsonable(value.magnitude), "unit": str(value.units)}
+    if hasattr(value, "tolist"):  # NumPy arrays and scalars
+        try:
+            return jsonable(value.tolist())
+        except (AttributeError, TypeError, ValueError):
+            pass
     return repr(value)
 
 
