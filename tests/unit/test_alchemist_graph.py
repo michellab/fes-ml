@@ -108,7 +108,6 @@ def test_identical_dependencies_across_groups_are_merged(make_mod):
     assert len([n for n in graph.nodes if n.startswith("Pre:")]) == 1
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="B32: merging duplicate dependencies drops the ordering edge of the removed copy")
 def test_merged_dependency_still_runs_before_every_dependant(make_mod):
     make_mod("Pre")
     make_mod("A", pre=["Pre"])
@@ -151,7 +150,6 @@ def test_unknown_dependency_raises(make_mod):
         Alchemist().create_alchemical_graph({"A": 1.0})
 
 
-@pytest.mark.xfail(strict=True, raises=nx.NetworkXError, reason="B1: skip_dependencies removes the bare name, but nodes are named 'Name:group'")
 def test_skip_dependency_is_removed_from_graph(make_mod):
     make_mod("Unwanted")
     make_mod("Base", post=["Unwanted"])
@@ -163,7 +161,6 @@ def test_skip_dependency_is_removed_from_graph(make_mod):
     assert {"A:default", "Base:default"} <= set(graph.nodes)
 
 
-@pytest.mark.xfail(strict=True, raises=nx.NetworkXError, reason="B1: MLCorrection skips IntraMolecularBondedRemoval by bare name")
 def test_real_mlcorrection_graph(registry):
     graph = Alchemist().create_alchemical_graph({"MLCorrection": 1.0})
 
@@ -180,7 +177,6 @@ def test_partial_overlap_of_alchemical_atoms_raises(make_mod):
         Alchemist().create_alchemical_graph({"A:g1": 1.0, "A:g2": 1.0}, modifications_kwargs=kwargs)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="B16: create_alchemical_graph mutates the caller's modifications_kwargs")
 def test_caller_modifications_kwargs_are_not_mutated(make_mod):
     make_mod("A")
     kwargs = {"A": {"opt_x": 1}}
@@ -188,6 +184,16 @@ def test_caller_modifications_kwargs_are_not_mutated(make_mod):
     Alchemist().create_alchemical_graph({"A": 1.0}, modifications_kwargs=kwargs)
 
     assert kwargs == {"A": {"opt_x": 1}}
+
+
+@pytest.mark.parametrize("as_additional", [False, True])
+def test_kwargs_for_both_short_and_full_name_are_rejected(make_mod, as_additional):
+    make_mod("A")
+    kwargs = {"A": {"opt_x": 1}, "A:default": {"opt_x": 2}}
+    schedule, additional = ({}, ["A"]) if as_additional else ({"A": 1.0}, None)
+
+    with pytest.raises(ValueError, match="both 'A' and 'A:default'"):
+        Alchemist().create_alchemical_graph(schedule, additional_modifications=additional, modifications_kwargs=kwargs)
 
 
 # --------------------------------------------------------------------------- #
@@ -229,12 +235,10 @@ def test_alchemical_group_property(make_mod):
     assert cls(modification_name="A:host").alchemical_group == "host"
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError, reason="B24: modification_name=None crashes before falling back to NAME")
 def test_modification_name_defaults_to_class_name(make_mod):
     cls = make_mod("A")
     assert cls().modification_name == "A"
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError, reason="B25: Alchemist.__repr__ returns a dict")
 def test_alchemist_repr_is_a_string(registry):
     assert isinstance(repr(Alchemist()), str)

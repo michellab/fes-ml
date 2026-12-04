@@ -25,6 +25,7 @@ from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 
 # FES-ML imports
+from ...utils import is_number
 from ..alchemical_state import AlchemicalState
 from .base_strategy import AlchemicalStateCreationStrategy
 
@@ -188,17 +189,17 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         if temperature is not None:
             if isinstance(temperature, _unit.Quantity):
                 temperature = temperature.value_in_unit(_unit.kelvin)
-            elif not isinstance(temperature, float):
+            elif not is_number(temperature):
                 raise ValueError("Temperature must be a float or a Quantity.")
 
             if isinstance(friction, _unit.Quantity):
                 friction = friction.value_in_unit(_unit.picosecond**-1)
-            elif not isinstance(friction, float):
+            elif not is_number(friction):
                 raise ValueError("Friction must be a float or a Quantity.")
 
             if isinstance(timestep, _unit.Quantity):
                 timestep = timestep.value_in_unit(_unit.picosecond)
-            elif not isinstance(timestep, float):
+            elif not is_number(timestep):
                 raise ValueError("Timestep must be a float or a Quantity.")
 
             return _mm.LangevinIntegrator(temperature, friction, timestep)
@@ -381,12 +382,12 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         if pressure is not None:
             if isinstance(pressure, _unit.Quantity):
                 pressure = pressure.value_in_unit(_unit.bar)
-            elif not isinstance(pressure, float):
+            elif not is_number(pressure):
                 raise ValueError("Pressure must be a float or a Quantity.")
 
             if isinstance(temperature, _unit.Quantity):
                 temperature = temperature.value_in_unit(_unit.kelvin)
-            elif not isinstance(temperature, float):
+            elif not is_number(temperature):
                 raise ValueError("Temperature must be a float or a Quantity.")
 
             return _mm.MonteCarloBarostat(pressure, temperature, frequency)
@@ -592,7 +593,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         if isinstance(hydrogen_mass, _unit.Quantity):
             hmr = hydrogen_mass.value_in_unit(_unit.amu)
-        elif isinstance(hydrogen_mass, float):
+        elif is_number(hydrogen_mass):
             hmr = hydrogen_mass
         else:
             raise ValueError("Hydrogen mass must be a float or a Quantity.")

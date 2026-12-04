@@ -11,7 +11,6 @@ which is the definition of both MLInterpolation(L) and MLCorrection(L).
 """
 
 import openmm.app as app
-import networkx as nx
 import pytest
 
 from ..reference import oracle
@@ -48,7 +47,6 @@ def test_ml_interpolation_matches_openmm_ml(in_tmp_path, benzene_water_files, en
     assert energy == pytest.approx(reference, rel=1e-6, abs=1e-2)
 
 
-@pytest.mark.xfail(strict=True, raises=nx.NetworkXError, reason="B1: MLCorrection fails to build its dependency graph")
 @pytest.mark.parametrize("lam", [0.5, 1.0])
 def test_ml_correction_matches_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme, lam):
     top, crd, ligand = benzene_water_files

@@ -1,6 +1,13 @@
 """Module with utility functions."""
 
+import numbers
+
 import openmm as _mm
+
+
+def is_number(value) -> bool:
+    """Return True for real numbers (int, float, NumPy scalars), but not for booleans."""
+    return isinstance(value, numbers.Real) and not isinstance(value, bool)
 
 
 def energy_decomposition(system: _mm.System, context: _mm.Context) -> dict:
@@ -9,8 +16,8 @@ def energy_decomposition(system: _mm.System, context: _mm.Context) -> dict:
 
     Notes
     -----
-    This function changes the force group of each force in the system
-    to compute the energy decomposition.
+    The force groups are changed while the energies are computed and restored afterwards.
+    Forces that share a name are reported as ``name``, ``name_2``, ``name_3``, ...
 
     Parameters
     ----------
@@ -24,20 +31,32 @@ def energy_decomposition(system: _mm.System, context: _mm.Context) -> dict:
     energy_decomposition : dict
         Dictionary with the energy decomposition.
     """
-    for i, force in enumerate(system.getForces()):
-        force.setForceGroup(i)
+    forces = system.getForces()
+    original_groups = [force.getForceGroup() for force in forces]
 
-    context.reinitialize(preserveState=True)
+    # OpenMM has 32 force groups: evaluate up to 31 forces at a time, with all other forces in group 31
+    batch_size = 31
+    energies = [None] * len(forces)
+    try:
+        for start in range(0, len(forces), batch_size):
+            batch = range(start, min(start + batch_size, len(forces)))
+            for i, force in enumerate(forces):
+                force.setForceGroup(i - start if i in batch else batch_size)
+            context.reinitialize(preserveState=True)
+            for i in batch:
+                energies[i] = context.getState(getEnergy=True, groups={i - start}).getPotentialEnergy()
+    finally:
+        for force, group in zip(forces, original_groups):
+            force.setForceGroup(group)
+        context.reinitialize(preserveState=True)
 
     energy_decomposition = {}
-    for i in range(system.getNumForces()):
-        force_name = system.getForce(i).getName()
-        energy = context.getState(getEnergy=True, groups={i}).getPotentialEnergy()
-
-        if force_name not in energy_decomposition:
-            energy_decomposition[force_name] = energy
-        else:
-            energy_decomposition[force_name + "_DUPLICATE"] += energy
+    for force, energy in zip(forces, energies):
+        key, copy = force.getName(), 1
+        while key in energy_decomposition:
+            copy += 1
+            key = f"{force.getName()}_{copy}"
+        energy_decomposition[key] = energy
 
     return energy_decomposition
 

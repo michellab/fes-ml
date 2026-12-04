@@ -6,7 +6,7 @@ from typing import List, Optional, Union
 import openmm as _mm
 import openmm.app as _app
 
-from .base_modification import BaseModification, BaseModificationFactory
+from .base_modification import BaseModification, BaseModificationFactory, copy_nonbonded_exclusions
 from .intramolecular import (IntraMolecularNonBondedExceptionsModification,
                              IntraMolecularNonBondedForcesModification)
 
@@ -178,6 +178,7 @@ class LJSoftCoreModification(BaseModification):
         # Set the custom force to occur between just the alchemical particle and the other particles
         mm_atoms = set(range(system.getNumParticles())) - set(alchemical_atoms)
         soft_core_force.addInteractionGroup(alchemical_atoms, mm_atoms)
+        copy_nonbonded_exclusions(system, soft_core_force)
 
         # Add the CustomNonbondedForce to the System
         soft_core_force.setName(self.modification_name)

@@ -46,7 +46,6 @@ def test_reduced_potentials_match_closed_form(tmp_path, states):
     np.testing.assert_allclose(u_kln[-1, :, -1], [harmonic_pair_energy(k, r) / kT(T) for k in K], rtol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="B6: checkpoints every (frequency - 1) iterations")
 def test_checkpoint_frequency(tmp_path, states, monkeypatch):
     fes = _new_fes(tmp_path, states, checkpoint_frequency=3)
     saved_at = []
@@ -57,7 +56,6 @@ def test_checkpoint_frequency(tmp_path, states, monkeypatch):
     assert saved_at == [3, 6]
 
 
-@pytest.mark.xfail(strict=True, raises=ZeroDivisionError, reason="B6: checkpoint_frequency=1 raises ZeroDivisionError")
 def test_checkpoint_frequency_one(tmp_path, states):
     fes = _new_fes(tmp_path, states, checkpoint_frequency=1)
     fes.run_single_state(niterations=2, nsteps=1, window=0)
@@ -90,9 +88,6 @@ def test_restart_after_crash_completes_all_samples(tmp_path, states):
     np.testing.assert_allclose(u_kln[:, 1, :] / u_kln[:, 0, :], K[1] / K[0], rtol=1e-6)
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="B5: restart with recreate_alchemical_states drops strategy_name and modifications_kwargs"
-)
 def test_recreate_uses_original_strategy_and_kwargs(tmp_path, states, monkeypatch):
     calls = []
 
@@ -139,7 +134,6 @@ def test_set_velocities_single_window(states, tmp_path):
     np.testing.assert_array_equal(_velocities(states[0]), before)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="B11: window=0 is treated as 'all windows'")
 def test_set_velocities_window_zero_only_touches_window_zero(states, tmp_path):
     fes = _new_fes(tmp_path, states)
     before = _velocities(states[1])
@@ -149,6 +143,5 @@ def test_set_velocities_window_zero_only_touches_window_zero(states, tmp_path):
     np.testing.assert_array_equal(_velocities(states[1]), before)
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError, reason="B29: integer temperatures are rejected")
 def test_set_velocities_accepts_int_temperature(states, tmp_path):
     _new_fes(tmp_path, states).set_velocities(300)

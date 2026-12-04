@@ -11,6 +11,7 @@ import openmm.unit as _unit
 
 from .alchemical import AlchemicalState
 from .alchemical import alchemical_factory as alchemical_factory
+from .utils import is_number
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ class FES:
         # Checkpoint variables
         self._iter: Optional[int] = None
         self._alc_id: Optional[int] = None
-        self._pos: Optional[Any] = None
+        self._positions: Optional[Any] = None
         self._pbc: Optional[Any] = None
         self._U_kl: Optional[List[List[float]]] = None
         self._U_kln: Optional[List[List[List[float]]]] = None
@@ -96,6 +97,8 @@ class FES:
         # Variables to recreate the alchemical states
         self._lambda_schedule: Dict[str, List[Union[float, None]]] = None
         self._alchemical_atoms: List[int] = None
+        self._modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None
+        self._strategy_name: str = "sire"
         self._create_alchemical_states_args: Optional[Tuple[Any, ...]] = None
         self._create_alchemical_states_kwargs: Optional[Dict[str, Any]] = None
 
@@ -117,9 +120,12 @@ class FES:
 
         if recreate_alchemical_states:
             self.alchemical_states = []
+            # Checkpoints written before these attributes existed fall back to the old defaults
             self.create_alchemical_states(
                 self._lambda_schedule,
                 self._alchemical_atoms,
+                getattr(self, "_modifications_kwargs", None),
+                getattr(self, "_strategy_name", "sire"),
                 *self._create_alchemical_states_args,
                 **self._create_alchemical_states_kwargs,
             )
@@ -127,8 +133,10 @@ class FES:
             for alc in self.alchemical_states:
                 assert isinstance(alc, AlchemicalState), "alchemical_state must be an AlchemicalState object."
                 alc.check_integrity()
-                alc.context.setPositions(self._positions)
-                alc.context.setPeriodicBoxVectors(*self._pbc)
+                if getattr(self, "_positions", None) is not None:
+                    alc.context.setPositions(self._positions)
+                if getattr(self, "_pbc", None) is not None:
+                    alc.context.setPeriodicBoxVectors(*self._pbc)
 
     def _load_state(self, recreate_alchemical_states: bool) -> None:
         """Reload the state of the object."""
@@ -189,6 +197,8 @@ class FES:
         self._create_alchemical_states_kwargs = kwargs
         self._lambda_schedule = lambda_schedule
         self._alchemical_atoms = alchemical_atoms
+        self._modifications_kwargs = modifications_kwargs
+        self._strategy_name = strategy_name
 
         # Check that that each parameter has the same number of λ values
         nstates_param = [len(lambda_schedule.get(lambda_param, [])) for lambda_param in lambda_schedule]
@@ -232,10 +242,10 @@ class FES:
         """
         if isinstance(temperature, _unit.Quantity):
             temperature = temperature.value_in_unit(_unit.kelvin)
-        elif not isinstance(temperature, float):
+        elif not is_number(temperature):
             raise ValueError("Temperature must be a float or a Quantity.")
 
-        if not window and not alchemical_state:
+        if window is None and alchemical_state is None:
             for alc in self.alchemical_states:
                 alc.context.setVelocitiesToTemperature(temperature)
         else:
@@ -486,7 +496,7 @@ class FES:
                 self._U_kl[alc_id].append(alc_.context.getState(getEnergy=True).getPotentialEnergy() / kT)
 
             # Save the checkpoint
-            if iteration % (self.checkpoint_frequency - 1) == 0 and iteration > 0:
+            if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
                 self._iter = iteration + 1
                 self._save_state()
                 alchemical_state.simulation.saveState(f"{self.output_prefix}_openmm.chk")

@@ -57,10 +57,11 @@ class BaseModification(ABC):
             Custom name for this modification instance. If not provided,
             uses the class NAME.
         """
+        modification_name = modification_name or self.NAME
         assert modification_name.count(":") <= 1, (
             f"Invalid modification_name '{modification_name}': it may contain at most one ':' to indicate the alchemical group."
         )
-        self.modification_name = modification_name or self.NAME
+        self.modification_name = modification_name
 
     def __init_subclass__(cls, **kwargs):
         """
@@ -241,3 +242,21 @@ class BaseModificationFactory(ABC):
             Instance of the modification to be applied.
         """
         pass
+
+
+def copy_nonbonded_exclusions(system: _mm.System, force: _mm.CustomNonbondedForce) -> None:
+    """
+    Exclude from ``force`` every pair that has an exception in the system's NonbondedForce.
+
+    OpenMM requires all nonbonded forces to share the same exclusions on some platforms (CPU),
+    and excluded pairs (e.g. bonded neighbours) must not get a second nonbonded interaction.
+    """
+    existing = {tuple(sorted(force.getExclusionParticles(i))) for i in range(force.getNumExclusions())}
+    for nonbonded in system.getForces():
+        if not isinstance(nonbonded, _mm.NonbondedForce):
+            continue
+        for i in range(nonbonded.getNumExceptions()):
+            pair = tuple(sorted(nonbonded.getExceptionParameters(i)[:2]))
+            if pair not in existing:
+                force.addExclusion(*pair)
+                existing.add(pair)

@@ -33,6 +33,10 @@ POSITIONS = np.array(
 BONDS = [(0, 1), (1, 2), (3, 4), (4, 5)]
 ANGLES = [(0, 1, 2), (1, 2, 3), (2, 3, 4), (4, 5, 6)]
 TORSIONS = [(0, 1, 2, 3), (1, 2, 3, 4), (4, 5, 6, 7)]
+# CMAP terms: (phi atoms, psi atoms)
+CMAP_TERMS = [(0, 1, 2, 3, 1, 2, 3, 0), (1, 2, 3, 4, 2, 3, 4, 5), (3, 4, 5, 6, 4, 5, 6, 7)]
+CMAP_SIZE = 6
+CMAP_ENERGY = list(np.random.default_rng(7).normal(size=CMAP_SIZE * CMAP_SIZE))
 
 
 def _inside(term):
@@ -74,6 +78,24 @@ def _make(kind, terms):
         f.addPerTorsionParameter("k")
         for t in terms:
             f.addTorsion(*t, [5.0])
+    elif kind == "CMAPTorsionForce":
+        f = mm.CMAPTorsionForce()
+        f.addMap(CMAP_SIZE, CMAP_ENERGY)
+        for t in terms:
+            f.addTorsion(0, *t)
+    elif kind == "CustomCompoundBondForce":
+        f = mm.CustomCompoundBondForce(3, "k*(distance(p1,p2)-d0)^2 + k*angle(p1,p2,p3)")
+        f.addPerBondParameter("k")
+        f.addPerBondParameter("d0")
+        for t in terms:
+            f.addBond(list(t), [50.0, 0.12])
+    elif kind == "MorseWithDefinitions":
+        # Zeroing the per-bond parameters would leave the constant c in every removed term.
+        f = mm.CustomBondForce("D*(1-exp(-a*(r-r0)))^2 + c; c=1.5")
+        for name in ("D", "a", "r0"):
+            f.addPerBondParameter(name)
+        for t in terms:
+            f.addBond(*t, [400.0, 20.0, 0.12])
     else:
         raise ValueError(kind)
     return f
@@ -87,8 +109,10 @@ KINDS = {
     "CustomAngleForce": ANGLES,
     "RBTorsionForce": TORSIONS,
     "CustomTorsionForce": TORSIONS,
+    "CMAPTorsionForce": CMAP_TERMS,
+    "CustomCompoundBondForce": ANGLES,
+    "MorseWithDefinitions": BONDS,
 }
-KNOWN_BROKEN = {"CustomAngleForce", "RBTorsionForce", "CustomTorsionForce"}
 
 
 def _energy(force, platform):
@@ -101,15 +125,7 @@ def _energy(force, platform):
     return context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
 
 
-@pytest.mark.parametrize(
-    "kind",
-    [
-        pytest.param(k, marks=pytest.mark.xfail(strict=True, raises=ValueError, reason="B3: unsupported parameter layout"))
-        if k in KNOWN_BROKEN
-        else k
-        for k in KINDS
-    ],
-)
+@pytest.mark.parametrize("kind", list(KINDS))
 def test_terms_inside_region_are_removed(kind, reference_platform):
     terms = KINDS[kind]
     system = mm.System()
@@ -138,3 +154,34 @@ def test_constraints_inside_region_are_removed():
 
     remaining = sorted(tuple(system.getConstraintParameters(i)[:2]) for i in range(system.getNumConstraints()))
     assert remaining == [(3, 4), (5, 6)]
+
+
+def test_custom_force_without_terms_in_region_is_unchanged():
+    force = _make("CustomBondForce", [t for t in BONDS if not _inside(t)])
+    system = mm.System()
+    for _ in range(N):
+        system.addParticle(12.0)
+    system.addForce(force)
+    before = mm.XmlSerializer.serialize(force)
+
+    IntraMolecularBondedRemovalModification(modification_name="IntraMolecularBondedRemoval:default").apply(
+        system, REGION, remove_constraints=False
+    )
+
+    assert mm.XmlSerializer.serialize(system.getForce(0)) == before
+
+
+def test_unsupported_bonded_force_raises():
+    force = mm.CustomCentroidBondForce(2, "distance(g1,g2)")
+    force.addGroup([0, 1])
+    force.addGroup([2, 3])
+    force.addBond([0, 1], [])
+    system = mm.System()
+    for _ in range(N):
+        system.addParticle(12.0)
+    system.addForce(force)
+
+    with pytest.raises(NotImplementedError, match="CustomCentroidBondForce"):
+        IntraMolecularBondedRemovalModification(modification_name="IntraMolecularBondedRemoval:default").apply(
+            system, REGION, remove_constraints=False
+        )
