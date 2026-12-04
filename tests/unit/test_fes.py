@@ -252,3 +252,26 @@ def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
     assert (fes._iter, fes._alc_id, fes.checkpoint_frequency, fes._strategy_name) == (2, 1, 5, "sire")
     assert fes._U_kl == legacy["_U_kl"] and fes._U_kln == legacy["_U_kln"]
     np.testing.assert_allclose(fes._positions, np.array(positions.value_in_unit(unit.nanometer)))
+
+
+def test_default_strategy_is_openff(tmp_path, states, monkeypatch):
+    """Since 0.3.0 the default creation strategy is OpenFF."""
+    used = []
+
+    def fake_create(strategy_name, *args, **kwargs):
+        used.append(strategy_name)
+        return states[0]
+
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(lambda_schedule={"Toy": [1.0]}, alchemical_atoms=[0])
+    assert used == ["openff"]
+
+
+@pytest.mark.parametrize("given", [{"top_file": "a.prm7"}, {"crd_file": "a.rst7"}, {"top_file": "a.prm7", "crd_file": "a.rst7"}])
+def test_sire_files_without_strategy_name_ask_for_sire(tmp_path, monkeypatch, given):
+    """Amber files without strategy_name were the Sire default before 0.3.0: say so, do not send them to OpenFF."""
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("no state may be built"))
+    with pytest.raises(ValueError, match="strategy_name='sire'"):
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(
+            lambda_schedule={"Toy": [1.0]}, alchemical_atoms=[0], **given
+        )

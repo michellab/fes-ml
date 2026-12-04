@@ -26,9 +26,9 @@ lambda_schedule = {
 fes = FES(output_prefix="benzene_water")
 fes.create_alchemical_states(
     lambda_schedule=lambda_schedule,
-    alchemical_atoms=list(range(12)),
-    top_file="benzene_water.prm7",
-    crd_file="benzene_water.rst7",
+    alchemical_atoms=list(range(12)),  # benzene is the first molecule: atoms 0 to 11
+    smiles_ligand="c1ccccc1",
+    smiles_solvent="O",
 )
 fes.minimize(max_iterations=1000)
 fes.equilibrate(100_000)                      # 100 ps at 1 fs per state

@@ -105,6 +105,7 @@ class TestAlchemicalStates:
 
         # Create the alchemical state
         fes.create_alchemical_states(
+            strategy_name="sire",
             top_file=top_file,
             crd_file=crd_file,
             alchemical_atoms=alchemical_atoms,

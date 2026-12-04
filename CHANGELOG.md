@@ -10,6 +10,9 @@ existing projects.
 
 ### Upgrading
 
+- Pass `strategy_name="sire"` if you build the system from Amber files. The default strategy is
+  now OpenFF. Without `strategy_name`, `top_file` and `crd_file` give a `ValueError` that says
+  this.
 - Call `fes_ml.config_logger()` in your scripts to see the progress messages. Importing fes-ml
   does not configure logging any more.
 - Recompute results from Sire 2026 or later that use the dispersion correction. Those runs lost
@@ -58,6 +61,8 @@ existing projects.
 
 ### Changed
 
+- The default creation strategy is `"openff"`, not `"sire"`. Checkpoints from earlier versions
+  still restart with the Sire strategy.
 - ChargeScaling uses NonbondedForce parameter offsets by default. On the Reference platform the
   energies are the same. On CUDA they move by about 4e-4 kJ/mol in double precision, which is less
   than the difference between CUDA and Reference.

@@ -88,6 +88,7 @@ def test_shared_context_windows_match_reference(in_tmp_path, benzene_water_files
     windows = [(1.0, 1.0), (1.0, 0.5), (1.0, 0.0), (0.5, 0.0), (0.0, 0.0)]
     schedule = {"ChargeScaling": [q for q, _ in windows], "LJSoftCore": [lj for _, lj in windows]}
     states = FES(restart=False).create_alchemical_states(
+        strategy_name="sire",
         lambda_schedule=schedule,
         alchemical_atoms=ligand,
         top_file=top,
