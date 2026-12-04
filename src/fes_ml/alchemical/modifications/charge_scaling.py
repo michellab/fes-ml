@@ -1,7 +1,7 @@
 """Module for the ChargeScalingModification class and its factory."""
 
 import logging
-from typing import List
+from typing import List, Optional
 
 import openmm as _mm
 
@@ -35,11 +35,23 @@ class ChargeScalingModification(BaseModification):
     pre_dependencies: List[str] = [IntraMolecularNonBondedForcesModification.NAME]
     post_dependencies: List[str] = [IntraMolecularNonBondedExceptionsModification.NAME]
 
+    LAMBDA_PARAMETER = "lambda_electrostatics"
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._uses_parameter = False
+
+    @property
+    def lambda_parameter(self) -> Optional[str]:
+        """``lambda_electrostatics[_<group>]`` once applied with ``use_global_parameter=True``, else None."""
+        return super().lambda_parameter if self._uses_parameter else None
+
     def apply(
         self,
         system: _mm.System,
         alchemical_atoms: List[int],
         lambda_value: float,
+        use_global_parameter: bool = False,
         *args,
         **kwargs,
     ) -> _mm.System:
@@ -56,6 +68,11 @@ class ChargeScalingModification(BaseModification):
             The value of the alchemical state parameter.
         alchemical_atoms : list of int
             The indices of the alchemical atoms in the System.
+        use_global_parameter : bool, optional
+            Keep lambda in the global parameter ``lambda_electrostatics[_<group>]`` (NonbondedForce
+            particle-parameter offsets), so that ``Context.setParameter`` changes it (R3). Off by
+            default: the energies agree to 1e-8 kJ/mol on the Reference platform, but OpenMM's CUDA
+            offset path differs from scaled charges by ~4e-4 kJ/mol on a 2,500-atom PME box.
 
         Returns
         -------
@@ -70,9 +87,19 @@ class ChargeScalingModification(BaseModification):
             return system
         else:
             force = nonbondedforces[0]
-            for index in sorted(set(alchemical_atoms)):
-                # Scale the charges of the alchemical atoms
-                charge, sigma, epsilon = force.getParticleParameters(index)
-                force.setParticleParameters(index, charge * lambda_value, sigma, epsilon)
+            if use_global_parameter:
+                # charge = lambda * original charge, with lambda a global parameter (R3): the charge
+                # moves into a parameter offset, so that changing the parameter scales it
+                self._uses_parameter = True
+                parameter = str(self.lambda_parameter)
+                force.addGlobalParameter(parameter, float(lambda_value))
+                for index in sorted(set(alchemical_atoms)):
+                    charge, sigma, epsilon = force.getParticleParameters(index)
+                    force.setParticleParameters(index, 0.0, sigma, epsilon)
+                    force.addParticleParameterOffset(parameter, index, charge, 0.0, 0.0)
+            else:
+                for index in sorted(set(alchemical_atoms)):
+                    charge, sigma, epsilon = force.getParticleParameters(index)
+                    force.setParticleParameters(index, charge * lambda_value, sigma, epsilon)
 
         return system

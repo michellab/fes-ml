@@ -118,6 +118,29 @@ class BaseModification(ABC):
     NAME: str = NotImplemented
     phase: Phase = Phase.PARAMETERS
     requires_lambda: bool = False  # True if apply() needs a lambda value (B17)
+    # Keyword arguments of apply() that the creation strategy provides when it can (R1), for example
+    # "topology" or "mols". The names each strategy provides are its BaseSystem.inputs providers.
+    inputs: Tuple[str, ...] = ()
+
+    LAMBDA_PARAMETER: Optional[str] = None  # base name of the global parameter holding lambda (R3)
+
+    @classmethod
+    def lambda_parameter_for(cls, group: str) -> Optional[str]:
+        """Global parameter holding the lambda of ``group``: the base name, suffixed for named groups."""
+        if cls.LAMBDA_PARAMETER is None:
+            return None
+        return cls.LAMBDA_PARAMETER if group in ("", "default") else f"{cls.LAMBDA_PARAMETER}_{group}"
+
+    @property
+    def lambda_parameter(self) -> Optional[str]:
+        """
+        Global parameter that holds this modification's lambda in the modified System, or None (R3).
+
+        With a parameter, another lambda value only needs ``Context.setParameter``; without one,
+        the lambda is built into the System.
+        """
+        return self.lambda_parameter_for(self.alchemical_group)
+
     # Subclasses may assign lists; __init_subclass__ turns them into tuples
     pre_dependencies: Sequence[str] = ()
     post_dependencies: Sequence[str] = ()

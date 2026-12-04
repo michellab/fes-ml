@@ -43,6 +43,7 @@ class EMLEPotentialModification(BaseModification):
 
     NAME = "EMLEPotential"
     phase = Phase.POTENTIALS
+    inputs = ("mols", "parm7", "mm_charges", "openmm_charges", "top_file", "crd_file")
 
     pre_dependencies = ["IntraMolecularNonBondedForces"]
     post_dependencies = ["IntraMolecularNonBondedExceptions"]
@@ -198,5 +199,11 @@ class EMLEPotentialModification(BaseModification):
                         force.setParticleParameters(i, 0, sigma, epsilon if not zero_lj else 0)
                     except _mm.OpenMMException:
                         logger.warning(f"Could not set charge and/or LJ parameters to 0 for atom {i}. Check if this is the expected behaviour.")
+                # Charges scaled through a global parameter (ChargeScaling, R3) are offsets: zero them too
+                qm_atoms = set(alchemical_atoms)
+                for offset in range(force.getNumParticleParameterOffsets()):
+                    parameter, index, _, sigma_scale, epsilon_scale = force.getParticleParameterOffset(offset)
+                    if index in qm_atoms:
+                        force.setParticleParameterOffset(offset, parameter, index, 0.0, sigma_scale, epsilon_scale)
 
         return system

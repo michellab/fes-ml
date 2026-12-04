@@ -3,7 +3,7 @@
 import logging
 from dataclasses import dataclass, field
 from importlib.metadata import entry_points
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple, Type
 
 import networkx as nx
 import openmm as _mm
@@ -53,11 +53,20 @@ class Alchemist:
     _DEFAULT_ALCHEMICAL_GROUP = ":" + ModificationName.DEFAULT_GROUP
 
     @staticmethod
-    def register_modification_factory(name: str, factory: BaseModificationFactory) -> Dict[str, BaseModificationFactory]:
-        """Register a new modification factory in the Alchemist class."""
-        Alchemist._modification_factories[name] = factory
+    def register_modification(name: str, modification: Any) -> Dict[str, BaseModificationFactory]:
+        """
+        Register a modification under ``name`` (the ``Name`` in ``Name:group``).
 
+        ``modification`` is a ``BaseModification`` subclass (preferred), or, as before, a
+        ``BaseModificationFactory`` instance or subclass.
+        """
+        Alchemist._modification_factories[name] = _as_factory(modification)
         return Alchemist._modification_factories
+
+    @staticmethod
+    def register_modification_factory(name: str, factory: Any) -> Dict[str, BaseModificationFactory]:
+        """Register a modification (kept for compatibility; see :meth:`register_modification`)."""
+        return Alchemist.register_modification(name, factory)
 
     def __init__(self) -> None:
         """Initialize the Alchemist object."""
@@ -91,7 +100,7 @@ class Alchemist:
         factory : BaseModificationFactory
             The factory to create the modification.
         """
-        self._modification_factories[name] = factory
+        self._modification_factories[name] = _as_factory(factory)
 
     def plot_graph(self):
         """Plot the graph of the alchemical modifications."""
@@ -439,6 +448,28 @@ class Alchemist:
         return system
 
 
-# Register any alchemical modifications defined by entry points.
+class _ClassFactory(BaseModificationFactory):
+    """Factory for a modification registered by its class."""
+
+    def __init__(self, cls: Type[BaseModification]) -> None:
+        self.cls = cls
+
+    def create_modification(self, *args: Any, **kwargs: Any) -> BaseModification:
+        """Create an instance of the registered class."""
+        return self.cls(*args, **kwargs)
+
+
+def _as_factory(modification: Any) -> BaseModificationFactory:
+    """A factory for a modification class, a factory class or a factory instance."""
+    if isinstance(modification, type) and issubclass(modification, BaseModification):
+        return _ClassFactory(modification)
+    if isinstance(modification, type) and issubclass(modification, BaseModificationFactory):
+        return modification()
+    if isinstance(modification, BaseModificationFactory):
+        return modification
+    raise TypeError(f"Cannot register {modification!r}: expected a BaseModification subclass or a BaseModificationFactory.")
+
+
+# Register any alchemical modifications defined by entry points (classes or factories).
 for modification in entry_points(group="alchemical.modifications"):
-    Alchemist.register_modification_factory(modification.name, modification.load()())
+    Alchemist.register_modification(modification.name, modification.load())

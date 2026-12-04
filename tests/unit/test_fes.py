@@ -198,3 +198,57 @@ def test_lambda_outside_unit_interval_warns(tmp_path, states, monkeypatch):
     monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: states[0])
     with pytest.warns(UserWarning, match="outside"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(lambda_schedule={"Toy": [1.2]}, alchemical_atoms=[0])
+
+
+def test_checkpoint_holds_plain_data(tmp_path, states):
+    """R4: checkpoints store arrays and counters, not the FES object or OpenMM objects."""
+    import pickle
+
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
+    fes.alchemical_states = states
+    fes._lambda_schedule, fes._alchemical_atoms = {"Toy": [0.0, 1.0]}, [0]
+    fes._positions = states[0].context.getState(getPositions=True).getPositions()
+    fes._pbc = states[0].context.getState().getPeriodicBoxVectors()
+    fes._iter, fes._U_kl = 3, [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    fes._save_state()
+
+    with open(fes.checkpoint_file, "rb") as handle:
+        data = pickle.load(handle)
+    assert data["format"] == 2 and data["iteration"] == 3 and data["u_kl"] == fes._U_kl
+    assert isinstance(data["positions_nm"], np.ndarray) and data["positions_nm"].shape == (len(fes._positions), 3)
+    assert isinstance(data["box_nm"], np.ndarray) and data["box_nm"].shape == (3, 3)
+    assert "alchemical_states" not in data
+
+    restored = FES(output_prefix=str(tmp_path / "fes"), restart=True)
+    np.testing.assert_allclose(restored._positions, data["positions_nm"])
+    assert restored._iter == 3 and restored._U_kl == fes._U_kl and restored._lambda_schedule == {"Toy": [0.0, 1.0]}
+
+
+def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
+    """Checkpoints written before R4 pickled FES.__dict__ (attribute names); they must still restart."""
+    import pickle
+
+    import openmm.unit as unit
+
+    positions = states[0].context.getState(getPositions=True).getPositions()
+    legacy = {
+        "output_prefix": str(tmp_path / "fes"),
+        "checkpoint_frequency": 5,
+        "_iter": 2,
+        "_alc_id": 1,
+        "_pos": positions,  # name before B30
+        "_pbc": states[0].context.getState().getPeriodicBoxVectors(),
+        "_U_kl": [[1.0, 2.0], [3.0, 4.0]],
+        "_U_kln": [[[0.0], [0.0]]],
+        "_lambda_schedule": {"Toy": [0.0, 1.0]},
+        "_alchemical_atoms": [0],
+        "_create_alchemical_states_args": (),
+        "_create_alchemical_states_kwargs": {},
+    }
+    with open(tmp_path / "fes.pickle", "wb") as handle:
+        pickle.dump(legacy, handle)
+
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=True)
+    assert (fes._iter, fes._alc_id, fes.checkpoint_frequency, fes._strategy_name) == (2, 1, 5, "sire")
+    assert fes._U_kl == legacy["_U_kl"] and fes._U_kln == legacy["_U_kln"]
+    np.testing.assert_allclose(fes._positions, np.array(positions.value_in_unit(unit.nanometer)))

@@ -6,6 +6,19 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- **λ is an OpenMM global parameter** for LJSoftCore (`lambda_sterics`) and ChargeTransfer
+  (`lambda_charge_transfer`), and for ChargeScaling (`lambda_electrostatics`, via NonbondedForce
+  parameter offsets) with `modifications_kwargs={"ChargeScaling": {"use_global_parameter": True}}`;
+  names are suffixed `_<group>` for named groups. A state's Context can move to another λ with
+  `context.setParameter(...)`; `modification.lambda_parameter` gives the name. Energies unchanged.
+- **Checkpoints store plain data** (counters, reduced potentials, positions and box in nm, the
+  arguments that created the states) instead of pickling the `FES` object. Checkpoints written by
+  earlier versions are still read.
+- **Modifications can be registered by class**: `Alchemist.register_modification(name, cls)`, and
+  entry points may point to the class. Factories still work.
+- **Modifications declare the inputs they need** (`inputs = ("topology",)`, ...), and the creation
+  strategies provide them by name. A new modification that needs, for example, the topology no
+  longer requires changes to the strategies.
 - **Importing fes-ml no longer configures logging** or prints the banner. Call
   `fes_ml.config_logger()` in scripts to print progress messages; it no longer hides other
   packages' messages unless `FES_ML_FILTER_LOGGERS=1`.
@@ -47,6 +60,13 @@ All notable changes to fes-ml are listed here.
 - `pre_dependencies`, `post_dependencies` and `excludes` are tuples; `add_pre_dependency` and
   related methods no longer change other classes (B26).
 - `Alchemist.add_modification_to_graph` was removed; use `create_alchemical_graph`.
+
+### Added
+
+- **Documentation site** (MkDocs, `docs/`, `pip install -e ".[docs]"`; `mkdocs serve`) with a user
+  guide and an API reference generated from the docstrings, and `CONTRIBUTING.md`. The README is
+  now short. Its examples `fes.minimize(1000)` (which set the tolerance, not the iterations) and
+  `run_single_state(1000, 1000, 6)` (which passed 6 as a state) are corrected.
 
 ### Fixed
 

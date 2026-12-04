@@ -502,3 +502,25 @@ def test_extra_positional_arguments_are_rejected(make_mod):
     alchemist.create_alchemical_graph({"A": 0.5})
     with pytest.raises(TypeError, match="keyword arguments"):
         alchemist.apply_modifications(object(), [0], {}, "extra")
+
+
+def test_registering_a_class_factory_class_or_instance(registry):
+    """R5: the registry takes a modification class directly; factories still work."""
+
+    class Direct(BaseModification):
+        NAME = "Direct"
+
+        def apply(self, system, *args, **kwargs):
+            return system
+
+    class DirectFactory(BaseModificationFactory):
+        def create_modification(self, *args, **kwargs):
+            return Direct(*args, **kwargs)
+
+    for name, registered in (("ByClass", Direct), ("ByFactoryClass", DirectFactory), ("ByFactory", DirectFactory())):
+        Alchemist.register_modification(name, registered)
+        alchemist = Alchemist()
+        alchemist.create_alchemical_graph({f"{name}:g": 0.5})
+        assert isinstance(alchemist.graph.nodes[f"{name}:g"]["modification"], Direct)
+    with pytest.raises(TypeError, match="Cannot register"):
+        Alchemist.register_modification("Bad", object())

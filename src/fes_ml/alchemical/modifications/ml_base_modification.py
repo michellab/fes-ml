@@ -1,7 +1,7 @@
 """Module that contains the MLModificationBase from which ML modifications can inherit."""
 
 from copy import deepcopy as _deepcopy
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -26,6 +26,8 @@ class MLBaseModification:
     @staticmethod
     def _is_default_group(group: str) -> bool:
         return group in ("", "default")
+
+    LAMBDA_PARAMETER: Optional[str] = "lambda_interpolate"
 
     @property
     def lambda_parameter_name(self) -> str:

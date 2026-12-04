@@ -37,11 +37,14 @@ class MLPotentialModification(MLBaseModification, BaseModification):
 
     NAME = "MLPotential"
     phase = Phase.POTENTIALS
+    inputs = ("topology",)
     pre_dependencies: List[str] = [IntraMolecularNonBondedForcesModification.NAME]
     post_dependencies: List[str] = [
         IntraMolecularBondedRemovalModification.NAME,
         IntraMolecularNonBondedExceptionsModification.NAME,
     ]
+
+    LAMBDA_PARAMETER = None  # adds the ML forces; no lambda of its own
 
     def apply(
         self,

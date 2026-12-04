@@ -79,11 +79,11 @@ def _box_vectors():
     return (mm.Vec3(BOX, 0, 0), mm.Vec3(0, BOX, 0), mm.Vec3(0, 0, BOX)) * unit.nanometer
 
 
-def _apply(system: mm.System, schedule) -> mm.System:
+def _apply(system: mm.System, schedule, kwargs=None) -> mm.System:
     system = oracle.copy_system(system)
     alchemist = Alchemist()
     alchemist.create_alchemical_graph(schedule)
-    alchemist.apply_modifications(system, LIGAND, {})
+    alchemist.apply_modifications(system, LIGAND, kwargs or {})
     return system
 
 
@@ -272,13 +272,13 @@ GROUP_GRID = [
 ]
 
 
-def _apply_groups(base, names, lambdas):
+def _apply_groups(base, names, lambdas, kwargs=None):
     """Decouple LIGAND as group names[0] and ION as group names[1], through the real Alchemist."""
     (lig, ion), (q_l, lj_l, q_i, lj_i) = names, lambdas
     schedule = {f"ChargeScaling:{lig}": q_l, f"LJSoftCore:{lig}": lj_l, f"ChargeScaling:{ion}": q_i, f"LJSoftCore:{ion}": lj_i}
     alchemist = Alchemist()
     alchemist.create_alchemical_graph(schedule, alchemical_groups={lig: LIGAND, ion: ION})
-    return alchemist.apply_modifications(oracle.copy_system(base), LIGAND + ION, {})
+    return alchemist.apply_modifications(oracle.copy_system(base), LIGAND + ION, kwargs or {})
 
 
 def _group_reference(base, lambdas, platform, periodic):
@@ -318,3 +318,45 @@ def test_two_groups_pme(reference_platform, lambdas, switching, dispersion):
 def test_two_groups_run_on_cpu_platform():
     modified = _apply_groups(_toy_system(periodic=True), ("ligand", "ion"), (0.5, 0.5, 0.5, 0.5))
     mm.Context(modified, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("CPU"))
+
+
+# --------------------------------------------------------------------------- #
+# Lambda as global parameters (R3): one System, other lambdas by setParameter
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("built_at", [(1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0), (0.5, 0.7, 0.3, 0.4)])
+@pytest.mark.parametrize(("periodic", "switching", "dispersion"), [(False, False, False), (True, False, False), (True, True, True)])
+def test_changing_lambda_parameters_matches_reference(reference_platform, built_at, periodic, switching, dispersion):
+    """A System built at one set of lambdas gives the reference energy at any other, by Context.setParameter."""
+    base = _toy_system(periodic=periodic, switching=switching, dispersion=dispersion)
+    as_parameter = {"use_global_parameter": True}
+    system = _apply_groups(base, ("ligand", "ion"), built_at, {"ChargeScaling:ligand": as_parameter, "ChargeScaling:ion": as_parameter})
+    context = mm.Context(system, mm.VerletIntegrator(0.001), reference_platform)
+    context.setPositions(_positions())
+    if periodic:
+        context.setPeriodicBoxVectors(*_box_vectors())
+    names = ("lambda_electrostatics_ligand", "lambda_sterics_ligand", "lambda_electrostatics_ion", "lambda_sterics_ion")
+
+    for lambdas in GROUP_GRID:
+        for name, value in zip(names, lambdas):
+            context.setParameter(name, value)
+        energy = context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
+        assert energy == pytest.approx(_group_reference(base, lambdas, reference_platform, periodic), rel=1e-6, abs=1e-4), lambdas
+
+
+def test_default_group_parameter_names(reference_platform):
+    system = _apply(_toy_system(periodic=False), _schedule(0.3, 0.6), {"ChargeScaling": {"use_global_parameter": True}})
+    context = mm.Context(system, mm.VerletIntegrator(0.001), reference_platform)
+    assert context.getParameter("lambda_electrostatics") == pytest.approx(0.3)
+    assert context.getParameter("lambda_sterics") == pytest.approx(0.6)
+
+
+def test_charge_scaling_builds_lambda_in_by_default(reference_platform):
+    """Without use_global_parameter the charges are scaled in place (as before R3) and there is no parameter."""
+    system = _apply(_toy_system(periodic=False), _schedule(0.3, None))
+    force = next(f for f in system.getForces() if isinstance(f, mm.NonbondedForce))
+    assert force.getNumParticleParameterOffsets() == 0 and force.getNumGlobalParameters() == 0
+    base_system = _toy_system(periodic=False)  # keep a reference: the force belongs to it
+    base = next(f for f in base_system.getForces() if isinstance(f, mm.NonbondedForce))
+    for index in LIGAND:
+        charge = force.getParticleParameters(index)[0].value_in_unit(unit.elementary_charge)
+        assert charge == pytest.approx(0.3 * base.getParticleParameters(index)[0].value_in_unit(unit.elementary_charge))
