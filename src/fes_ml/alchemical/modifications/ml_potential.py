@@ -1,4 +1,4 @@
-"""Module for the MLPotentialModification class and its factory."""
+"""Module for the MLPotentialModification class."""
 
 import logging
 from typing import Any, List, Optional
@@ -6,8 +6,7 @@ from typing import Any, List, Optional
 import openmm as _mm
 import openmm.app as _app
 
-from ..._optional import require
-from .base_modification import AlchemicalContext, BaseModification, BaseModificationFactory, Phase
+from .base_modification import AlchemicalContext, BaseModification, Phase
 from .intramolecular import (
     IntraMolecularBondedRemovalModification,
     IntraMolecularNonBondedExceptionsModification,
@@ -20,7 +19,6 @@ logger = logging.getLogger(__name__)
 
 # TorchANI models that fes-ml runs itself, as a torch force. openmm-ml 1.6 to 1.8 runs them as a
 # PythonForce that gives a tenth of the true forces (openmm/openmm-ml#177).
-TORCH_ANI_MODELS = ("ani2x", "ani1ccx")
 # MACE models that fes-ml runs itself, with emle-engine, if it is installed
 MACE_OFF_MODELS = ("mace-off23-small", "mace-off23-medium", "mace-off23-large")
 
@@ -70,21 +68,6 @@ def kwargs_without_lambda(kwargs: dict) -> dict:
     return {key: value for key, value in kwargs.items() if key != "lambda_value"}
 
 
-class MLPotentialModificationFactory(BaseModificationFactory):
-    """Factory for creating MLModifaction instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of MLPotentialModification.
-
-        Returns
-        -------
-        MLPotentialModification
-            The modification to be applied.
-        """
-        return MLPotentialModification(*args, **kwargs)
-
-
 class MLPotentialModification(MLBaseModification, BaseModification):
     """Class to add a ML potential to the System."""
 
@@ -131,7 +114,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         kwargs : dict
             For ANI-2x and ANI-1ccx, which fes-ml runs itself: ``device`` (default CUDA if
             available), ``modelIndex`` (one model of the ensemble), ``torch_force`` ("auto",
-            "torchscript", "python" or "compile"), ``cuda_graph`` (default True), ``fused_ops``
+            "torchscript" or "compile"), ``cuda_graph`` (default True), ``fused_ops``
             (emle-engine's fused CUDA operators; default: if they load) and ``precision`` ("single"
             or "double", for MACE). ANI-2x runs with emle-engine's
             implementation if emle-engine is installed, which a CUDA graph can capture; otherwise
@@ -183,9 +166,10 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         options: dict,
     ) -> None:
         """Add the ML potential as a torch force, named like openmm-ml's (``TorchForce``)."""
-        torch = require("MLPotential", "torch")
-        from . import _ml_torch
-        from ._torch_force import TORCH_FORCE_GROUP, make_torch_force
+        import torch
+
+        from ..._torch import models
+        from ..._torch.force import TORCH_FORCE_GROUP, fused_ops_available, make_torch_force
         from .ml_interpolation import MLInterpolationModification
 
         device = torch.device(options.get("device") or ("cuda" if torch.cuda.is_available() else "cpu"))
@@ -196,8 +180,6 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         if implementation == "emle":
             import emle.models
 
-            from ._torch_force import fused_ops_available
-
             fused = options.get("fused_ops")
             fused = fused_ops_available(device) if fused is None else fused
             features = {"use_fused_ops": fused, "dense_aev": not fused}
@@ -207,14 +189,15 @@ class MLPotentialModification(MLBaseModification, BaseModification):
                 # As openmm-ml: the precision of the model (double for MACE-OFF23), unless given
                 dtype = torch.float32 if options.get("precision") == "single" else torch.float64
                 model = emle.models.MACEEMLE(mace_model=name, dense_graph=True, device=device, dtype=dtype, **features)
-            energy = _ml_torch.EMLEVacuumEnergy(model, atomic_numbers)
+            energy = models.EMLEVacuumEnergy(model, atomic_numbers)
             cuda_graph = options.get("cuda_graph", True)
         else:
-            torchani = require("MLPotential", "torchani")
+            import torchani
+
             model = (torchani.models.ANI2x if name == "ani2x" else torchani.models.ANI1ccx)(periodic_table_index=True)
             if model_index is not None:
                 model = model[model_index]
-            energy = _ml_torch.TorchANIEnergy(model, atomic_numbers)
+            energy = models.TorchANIEnergy(model, atomic_numbers)
             cuda_graph = False  # TorchANI does not run in a CUDA graph
 
         group = self.alchemical_group or "default"
@@ -226,9 +209,9 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             assert context is not None
             interpolation = context.of_kind("MLInterpolation")[group]
             parameters = [(str(MLInterpolationModification.lambda_parameter_for(group)), float(interpolation.lambda_value or 0.0))]
-            wrapper = _ml_torch.PeriodicScaled if periodic else _ml_torch.VacuumScaled
+            wrapper = models.PeriodicScaled if periodic else models.VacuumScaled
         else:
-            wrapper = _ml_torch.Periodic if periodic else _ml_torch.Vacuum
+            wrapper = models.Periodic if periodic else models.Vacuum
         module = wrapper(energy, list(alchemical_atoms)).to(device)
         force = make_torch_force(module, periodic, parameters, options.get("torch_force", "auto"), cuda_graph)
         force.setForceGroup(TORCH_FORCE_GROUP if forceGroup is None else forceGroup)

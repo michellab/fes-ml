@@ -18,7 +18,7 @@ dependencies:
   - coloredlogs
   # Sire strategy
   - sire
-  # OpenFF strategy, CustomLJ, ChargeTransfer
+  # OpenFF strategy, CustomLJ
   - openff-toolkit
   - openff-interchange
   - ambertools

@@ -1,5 +1,6 @@
 """
-OpenMM on the device's primary CUDA context, shared with PyTorch (fes_ml.share_cuda_context).
+OpenMM on the device's primary CUDA context, shared with PyTorch (fes_ml.share_cuda_context), and
+fes-ml's kernel for PythonTorchForce, which then replays the CUDA graph from C++.
 
 The reference is the same EMLE force in a process where OpenMM keeps its own context. Each run is a
 subprocess, because sharing the context cannot be undone, and the process must also exit cleanly.
@@ -50,3 +51,6 @@ def test_shared_context_gives_the_same_energies_and_forces():
     for backend in ("torchscript", "compile"):
         assert shared[backend][0] == pytest.approx(own[backend][0], abs=NOISE)
         assert np.allclose(shared[backend][1], own[backend][1], atol=0.05)
+    # With a shared context, fes-ml's kernel replays the graph without calling Python
+    assert own["compile"][2] == 20
+    assert shared["compile"][2] == 0

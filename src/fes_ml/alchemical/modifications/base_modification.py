@@ -251,33 +251,6 @@ class BaseModification(ABC):
         """
         return [force for force in system.getForces() if force.getName().endswith(f":{group}")]
 
-    @staticmethod
-    def find_force_by_name(system: _mm.System, force_name: str) -> _mm.Force:
-        """
-        Find a force in the system by its full name.
-
-        Parameters
-        ----------
-        system : openmm.System
-            The OpenMM system to search.
-        force_name : str
-            The name of the force to find.
-
-        Returns
-        -------
-        openmm.Force
-            The force with the specified name.
-
-        Raises
-        ------
-        ValueError
-            If no force with the specified name is found.
-        """
-        for force in system.getForces():
-            if force.getName() == force_name:
-                return force
-        raise ValueError(f"Force with name '{force_name}' not found in system.")
-
     @property
     def alchemical_group(self) -> str:
         """

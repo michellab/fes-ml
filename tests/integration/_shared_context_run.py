@@ -12,7 +12,8 @@ import numpy as np
 import openmm as mm
 import openmm.unit as unit
 
-from fes_ml import _cuda_context, share_cuda_context
+from fes_ml import share_cuda_context
+from fes_ml._torch import cuda as _cuda_context
 
 shared = sys.argv[1] == "shared"
 if shared:
@@ -20,7 +21,19 @@ if shared:
 
 import torch  # noqa: E402
 
+from fes_ml._torch import force as _torch_force  # noqa: E402
 from fes_ml.alchemical.modifications.emle_potential import EMLEPotentialModification  # noqa: E402
+
+calls = {"n": 0}
+_call = _torch_force.PythonComputation.__call__
+
+
+def _counted(self, state, positions):
+    calls["n"] += 1
+    return _call(self, state, positions)
+
+
+_torch_force.PythonComputation.__call__ = _counted
 from tests.unit.test_emle_force import ML, POSITIONS_NM, _system  # noqa: E402
 
 
@@ -30,12 +43,15 @@ def run(torch_force):
     context = mm.Context(system, mm.VerletIntegrator(0.0005), mm.Platform.getPlatformByName("CUDA"), {"Precision": "mixed"})
     context.setPositions(POSITIONS_NM * unit.nanometer)
     context.getIntegrator().step(5)  # past the warmup, into the CUDA graph
+    before = calls["n"]
+    context.getIntegrator().step(20)
+    python_calls = calls["n"] - before
     context.setPositions(POSITIONS_NM * unit.nanometer)
     state = context.getState(getEnergy=True, getForces=True)
     energy = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
     forces = state.getForces(asNumpy=True).value_in_unit(unit.kilojoule_per_mole / unit.nanometer)
     del context  # destroyed: the next Context must still work
-    return energy, np.asarray(forces).tolist()
+    return energy, np.asarray(forces).tolist(), python_calls
 
 
 results = {name: run(name) for name in ("torchscript", "compile")}

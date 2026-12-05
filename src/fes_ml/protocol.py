@@ -20,8 +20,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import openmm as _mm
 import openmm.unit as _unit
 
-from ._optional import require
-
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
@@ -148,7 +146,8 @@ class Protocol:
         return list(range(self.n_windows)) if selected == "all" else list(selected)
 
     def to_yaml(self) -> str:
-        yaml = require("Protocol files", "yaml")
+        import yaml
+
         return str(yaml.safe_dump(self.data, sort_keys=False, default_flow_style=None, width=110))
 
     # ----------------------------------------------------------------------------------------
@@ -205,7 +204,8 @@ class Protocol:
         }
 
     def _openff_kwargs(self) -> Dict[str, Any]:
-        offunit = require("The OpenFF strategy", "openff.units").unit
+        from openff.units import unit as offunit
+
         system, dynamics = self.data["system"], self.data["dynamics"]
         nonbonded = dynamics["nonbonded"]
         kwargs: Dict[str, Any] = {
@@ -481,7 +481,8 @@ def _check_int(value: Any, where: str, problems: List[str], minimum: int) -> Non
 
 def load(path: str) -> Protocol:
     """Read and check a protocol file."""
-    yaml = require("Protocol files", "yaml")
+    import yaml
+
     with open(path) as handle:
         try:
             data = yaml.safe_load(handle)

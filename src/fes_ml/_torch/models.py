@@ -1,0 +1,309 @@
+"""
+Torch modules of the forces that fes-ml runs itself: ML potentials and the EMLE embedding.
+
+Each module takes the positions of all atoms in nm from OpenMM, then the box vectors in nm if the
+System is periodic, then one tensor per lambda, and returns the energy in kJ/mol on the device of
+the positions. OpenMM's minimiser can evaluate the System on the CPU, so the models run on their
+own device. The ``forward`` methods differ only in their arguments, which TorchScript needs fixed;
+each subclass is one signature. They are in their own module, which imports torch, so that fes-ml
+imports torch only for them.
+"""
+
+from typing import List, Optional
+
+import torch
+
+HARTREE_TO_KJ_MOL = 2625.4996394798254
+
+
+def whole(xyz: torch.Tensor, cell: torch.Tensor) -> torch.Tensor:
+    """
+    Put the atoms next to the first atom, by the minimum image: the ML region made whole.
+
+    OpenMM's reduced box vectors are lower triangular, so the images are removed along c, then b,
+    then a, with no matrix inverse (which a CUDA graph cannot capture).
+
+    Parameters
+    ----------
+    xyz : torch.Tensor
+        Positions, shape (N, 3).
+    cell : torch.Tensor
+        Box vectors as rows, shape (3, 3), in the units of ``xyz``.
+
+    Returns
+    -------
+    torch.Tensor
+        The positions, made whole.
+    """
+    delta = xyz - xyz[0]
+    delta = delta - torch.outer(torch.round(delta[:, 2] / cell[2, 2]), cell[2])
+    delta = delta - torch.outer(torch.round(delta[:, 1] / cell[1, 1]), cell[1])
+    delta = delta - torch.outer(torch.round(delta[:, 0] / cell[0, 0]), cell[0])
+    return xyz[0] + delta
+
+
+def _angstrom(nm: torch.Tensor, device: torch.device) -> torch.Tensor:
+    """Convert positions or box vectors in nm to Angstrom, as float32 on ``device``."""
+    return nm.to(device=device, dtype=torch.float32) * 10.0
+
+
+# ML potentials: the in vacuo energy of the ML atoms, from their positions in Angstrom
+
+
+class TorchANIEnergy(torch.nn.Module):
+    """
+    A TorchANI model. TorchANI does not run in a CUDA graph.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The TorchANI model.
+    atomic_numbers : list of int
+        The atomic numbers of the ML atoms.
+    """
+
+    species: torch.Tensor
+
+    def __init__(self, model: torch.nn.Module, atomic_numbers: List[int]) -> None:
+        super().__init__()
+        self.model = model
+        self.register_buffer("species", torch.tensor([atomic_numbers], dtype=torch.long))
+        self.hartree_to_kj_mol = HARTREE_TO_KJ_MOL
+
+    def forward(self, xyz: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol of the ML atoms at ``xyz`` (Angstrom)."""
+        energy = self.model((self.species, xyz.unsqueeze(0))).energies.sum()
+        result: torch.Tensor = energy.to(torch.float64) * self.hartree_to_kj_mol
+        return result
+
+
+class EMLEVacuumEnergy(torch.nn.Module):
+    """
+    The in vacuo energy of an emle-engine combined model (ANI2xEMLE or MACEEMLE), with no MM atoms.
+
+    With no MM atoms, the model computes only the in vacuo energy, which a CUDA graph can capture
+    (with ``dense_aev`` and, for MACE, ``dense_graph``).
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The emle-engine model.
+    atomic_numbers : list of int
+        The atomic numbers of the ML atoms.
+    """
+
+    atomic_numbers: torch.Tensor
+    no_charges: torch.Tensor
+    no_positions: torch.Tensor
+
+    def __init__(self, model: torch.nn.Module, atomic_numbers: List[int]) -> None:
+        super().__init__()
+        self.model = model
+        self.register_buffer("atomic_numbers", torch.tensor(atomic_numbers, dtype=torch.long))
+        self.register_buffer("no_charges", torch.zeros(0, dtype=torch.float32))
+        self.register_buffer("no_positions", torch.zeros((0, 3), dtype=torch.float32))
+        self.hartree_to_kj_mol = HARTREE_TO_KJ_MOL
+
+    def forward(self, xyz: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol of the ML atoms at ``xyz`` (Angstrom)."""
+        energy = self.model(self.atomic_numbers, self.no_charges, xyz, self.no_positions)[0].sum()
+        result: torch.Tensor = energy.to(torch.float64) * self.hartree_to_kj_mol
+        return result
+
+
+class _MLForce(torch.nn.Module):
+    """
+    An ML energy module as an OpenMM force: takes the ML atoms from all of OpenMM's positions.
+
+    Parameters
+    ----------
+    energy : torch.nn.Module
+        The energy module (:class:`TorchANIEnergy` or :class:`EMLEVacuumEnergy`).
+    ml : list of int
+        The indices of the ML atoms.
+    """
+
+    ml: torch.Tensor
+
+    def __init__(self, energy: torch.nn.Module, ml: List[int]) -> None:
+        super().__init__()
+        self.energy = energy
+        self.register_buffer("ml", torch.tensor(ml, dtype=torch.long))
+
+    def ml_energy(self, positions: torch.Tensor, boxvectors: Optional[torch.Tensor]) -> torch.Tensor:
+        """Return the energy in kJ/mol, on the model's device, of the ML atoms."""
+        xyz = _angstrom(positions, self.ml.device)[self.ml]
+        if boxvectors is not None:
+            xyz = whole(xyz, _angstrom(boxvectors, self.ml.device))
+        result: torch.Tensor = self.energy(xyz)
+        return result
+
+    def scaled(self, energy: torch.Tensor, lam: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
+        """Return ``lam * energy`` on the device of the positions."""
+        return (energy * lam.to(device=self.ml.device, dtype=torch.float64)).to(positions.device)
+
+
+class Periodic(_MLForce):
+    """The energy of the ML atoms in a periodic System."""
+
+    def forward(self, positions: torch.Tensor, boxvectors: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol."""
+        return self.ml_energy(positions, boxvectors).to(positions.device)
+
+
+class PeriodicScaled(_MLForce):
+    """The energy of the ML atoms in a periodic System, times lambda."""
+
+    def forward(self, positions: torch.Tensor, boxvectors: torch.Tensor, lam: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol."""
+        return self.scaled(self.ml_energy(positions, boxvectors), lam, positions)
+
+
+class Vacuum(_MLForce):
+    """The energy of the ML atoms in a non-periodic System."""
+
+    def forward(self, positions: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol."""
+        return self.ml_energy(positions, None).to(positions.device)
+
+
+class VacuumScaled(_MLForce):
+    """The energy of the ML atoms in a non-periodic System, times lambda."""
+
+    def forward(self, positions: torch.Tensor, lam: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol."""
+        return self.scaled(self.ml_energy(positions, None), lam, positions)
+
+
+# EMLE (see fes_ml.alchemical.modifications.emle_potential)
+
+
+class _Embedding(torch.nn.Module):
+    """
+    The EMLE energy in kJ/mol.
+
+    For EMLE alone, the energy is ``lambda_emb * E_EMLE``. For a combined model (ANI2xEMLE or
+    MACEEMLE), which also gives the in vacuo energy of the ML atoms, it is
+    ``lambda_vac * E_vac + lambda_emb * E_EMLE``. The forward methods of the subclasses take one
+    lambda (``lambda_vac`` is then the same lambda, or 1) or two.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The emle-engine model.
+    ml : list of int
+        The indices of the ML atoms.
+    n_atoms : int
+        The number of atoms in the System.
+    atomic_numbers : list of int
+        The atomic numbers of the ML atoms.
+    charges : list of float
+        The charges of all atoms, in e; those of the MM atoms are used.
+    qm_charge : int
+        The total charge of the ML region.
+    cutoff_mode : bool
+        Embed within a cutoff, with a switching function, rather than with all MM atoms.
+    with_vacuum : bool, optional, default=False
+        Whether the model also gives the in vacuo energy (combined models).
+    vacuum_uses_lambda : bool, optional, default=False
+        Whether one lambda scales the in vacuo energy too.
+    """
+
+    ml: torch.Tensor
+    mm: torch.Tensor
+    atomic_numbers: torch.Tensor
+    charges_mm: torch.Tensor
+
+    def __init__(
+        self,
+        model: torch.nn.Module,
+        ml: List[int],
+        n_atoms: int,
+        atomic_numbers: List[int],
+        charges: List[float],
+        qm_charge: int,
+        cutoff_mode: bool,
+        with_vacuum: bool = False,
+        vacuum_uses_lambda: bool = False,
+    ) -> None:
+        super().__init__()
+        is_mm = torch.ones(n_atoms, dtype=torch.bool)
+        is_mm[torch.tensor(ml, dtype=torch.long)] = False
+        self.model = model
+        self.register_buffer("ml", torch.tensor(ml, dtype=torch.long))
+        self.register_buffer("mm", torch.arange(n_atoms, dtype=torch.long)[is_mm])
+        self.register_buffer("atomic_numbers", torch.tensor(atomic_numbers, dtype=torch.long))
+        self.register_buffer("charges_mm", torch.tensor(charges, dtype=torch.float32)[is_mm])
+        self.qm_charge = int(qm_charge)
+        self.cutoff_mode = cutoff_mode
+        self.with_vacuum = with_vacuum
+        self.vacuum_uses_lambda = vacuum_uses_lambda
+        self.hartree_to_kj_mol = HARTREE_TO_KJ_MOL
+
+    def energy(
+        self, positions: torch.Tensor, cell: Optional[torch.Tensor], lambda_vac: Optional[torch.Tensor], lambda_emb: torch.Tensor
+    ) -> torch.Tensor:
+        """Return the energy in kJ/mol, on the device of the positions (nm)."""
+        device = self.ml.device
+        xyz = _angstrom(positions, device)
+        if cell is not None:
+            cell = _angstrom(cell, device)
+        energies = self.model(
+            self.atomic_numbers,
+            self.charges_mm,
+            xyz[self.ml],
+            xyz[self.mm],
+            cell=cell,
+            qm_charge=self.qm_charge,
+            preprocess=self.cutoff_mode and cell is not None,
+            use_switching_function=self.cutoff_mode,
+        )
+        lambda_emb = lambda_emb.to(device=device, dtype=torch.float32)
+        if self.with_vacuum:
+            energy = lambda_emb * (energies[1] + energies[2])
+            if lambda_vac is None:
+                energy = energy + energies[0]
+            else:
+                energy = energy + lambda_vac.to(device=device, dtype=torch.float32) * energies[0]
+        else:
+            energy = lambda_emb * energies.sum()
+        result: torch.Tensor = (energy.to(torch.float64) * self.hartree_to_kj_mol).to(positions.device)
+        return result
+
+    def one_lambda(self, positions: torch.Tensor, cell: Optional[torch.Tensor], lam: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol with one lambda."""
+        if self.vacuum_uses_lambda:
+            return self.energy(positions, cell, lam, lam)
+        return self.energy(positions, cell, None, lam)
+
+
+class PeriodicEmbedding(_Embedding):
+    """EMLE in a periodic System, with one lambda."""
+
+    def forward(self, positions: torch.Tensor, boxvectors: torch.Tensor, lam: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol."""
+        return self.one_lambda(positions, boxvectors, lam)
+
+
+class VacuumEmbedding(_Embedding):
+    """EMLE in a non-periodic System, with one lambda."""
+
+    def forward(self, positions: torch.Tensor, lam: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol."""
+        return self.one_lambda(positions, None, lam)
+
+
+class PeriodicCombined(_Embedding):
+    """A combined model in a periodic System, with a lambda for each energy."""
+
+    def forward(self, positions: torch.Tensor, boxvectors: torch.Tensor, lambda_vac: torch.Tensor, lambda_emb: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol."""
+        return self.energy(positions, boxvectors, lambda_vac, lambda_emb)
+
+
+class VacuumCombined(_Embedding):
+    """A combined model in a non-periodic System, with a lambda for each energy."""
+
+    def forward(self, positions: torch.Tensor, lambda_vac: torch.Tensor, lambda_emb: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol."""
+        return self.energy(positions, None, lambda_vac, lambda_emb)

@@ -1,4 +1,4 @@
-"""Module for the LJSoftCoreModification class and its factory."""
+"""Module for the LJSoftCoreModification class."""
 
 import logging
 from typing import Dict, List, Optional, Union
@@ -6,25 +6,10 @@ from typing import Dict, List, Optional, Union
 import openmm as _mm
 import openmm.app as _app
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
+from .base_modification import BaseModification, Phase, copy_nonbonded_exclusions
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
-
-
-class LJSoftCoreModificationFactory(BaseModificationFactory):
-    """Factory for creating LJSoftCoreModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of LJSoftCoreModification.
-
-        Returns
-        -------
-        LJSoftCoreModification
-            Instance of the modification to be applied.
-        """
-        return LJSoftCoreModification(*args, **kwargs)
 
 
 class LJSoftCoreModification(BaseModification):

@@ -18,7 +18,10 @@ All notable changes to fes-ml are listed here.
   one force. `combine_ml=False` keeps the two forces apart.
 - Torch forces run as openmm-torch's `PythonTorchForce` with `torch.compile` (`torch_force=
   "compile"`) if openmm-torch has it (from GitHub), and as `TorchForce` (TorchScript, which
-  PyTorch deprecates) if not. `torch_force` picks one: `"torchscript"`, `"python"` or `"compile"`.
+  PyTorch deprecates) if not. `torch_force` picks one: `"torchscript"` or `"compile"`.
+- `fes_ml.share_cuda_context()` (or `FES_ML_SHARED_CUDA_CONTEXT=1`) makes OpenMM use PyTorch's CUDA
+  context (opt-in, Linux x86-64). `"compile"` forces then replay their CUDA graph from a CUDA
+  kernel of fes-ml, with no Python call at each step.
 - On CUDA, emle-engine's fused operators run the EMLE and ANI-2x models when they build
   (`fused_ops`).
 - `MLInterpolation` scales the MM terms between ML atoms with custom forces, and the ML force
@@ -52,6 +55,12 @@ All notable changes to fes-ml are listed here.
 
 - The strategy inputs `mols`, `parm7`, `mm_charges`, `openmm_charges`, `top_file` and `crd_file`,
   which only EMLE used, and the lambda "levers" of `AlchemicalState` and `SharedContext`.
+- Code nothing used: the factory class of each modification (entry points name the classes;
+  `BaseModificationFactory` can still be registered), `Alchemist.add_modification`,
+  `plot_graph`, `reset_alchemical_graph` and `remove_modification_from_graph`,
+  `BaseModification.find_force_by_name`, `ChargeTransferModification.get_is_donor_acceptor`, and
+  the `fes_ml._compat` package.
+- The `ChargeTransfer` modification.
 
 ## 0.4.0 (2026-12-04)
 

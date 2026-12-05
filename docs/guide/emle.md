@@ -52,14 +52,14 @@ their work. Without `MLInterpolation`, `E_vac` has weight 1. `combine_ml=False` 
 
 ## TorchForce or PythonTorchForce
 
-The force is a `torch.nn.Module`, which openmm-torch runs in one of three ways (`torch_force`):
+The force is a `torch.nn.Module`, which openmm-torch runs in one of two ways (`torch_force`):
 
 - `"torchscript"`: `TorchForce`, compiled with TorchScript and run from C++, with no Python at
   each step. PyTorch deprecates TorchScript.
-- `"python"`: `PythonTorchForce`, which calls the module from Python, replayed from a CUDA graph.
-- `"compile"`: `PythonTorchForce` with the module run through `torch.compile`, which fuses its
-  many small kernels. It is the fastest for the EMLE embedding. If the model fails to compile, it
-  runs without `torch.compile`, with a warning.
+- `"compile"`: `PythonTorchForce`, which calls the module from Python, run through
+  `torch.compile` (which fuses its many small kernels) and replayed from a CUDA graph. It is the
+  fastest for the EMLE embedding. If the model fails to compile, it runs without `torch.compile`,
+  with a warning.
 
 `PythonTorchForce` needs openmm-torch from GitHub; release 1.5.1 does not have it. `"auto"`
 uses `"compile"` if openmm-torch has `PythonTorchForce`, and `"torchscript"` if not.
@@ -67,6 +67,20 @@ uses `"compile"` if openmm-torch has `PythonTorchForce`, and `"torchscript"` if 
 On CUDA, emle-engine's fused operators (`fused_ops`) replace many small kernels with a few.
 They are compiled the first time they are used, which needs nvcc and `CUDA_HOME`. By default,
 fes-ml uses them if they load, and emle-engine's dense implementation if not.
+
+## Shared CUDA context
+
+OpenMM creates a CUDA context of its own, and PyTorch uses another, so each torch force switches
+between the two at each step, and the host waits for the GPU. `fes_ml.share_cuda_context()`, or
+`FES_ML_SHARED_CUDA_CONTEXT=1` in the environment, makes the OpenMM Contexts created afterwards
+use PyTorch's context (Linux x86-64 only). OpenMM has no option for this, so fes-ml changes, in
+the running process, which CUDA function OpenMM's CUDA plugin calls to create its context.
+
+With a shared context, `"compile"` forces also skip Python: once the module's CUDA graph is
+captured, a small CUDA kernel of fes-ml replays it at each step, in place of openmm-torch's,
+with no Python call and no wait on the host. The kernel is compiled the first time it is used,
+which needs nvcc and `CUDA_HOME`, as the fused operators do. If it cannot be built, the force
+calls Python at each step, with a warning.
 
 ## Energies across windows
 
@@ -94,7 +108,7 @@ their own, which is the default (group 1).
 | `fused_ops` | if they load | emle-engine's fused CUDA operators |
 | `dense_aev` | `not fused_ops` | emle-engine's dense features, which a CUDA graph can capture (cost grows with the cube of the number of ML atoms) |
 | `combine_ml` | `True` | compute the ML energy in the same force, with ANI2xEMLE or MACEEMLE |
-| `torch_force` | `"auto"` | `"torchscript"`, `"python"`, `"compile"` or `"auto"` |
+| `torch_force` | `"auto"` | `"torchscript"`, `"compile"` or `"auto"` |
 | `forceGroup` | `1` | force group of the EMLE force |
 
 `EMLEPotential` and `ChargeScaling` cannot both scale the charges of the same atoms.
@@ -120,8 +134,7 @@ same positions differ by up to about 4e-3 kJ/mol.
 ## Installation
 
 The `emle` extra installs emle-engine and openmm-torch. PME needs an emle-engine with
-`electrostatics="pme"`. `torch_force="python"` and `"compile"` need openmm-torch built from
-GitHub. `"compile"` also needs a C compiler and the CUDA runtime headers (`cuda-cudart-dev`), and
+`electrostatics="pme"`. `torch_force="compile"` needs openmm-torch built from GitHub. `"compile"` also needs a C compiler and the CUDA runtime headers (`cuda-cudart-dev`), and
 the fused operators need nvcc (`cuda-nvcc`), of the CUDA version of PyTorch.
 
 ## Changes from fes-ml 0.4

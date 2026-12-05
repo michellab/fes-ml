@@ -23,7 +23,7 @@ from ..unit.test_emle_force import ML, POSITIONS_NM, _system  # noqa: E402
 pytestmark = [pytest.mark.slow, pytest.mark.requires_emle]
 NOISE = 5e-3  # kJ/mol: float32 on CUDA
 _PYTHON_FORCE = pytest.mark.skipif(not hasattr(openmmtorch, "PythonTorchForce"), reason="needs PythonTorchForce")
-BACKENDS = ["torchscript", pytest.param("python", marks=_PYTHON_FORCE), pytest.param("compile", marks=_PYTHON_FORCE)]
+BACKENDS = ["torchscript", pytest.param("compile", marks=_PYTHON_FORCE)]
 
 
 @pytest.fixture(autouse=True)
@@ -92,7 +92,7 @@ def test_forces_and_energy_after_an_energy_only_read(torch_force):
 
 
 def _fused_available():
-    from fes_ml.alchemical.modifications._torch_force import fused_ops_available
+    from fes_ml._torch.force import fused_ops_available
 
     return fused_ops_available(torch.device("cuda"))
 

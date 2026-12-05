@@ -12,7 +12,7 @@ import subprocess
 import openmm
 import pytest
 
-from fes_ml import _cuda_context
+from fes_ml._torch import cuda as _cuda_context
 
 NAMES = ("cuCtxCreate_v2", "cuCtxDestroy_v2")
 

@@ -26,12 +26,10 @@ import numpy as np
 import openmm as _mm
 import openmm.unit as _unit
 
-from ..._optional import require
-from .base_modification import AlchemicalContext, BaseModification, BaseModificationFactory, Phase
+from .base_modification import AlchemicalContext, BaseModification, Phase
 
 logger = logging.getLogger(__name__)
 
-HARTREE_TO_KJ_MOL = 2625.4996394798254
 
 # Options of the Sire EMLE path that the EMLE force does not use
 _REMOVED_OPTIONS = {
@@ -73,13 +71,6 @@ def combined_model(context: Optional[AlchemicalContext], group: str) -> Optional
     ):
         return None
     return str(name)
-
-
-class EMLEPotentialModificationFactory(BaseModificationFactory):
-    """Factory for creating EMLEPotentialModification instances."""
-
-    def create_modification(self, *args: Any, **kwargs: Any) -> BaseModification:
-        return EMLEPotentialModification(*args, **kwargs)
 
 
 class EMLEPotentialModification(BaseModification):
@@ -182,17 +173,20 @@ class EMLEPotentialModification(BaseModification):
             With an MLPotential of ANI-2x or MACE-OFF23 in the group, compute the ML energy in the
             same force, with one combined model. False keeps the two forces apart.
         torch_force : str, optional, default="auto"
-            How OpenMM runs the model: "torchscript" (openmm-torch's ``TorchForce``), "python"
-            (``PythonTorchForce``, from openmm-torch on GitHub), "compile" (``PythonTorchForce``
-            with ``torch.compile``, the fastest) or "auto" ("compile" if openmm-torch has
+            How OpenMM runs the model: "torchscript" (openmm-torch's ``TorchForce``), "compile"
+            (``PythonTorchForce``, from openmm-torch on GitHub, with ``torch.compile``, the
+            fastest) or "auto" ("compile" if openmm-torch has
             ``PythonTorchForce``, else "torchscript").
         forceGroup : int, optional
             The force group of the EMLE force. None puts it in group 1, with the other torch forces
             of fes-ml, so that windows that share a Context can reuse its energy.
         """
-        torch = require("EMLEPotential", "torch")
-        emle_models = require("EMLEPotential", "emle.models")
-        require("EMLEPotential", "openmmtorch")
+        import emle.models as emle_models
+        import torch
+
+        from ..._torch import models
+        from ..._torch.force import TORCH_FORCE_GROUP, fused_ops_available, make_torch_force
+
         self._check_options(kwargs)
         if topology is None:
             raise ValueError("EMLEPotential needs the topology, for the elements of the ML atoms.")
@@ -246,8 +240,6 @@ class EMLEPotentialModification(BaseModification):
                 nonbonded_force.addParticleParameterOffset(parameter, index, -charge, 0.0, 0.0)
 
         torch_device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        from ._torch_force import fused_ops_available
-
         if fused_ops is None:
             fused_ops = fused_ops_available(torch_device)
         if dense_aev is None:
@@ -274,7 +266,6 @@ class EMLEPotentialModification(BaseModification):
         else:
             emle = emle_models.MACEEMLE(emle_model=model, emle_method=method, mace_model=ml_model, dense_graph=True, **common)
 
-        from . import _emle_torch
         from .ml_interpolation import MLInterpolationModification
 
         # The lambda of the in vacuo ML energy: that of MLInterpolation, or 1 without it
@@ -283,9 +274,9 @@ class EMLEPotentialModification(BaseModification):
         two_lambdas = vacuum_parameter is not None and vacuum_parameter != parameter
         module_class: type
         if two_lambdas:
-            module_class = _emle_torch.PeriodicCombined if periodic else _emle_torch.VacuumCombined
+            module_class = models.PeriodicCombined if periodic else models.VacuumCombined
         else:
-            module_class = _emle_torch.PeriodicEmbedding if periodic else _emle_torch.VacuumEmbedding
+            module_class = models.PeriodicEmbedding if periodic else models.VacuumEmbedding
         module = module_class(
             emle,
             list(alchemical_atoms),
@@ -297,8 +288,6 @@ class EMLEPotentialModification(BaseModification):
             with_vacuum=ml_model is not None,
             vacuum_uses_lambda=vacuum_parameter is not None,
         ).to(torch_device)
-        from ._torch_force import TORCH_FORCE_GROUP, make_torch_force
-
         parameters = [(parameter, float(lambda_value))]
         if two_lambdas:
             # The module takes the lambda of the in vacuo energy first

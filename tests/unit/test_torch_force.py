@@ -14,7 +14,7 @@ import pytest
 torch = pytest.importorskip("torch")
 openmmtorch = pytest.importorskip("openmmtorch")
 
-from fes_ml.alchemical.modifications._torch_force import make_torch_force  # noqa: E402
+from fes_ml._torch.force import make_torch_force  # noqa: E402
 
 needs_python_force = pytest.mark.skipif(not hasattr(openmmtorch, "PythonTorchForce"), reason="needs openmm-torch with PythonTorchForce")
 POSITIONS = np.array([[0.1, 0.2, 0.3], [-0.4, 0.5, 0.0]])
@@ -52,9 +52,7 @@ def _energy_and_forces(force, ks=(None,)):
     return results if len(ks) > 1 else results[0]
 
 
-@pytest.mark.parametrize(
-    "torch_force", ["torchscript", pytest.param("python", marks=needs_python_force), pytest.param("compile", marks=needs_python_force)]
-)
+@pytest.mark.parametrize("torch_force", ["torchscript", pytest.param("compile", marks=needs_python_force)])
 def test_energy_forces_and_parameter(torch_force):
     force = make_torch_force(Harmonic(), True, [("k", 2.0)], torch_force)
     for expected_k, (energy, forces) in zip((2.0, 5.0), _energy_and_forces(force, (None, 5.0))):
@@ -69,9 +67,9 @@ def test_auto_uses_python_force_with_torch_compile():
     assert _energy_and_forces(force)[0] == pytest.approx(2.0 * (POSITIONS**2).sum())
 
 
-@pytest.mark.parametrize("torch_force", [pytest.param("python", marks=needs_python_force), pytest.param("compile", marks=needs_python_force)])
-def test_python_forces_take_modules_that_torchscript_rejects(torch_force):
-    force = make_torch_force(NotScriptable(), True, [("k", 2.0)], torch_force)
+@needs_python_force
+def test_python_force_takes_modules_that_torchscript_rejects():
+    force = make_torch_force(NotScriptable(), True, [("k", 2.0)], "compile")
     assert _energy_and_forces(force)[0] == pytest.approx(2.0 * (POSITIONS**2).sum())
 
 
@@ -82,7 +80,7 @@ def test_torchscript_does_not_fall_back():
 
 @needs_python_force
 def test_python_force_copies_and_serialises():
-    force = make_torch_force(Harmonic(), True, [("k", 2.0)], "python")
+    force = make_torch_force(Harmonic(), True, [("k", 2.0)], "compile")
     copied = copy.deepcopy(force)
     assert _energy_and_forces(copied)[0] == pytest.approx(2.0 * (POSITIONS**2).sum())
     xml = mm.XmlSerializer.serialize(force)

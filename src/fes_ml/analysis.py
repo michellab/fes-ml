@@ -23,7 +23,6 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 
 from . import provenance as _provenance
-from ._optional import require
 from .output import WindowData, read_window
 
 logger = logging.getLogger(__name__)
@@ -215,7 +214,8 @@ def select_samples(windows: Windows, discard: int = 0, stride: int = 1, decorrel
         if u.shape[1] == 0:
             raise ValueError(f"Window {k} has no samples left after discard={discard} and stride={stride}.")
         if decorrelate:
-            timeseries = require("MBAR analysis", "pymbar.timeseries")
+            from pymbar import timeseries
+
             t0, g, _ = timeseries.detect_equilibration(u[k])
             indices = timeseries.subsample_correlated_data(u[k, t0:], g=g)
             u = u[:, t0:][:, indices]
@@ -230,7 +230,8 @@ def mbar(windows: Windows, discard: int = 0, stride: int = 1, decorrelate: bool 
 
     The samples are chosen with :func:`select_samples`. Window k must sample state k.
     """
-    pymbar = require("MBAR analysis", "pymbar")
+    import pymbar
+
     selected = select_samples(windows, discard, stride, decorrelate)
     n_k = [u.shape[1] for u in selected]
     estimator = pymbar.MBAR(np.concatenate(selected, axis=1), n_k, solver_protocol="robust")

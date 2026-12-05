@@ -1,29 +1,14 @@
-"""Module for the ChargeScalingModification class and its factory."""
+"""Module for the ChargeScalingModification class."""
 
 import logging
 from typing import List, Optional
 
 import openmm as _mm
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import BaseModification, Phase
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
-
-
-class ChargeScalingModificationFactory(BaseModificationFactory):
-    """Factory for creating ChargeScalingModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of ChargeScalingModification.
-
-        Returns
-        -------
-        ChargeScalingModification
-            The modification to be applied.
-        """
-        return ChargeScalingModification(*args, **kwargs)
 
 
 class ChargeScalingModification(BaseModification):

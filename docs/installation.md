@@ -6,7 +6,7 @@ system builders and potentials are optional extras, so you install only what you
 | Extra | Gives you | Packages |
 |---|---|---|
 | `sire` | the Sire creation strategy (Amber files) | `sire` |
-| `openff` | the OpenFF creation strategy (the default), `CustomLJ`, `ChargeTransfer` | `openff-toolkit`, `openff-interchange` |
+| `openff` | the OpenFF creation strategy (the default), `CustomLJ` | `openff-toolkit`, `openff-interchange` |
 | `ml` | `MLPotential`, `MLInterpolation`, `MLCorrection` | `openmm-ml`, `openmm-torch`, `torch`, `torchani` |
 
 `MLPotential` runs ANI-2x and ANI-1ccx itself, with TorchANI: openmm-ml 1.6 to 1.8 gives a tenth of

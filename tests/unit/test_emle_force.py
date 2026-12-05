@@ -18,7 +18,7 @@ torch = pytest.importorskip("torch")
 emle_models = pytest.importorskip("emle.models")
 openmmtorch = pytest.importorskip("openmmtorch")
 
-from fes_ml.alchemical.modifications.emle_potential import HARTREE_TO_KJ_MOL, EMLEPotentialModification, _angstrom  # noqa: E402
+from fes_ml.alchemical.modifications.emle_potential import EMLEPotentialModification, _angstrom  # noqa: E402
 
 ML = [0, 1, 2]
 ML_CHARGES = [-0.834, 0.417, 0.417]
@@ -38,11 +38,13 @@ POSITIONS_NM = np.array(
         [1.75, 0.0, 0.0],
     ]
 )
+
+HARTREE_TO_KJ_MOL = 2625.4996394798254  # CODATA 2018
 OPTIONS = {"device": "cpu", "pme_cutoff": PME_CUTOFF_A, "forceGroup": 1}
 
 
 def _skip_without(torch_force):
-    if torch_force == "python" and not hasattr(openmmtorch, "PythonTorchForce"):
+    if torch_force == "compile" and not hasattr(openmmtorch, "PythonTorchForce"):
         pytest.skip("needs openmm-torch from GitHub (PythonTorchForce)")
 
 
@@ -132,7 +134,7 @@ def test_mm_part_scales_the_ml_charges(lam):
     assert _energy(context, {0}) == pytest.approx(_energy(reference), abs=1e-6)
 
 
-@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
+@pytest.mark.parametrize("torch_force", ["torchscript", "compile"])
 @pytest.mark.parametrize("lam", [0.4, 1.0])
 def test_pme_embedding_matches_the_emle_model(lam, torch_force):
     _skip_without(torch_force)
@@ -143,7 +145,7 @@ def test_pme_embedding_matches_the_emle_model(lam, torch_force):
     assert abs(energy) > 0.1
 
 
-@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
+@pytest.mark.parametrize("torch_force", ["torchscript", "compile"])
 def test_cutoff_embedding_matches_the_emle_model(torch_force):
     _skip_without(torch_force)
     context = _emle_context(1.0, electrostatics="cutoff", cutoff=9.0, torch_force=torch_force)
@@ -152,7 +154,7 @@ def test_cutoff_embedding_matches_the_emle_model(torch_force):
     assert np.allclose(_forces(context, {1}), forces, rtol=1e-4, atol=1e-4)
 
 
-@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
+@pytest.mark.parametrize("torch_force", ["torchscript", "compile"])
 def test_vacuum_embedding_uses_all_mm_atoms(torch_force):
     _skip_without(torch_force)
     context = _emle_context(1.0, periodic=False, torch_force=torch_force)
@@ -161,7 +163,7 @@ def test_vacuum_embedding_uses_all_mm_atoms(torch_force):
     assert np.allclose(_forces(context, {1}), forces, rtol=1e-4, atol=1e-4)
 
 
-@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
+@pytest.mark.parametrize("torch_force", ["torchscript", "compile"])
 def test_lambda_is_a_global_parameter(torch_force):
     _skip_without(torch_force)
     context = _emle_context(0.0, torch_force=torch_force)

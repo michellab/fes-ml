@@ -6,54 +6,9 @@ from typing import List
 import openmm as _mm
 import openmm.unit as _unit
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import BaseModification, Phase
 
 logger = logging.getLogger(__name__)
-
-
-class IntraMolecularNonBondedExceptionsModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularNonBondedModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularNonBondedModification.
-
-        Returns
-        -------
-        IntraMolecularNonBondedExceptionsModification
-            The modification to be applied.
-        """
-        return IntraMolecularNonBondedExceptionsModification(*args, **kwargs)
-
-
-class IntraMolecularNonBondedForcesModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularNonBondedForcesModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularNonBondedForcesModification.
-
-        Returns
-        -------
-        IntraMolecularNonBondedForcesModification
-            The modification to be applied.
-        """
-        return IntraMolecularNonBondedForcesModification(*args, **kwargs)
-
-
-class IntraMolecularBondedRemovalModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularBondedRemovalModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularBondedRemovalModification.
-
-        Returns
-        -------
-        IntraMolecularBondedRemovalModification
-            The modification to be applied.
-        """
-        return IntraMolecularBondedRemovalModification(*args, **kwargs)
 
 
 class IntraMolecularNonBondedExceptionsModification(BaseModification):

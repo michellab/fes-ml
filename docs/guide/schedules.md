@@ -26,7 +26,6 @@ values outside [0, 1] give a warning. `None` in a window leaves that modificatio
 | `MLCorrection` | MM + (ML − MM) Δ-learning correction | MM | `ml` extra |
 | `EMLEPotential` | EMLE electrostatic embedding | MM electrostatics | `emle` extra |
 | `CustomLJ` | optimised LJ parameters (from an offxml) | original LJ parameters | `openff` extra |
-| `ChargeTransfer` | short-ranged charge-transfer term on | off | `openff` extra |
 
 Intramolecular interactions of the alchemical region are kept: decoupling removes only its
 interactions with the rest of the system. Modifications such as `IntraMolecularNonBondedForces`,
@@ -51,14 +50,13 @@ The options of each modification are the keyword arguments of its `apply` method
 
 ## λ as OpenMM global parameters
 
-`LJSoftCore`, `ChargeScaling`, `ChargeTransfer`, `MLInterpolation`, `MLCorrection` and `EMLEPotential` keep λ in an OpenMM global
+`LJSoftCore`, `ChargeScaling`, `MLInterpolation`, `MLCorrection` and `EMLEPotential` keep λ in an OpenMM global
 parameter, so an existing Context can be moved to another λ with `context.setParameter(...)`:
 
 | Modification | Parameter |
 |---|---|
 | `LJSoftCore` | `lambda_sterics` |
 | `ChargeScaling` | `lambda_electrostatics` (NonbondedForce parameter offsets) |
-| `ChargeTransfer` | `lambda_charge_transfer` |
 | `MLInterpolation`, `MLCorrection` | `lambda_interpolate` |
 | `EMLEPotential` | `lambda_emle` (or `lambda_interpolate`, without its own λ) |
 

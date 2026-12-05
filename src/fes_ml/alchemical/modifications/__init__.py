@@ -2,7 +2,6 @@
 
 from . import (
     charge_scaling as charge_scaling,
-    charge_transfer as charge_transfer,
     custom_lj as custom_lj,
     emle_potential as emle_potential,
     intramolecular as intramolecular,

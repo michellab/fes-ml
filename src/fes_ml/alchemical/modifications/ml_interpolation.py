@@ -1,4 +1,4 @@
-"""Module for the MLInterpolationModification class and its factory."""
+"""Module for the MLInterpolationModification class."""
 
 import logging
 from copy import deepcopy
@@ -6,33 +6,12 @@ from typing import List
 
 import openmm as _mm
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import BaseModification, Phase
 from .intramolecular import IntraMolecularBondedRemovalModification, IntraMolecularNonBondedExceptionsModification
 from .ml_base_modification import MLBaseModification
 from .ml_potential import MLPotentialModification
 
 logger = logging.getLogger(__name__)
-
-
-class MLInterpolationModificationFactory(BaseModificationFactory):
-    """Factory for creating MLInterpolationModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """Create an instance of MLInterpolationModification.
-
-        Parameters
-        ----------
-        args : list
-            Additional arguments to be passed to the modification.
-        kwargs : dict
-            Additional keyword arguments to be passed to the modification.
-
-        Returns
-        -------
-        MLInterpolationModification
-            The modification to be applied.
-        """
-        return MLInterpolationModification(*args, **kwargs)
 
 
 class MLInterpolationModification(MLBaseModification, BaseModification):

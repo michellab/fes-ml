@@ -12,9 +12,8 @@ torch = pytest.importorskip("torch")
 torchani = pytest.importorskip("torchani")
 openmmtorch = pytest.importorskip("openmmtorch")
 
+from fes_ml._torch.models import whole  # noqa: E402
 from fes_ml.alchemical.modifications import ml_potential  # noqa: E402
-from fes_ml.alchemical.modifications._ml_torch import whole  # noqa: E402
-from fes_ml.alchemical.modifications.emle_potential import HARTREE_TO_KJ_MOL  # noqa: E402
 from fes_ml.alchemical.modifications.ml_potential import MLPotentialModification  # noqa: E402
 
 # emle-engine's ANI-2x sums in another order than TorchANI's: float32 energies of about -2e5 kJ/mol
@@ -22,6 +21,8 @@ ENERGY_TOLERANCE = 0.05  # kJ/mol
 FORCE_TOLERANCE = 0.05  # kJ/mol/nm
 
 from .test_emle_force import BOX_NM, ML, POSITIONS_NM, _context, _energy, _forces, _system  # noqa: E402
+
+HARTREE_TO_KJ_MOL = 2625.4996394798254  # CODATA 2018
 
 
 def _reference(positions_nm, model_index=None):
@@ -54,10 +55,10 @@ def implementation(request, monkeypatch):
     return request.param
 
 
-@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
+@pytest.mark.parametrize("torch_force", ["torchscript", "compile"])
 @pytest.mark.parametrize("periodic", [True, False])
 def test_ani2x_matches_torchani(periodic, torch_force, implementation):
-    if torch_force == "python" and not hasattr(openmmtorch, "PythonTorchForce"):
+    if torch_force == "compile" and not hasattr(openmmtorch, "PythonTorchForce"):
         pytest.skip("needs openmm-torch with PythonTorchForce")
     context, system = _ani_context(periodic, torch_force=torch_force)
     energy, forces = _reference(POSITIONS_NM)

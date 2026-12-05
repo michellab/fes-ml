@@ -6,15 +6,15 @@ one tensor per global parameter, and returns the energy in kJ/mol.
 
 - ``TorchForce`` runs the module compiled with TorchScript, from C++, and can replay it from a
   CUDA graph. It is the fastest, but TorchScript is deprecated in PyTorch.
-- ``PythonTorchForce`` calls the module from Python at each evaluation, so the module need not
+- ``"compile"`` is ``PythonTorchForce``, which calls the module from Python, so the module need not
   compile with TorchScript. It needs openmm-torch from GitHub (it is not in release 1.5.1). On
-  CUDA, :class:`PythonComputation` replays the energy and forces from a CUDA graph.
-- ``"compile"`` is ``PythonTorchForce`` with the module run through ``torch.compile``, which fuses
-  its many small kernels: 2 to 4 times faster than ``TorchForce`` for the EMLE models. It needs a
-  C compiler and the CUDA headers for Triton.
+  CUDA, :class:`PythonComputation` runs the module through ``torch.compile``, which fuses its many
+  small kernels (2 to 4 times faster than ``TorchForce`` for the EMLE models; it needs a C compiler
+  and the CUDA headers for Triton), and replays the energy and forces from a CUDA graph. A module
+  that fails in ``torch.compile`` runs without it, with a warning. With a shared CUDA context
+  (:mod:`fes_ml._torch.cuda`), fes-ml's kernel replays the graph with no Python call.
 
 ``"auto"`` uses ``"compile"`` if openmm-torch has ``PythonTorchForce``, and ``TorchForce`` if not.
-A module that fails in ``torch.compile`` runs without it, with a warning.
 """
 
 import logging
@@ -23,11 +23,11 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import openmm as _mm
 
-from ..._optional import require
+from . import cuda
 
 logger = logging.getLogger(__name__)
 
-TORCH_FORCES = ("auto", "torchscript", "python", "compile")
+TORCH_FORCES = ("auto", "torchscript", "compile")
 # The default force group of fes-ml's torch forces. With a group of their own (OpenMM puts forces in
 # group 0 by default), the energies of windows that share a Context can reuse them
 TORCH_FORCE_GROUP = 1
@@ -41,7 +41,7 @@ def make_torch_force(
     cuda_graph: bool = True,
 ) -> _mm.Force:
     """
-    An OpenMM force that runs ``module``.
+    Make an OpenMM force that runs ``module``.
 
     Parameters
     ----------
@@ -52,13 +52,19 @@ def make_torch_force(
     parameters : sequence of (str, float)
         The global parameters the module takes, in order, with their default values.
     torch_force : str, optional, default="auto"
-        "torchscript" (``TorchForce``), "python" (``PythonTorchForce``), "compile"
-        (``PythonTorchForce`` with ``torch.compile``) or "auto".
+        "torchscript" (``TorchForce``), "compile" (``PythonTorchForce`` with ``torch.compile``) or
+        "auto".
     cuda_graph : bool, optional, default=True
         Replay the module from a CUDA graph on CUDA devices.
+
+    Returns
+    -------
+    openmm.Force
+        A ``TorchForce`` or a ``PythonTorchForce``.
     """
-    torch = require("TorchForce", "torch")
-    openmmtorch = require("TorchForce", "openmmtorch")
+    import openmmtorch
+    import torch
+
     if torch_force not in TORCH_FORCES:
         raise ValueError(f"torch_force must be one of {TORCH_FORCES}, not {torch_force!r}.")
     on_cuda = _device(module).type == "cuda"
@@ -76,15 +82,16 @@ def make_torch_force(
 
     if not has_python_force:
         raise ValueError(f"torch_force={torch_force!r} needs openmm-torch with PythonTorchForce (from GitHub, not release 1.5.1).")
-    computation = PythonComputation(
-        module, periodic, [name for name, _ in parameters], cuda_graph and on_cuda, compile=torch_force == "compile"
-    )
+    computation = PythonComputation(module, periodic, [name for name, _ in parameters], cuda_graph and on_cuda)
+    if computation.cuda_graph:
+        cuda.graph_kernel()  # registers it, with a shared context, for the Contexts created from now on
     python_force = openmmtorch.PythonTorchForce(computation, {name: float(default) for name, default in parameters})
     python_force.setUsesPeriodicBoundaryConditions(periodic)
     return python_force
 
 
 def _device(module: Any) -> Any:
+    """Return the device of the first tensor of ``module``, or the CPU if it has none."""
     import torch
 
     # The first tensor only: listing all the tensors of a large model (ANI-2x is 8 networks) is slow
@@ -100,18 +107,32 @@ class PythonComputation:
 
     The box vectors and global parameters go to the device through one pinned host buffer, with no
     blocking copy. On CUDA, the first calls run the module as is, then one call captures the energy
-    and forces in a CUDA graph, which later calls replay. With ``compile``, the module runs through
-    ``torch.compile``, which fuses its small kernels. Positions on another device (OpenMM's
-    minimiser can evaluate on the CPU) run the module as is. It pickles without the graph.
+    and forces in a CUDA graph, which later calls replay; the module runs through ``torch.compile``,
+    which fuses its small kernels. Positions on another device (OpenMM's minimiser can evaluate on
+    the CPU) run the module as is. With a shared CUDA context, the graph is given to fes-ml's
+    kernel, which then replays it itself. It pickles without the graph.
+
+    Parameters
+    ----------
+    module : torch.nn.Module
+        The module, on its device.
+    periodic : bool
+        Whether the module takes the box vectors.
+    parameters : list of str
+        The global parameters the module takes, in order.
+    cuda_graph : bool
+        Run through ``torch.compile`` and replay from a CUDA graph (CUDA devices only).
+    warmup : int, optional, default=3
+        Calls before the graph is captured.
     """
 
-    def __init__(self, module: Any, periodic: bool, parameters: List[str], cuda_graph: bool, warmup: int = 3, compile: bool = False) -> None:
+    def __init__(self, module: Any, periodic: bool, parameters: List[str], cuda_graph: bool, warmup: int = 3) -> None:
         self.module = module
         self.periodic = periodic
         self.parameters = list(parameters)
         self.cuda_graph = cuda_graph
         self.warmup = warmup
-        self.compile = compile
+        self.compile = cuda_graph
         self.device = _device(module)  # found once: a call runs at each step
         self._reset()
 
@@ -132,6 +153,8 @@ class PythonComputation:
 
     def __setstate__(self, state: Dict[str, Any]) -> None:
         self.__dict__.update(state)
+        if self.cuda_graph:
+            cuda.graph_kernel()
         self._reset()
 
     def _energy_and_forces(self, inputs: List[Any], module: Any = None) -> Tuple[Any, Any]:
@@ -201,7 +224,32 @@ class PythonComputation:
             self._inputs[1].copy_(scalars)
             self._graph.replay()
         energy, forces = self._outputs
+        if self._graph is not None:
+            self._offer()
         return energy.clone(), forces.clone()
+
+    def _offer(self) -> None:
+        """Give the graph and its static buffers to fes-ml's kernel, which then replays it itself."""
+        import torch
+
+        module = cuda.graph_kernel()
+        energy, forces = self._outputs
+        positions, scalars = self._inputs
+        if module is None or not (positions.is_contiguous() and scalars.is_contiguous() and forces.is_contiguous()):
+            return
+        module.offer(
+            self._graph.raw_cuda_graph_exec(),
+            positions.data_ptr(),
+            scalars.data_ptr(),
+            energy.data_ptr(),
+            forces.data_ptr(),
+            positions.shape[0],
+            positions.dtype == torch.float64,
+            energy.dtype == torch.float64,
+            forces.dtype == torch.float64,
+            self.periodic,
+            self.parameters,
+        )
 
     def _capture(self, positions: Any, scalars: Any) -> None:
         import torch

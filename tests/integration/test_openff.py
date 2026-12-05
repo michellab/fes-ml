@@ -10,7 +10,6 @@ OpenFF strategy against references built with OpenFF Interchange alone.
 import os
 
 import numpy as np
-import openmm as mm
 import openmm.unit as unit
 import pytest
 
@@ -129,62 +128,3 @@ def test_hydrogen_mass_float_matches_interchange(in_tmp_path):
     masses = [state.system.getParticleMass(i).value_in_unit(unit.dalton) for i in ETHANOL]
     np.testing.assert_allclose(masses, [reference.getParticleMass(i).value_in_unit(unit.dalton) for i in ETHANOL], atol=1e-6)
     assert masses[3] == pytest.approx(3.0)
-
-
-CT_OFFXML = """<?xml version="1.0" encoding="utf-8"?>
-<SMIRNOFF version="0.3" aromaticity_model="OEAroModel_MDL">
-  <vdW version="0.4" potential="Lennard-Jones-12-6" combining_rules="Lorentz-Berthelot" scale12="0.0" scale13="0.0" scale14="0.5" scale15="1.0"
-       cutoff="9.0*angstrom" switch_width="1.0*angstrom" periodic_method="cutoff" nonperiodic_method="no-cutoff">
-    <Atom smirks="[*:1]" epsilon="0.5*kilojoule_per_mole" id="ct-heavy" sigma="0.10*nanometer"/>
-    <Atom smirks="[#1:1]" epsilon="0.2*kilojoule_per_mole" id="ct-h" sigma="0.05*nanometer"/>
-  </vdW>
-</SMIRNOFF>
-"""
-
-
-def test_charge_transfer_in_vacuum_matches_pair_sum(tmp_path, reference_platform):
-    """
-    ChargeTransfer hard-coded a periodic cutoff, so it failed in vacuum.
-
-    Reference: -lambda * sum over ligand-water pairs of eps_i*eps_j*exp(-r/sqrt(sigma_i*sigma_j)),
-    with OpenMM's switch from 0.5 to 0.6 nm.
-    """
-    from openff.toolkit import ForceField, Molecule, Topology
-
-    from fes_ml.alchemical.modifications.charge_transfer import ChargeTransferModification
-
-    ct_file = tmp_path / "ct.offxml"
-    ct_file.write_text(CT_OFFXML)
-    ethanol, water = _ethanol(), Molecule.from_smiles("O")
-    ethanol.generate_conformers(n_conformers=1)
-    water.generate_conformers(n_conformers=1)
-    water_xyz = water.conformers[0].m_as("nanometer") + ethanol.conformers[0].m_as("nanometer")[2] + np.array([0.3, 0.0, 0.0])
-    topology = Topology.from_molecules([ethanol, water])
-    xyz = np.vstack([ethanol.conformers[0].m_as("nanometer"), water_xyz])
-
-    system = (
-        ForceField(*FORCEFIELDS).create_interchange(topology, charge_from_molecules=[ethanol]).to_openmm_system(combine_nonbonded_forces=True)
-    )
-    assert not system.usesPeriodicBoundaryConditions()
-    lam = 0.7
-    ChargeTransferModification().apply(
-        system, ETHANOL, original_offxml=FORCEFIELDS, ct_offxml=str(ct_file), topology_off=topology, lambda_value=lam
-    )
-
-    force = system.getForce(system.getNumForces() - 1)
-    assert force.getName() == "ChargeTransfer"
-    force.setForceGroup(31)
-    context = mm.Context(system, mm.VerletIntegrator(1.0), reference_platform)
-    context.setPositions(xyz)
-    energy = context.getState(getEnergy=True, groups={31}).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
-
-    eps = np.array([0.2 if atom.atomic_number == 1 else 0.5 for atom in topology.atoms])
-    sig = np.array([0.05 if atom.atomic_number == 1 else 0.10 for atom in topology.atoms])
-    reference = 0.0
-    for i in ETHANOL:
-        for j in range(len(ETHANOL), topology.n_atoms):
-            r = np.linalg.norm(xyz[i] - xyz[j])
-            switch = oracle._switch(np.array([r]), 0.6, 0.5)[0]
-            reference -= lam * eps[i] * eps[j] * np.exp(-r / np.sqrt(sig[i] * sig[j])) * switch
-    assert abs(reference) > 1e-6  # some pairs are inside the cutoff
-    assert energy == pytest.approx(reference, rel=1e-6, abs=1e-9)

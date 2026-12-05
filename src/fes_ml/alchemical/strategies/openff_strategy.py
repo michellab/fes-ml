@@ -12,6 +12,7 @@ import openmm.app as _app
 import openmm.unit as _unit
 
 # OpenFF imports
+from openff.interchange.components import _packmol  # pack_box and UNIT_CUBE are only in this private module
 from openff.interchange.components.mdconfig import MDConfig as _MDConfig
 from openff.interchange.exceptions import UnsupportedExportError as _UnsupportedExportError
 from openff.toolkit import Molecule as _Molecule, Topology as _Topology
@@ -19,7 +20,6 @@ from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 
 # FES-ML imports
-from ..._compat.openff import pack_box as _pack_box, to_openmm_positions as _to_openmm_positions, unit_cube as _unit_cube
 from ...utils import is_number
 from ..alchemical_state import AlchemicalState
 from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
@@ -55,7 +55,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     }
 
     _PACKMOL_KWARGS = {
-        "box_shape": _unit_cube(),
+        "box_shape": _packmol.UNIT_CUBE,
         "target_density": 1.0 * _offunit.gram / _offunit.milliliter,
     }
 
@@ -140,11 +140,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             heavy_atom, hydrogen_atom = bond.atoms
             if heavy_atom.atomic_number == 1:
                 heavy_atom, hydrogen_atom = hydrogen_atom, heavy_atom
-            if (
-                (hydrogen_atom.atomic_number == 1)
-                and (heavy_atom.atomic_number != 1)  # noqa: W503
-                and not (_is_water(hydrogen_atom.molecule))  # noqa: W503
-            ):
+            if (hydrogen_atom.atomic_number == 1) and (heavy_atom.atomic_number != 1) and not (_is_water(hydrogen_atom.molecule)):
                 hydrogen_index = interchange.topology.atom_index(hydrogen_atom)
                 heavy_index = interchange.topology.atom_index(heavy_atom)
 
@@ -316,7 +312,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             if copies_by_name["solvent"] == 1:
                 topology_off = _Topology.from_molecules(mols)
             else:
-                topology_off = _pack_box(
+                topology_off = _packmol.pack_box(
                     molecules=mols,
                     number_of_copies=number_of_copies,
                     **packmol_kwargs_local,
@@ -446,7 +442,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             A dictionary of keyword arguments for the Packmol pack_box function.
             The list of molecules is already passed and should not be provided.
             An attempt is made to infer the number of molecules from the number of copies if not provided.
-            See: TODO: add docs for packmol_kwargs
+            See the OpenFF section of docs/guide/strategies.md.
         hydrogen_mass : float or _unit.Quantity, optional, default=None
             The mass of the hydrogen atom. If None, the mass is not changed.
         forcefields : list of str, optional, default=None
@@ -529,9 +525,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 logger.debug(f"Using provided ligand geometry from {sdf_file_ligand}")
             molecules["ligand"].assign_partial_charges(partial_charges_method)
 
-        # for m in ["ligand", "solvent"]:
-        #     molecules[m].generate_conformers()
-
         if topology_pdb:
             logger.debug("Creating topology from PDB file.")
             mols = [mol for _, mol in molecules.items() if mol is not None]
@@ -599,7 +592,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             alchemical_atoms = alchemical_groups = self._get_alchemical_atoms(topology, alchemical_atoms)
 
         # Report the energy decomposition before applying the alchemical modifications
-        positions = _to_openmm_positions(interchange, include_virtual_sites=True)
+        positions = interchange.get_positions(include_virtual_sites=True).to_openmm()
         if self._energy_report_enabled():
             # Only build this Context when reporting: it may allocate a GPU
             tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
@@ -618,7 +611,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         def write_files(state: AlchemicalState) -> None:
             if write_pdb:
-                topology_off.to_file(_os.path.join(work_dir, "topology.pdb"), _to_openmm_positions(interchange, include_virtual_sites=False))
+                topology_off.to_file(
+                    _os.path.join(work_dir, "topology.pdb"), interchange.get_positions(include_virtual_sites=False).to_openmm()
+                )
             if write_system_xml:
                 with open(_os.path.join(work_dir, "system.xml"), "w") as f:
                     f.write(_mm.XmlSerializer.serialize(state.system))

@@ -1,5 +1,5 @@
 """
-Make OpenMM's CUDA platform use the device's primary context, which PyTorch uses (opt-in, Linux x86-64).
+OpenMM and PyTorch on one CUDA context, and fes-ml's kernel for PythonTorchForce (opt-in, Linux x86-64).
 
 OpenMM's CUDA platform creates a CUDA context of its own, and PyTorch uses the device's primary
 context. With two contexts, each call of a torch force switches context, and the GPU runs the work
@@ -15,6 +15,12 @@ OpenMM's CUDA plugin finds two CUDA driver functions (its global offset table, G
   down, when Python code can no longer run.
 
 Only Contexts created afterwards share the primary context. Nothing changes on disk.
+
+With one context, fes-ml's CUDA kernel for openmm-torch's ``PythonTorchForce``
+(``graph_kernel.cu``) can replace openmm-torch's: once the Python computation has captured its CUDA
+graph, the kernel replays it on OpenMM's stream, with no Python call and no wait on the host. It is
+compiled the first time it is used (and cached by PyTorch), against the headers and libraries of
+OpenMM and openmm-torch, which needs nvcc and ``CUDA_HOME``, as emle-engine's fused operators do.
 """
 
 import ctypes
@@ -24,7 +30,7 @@ import platform as _platform
 import struct
 import sys
 import threading
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +59,8 @@ class _State:
         self.callbacks: List[object] = []
         self.stub: Optional[int] = None  # executable page of the cuCtxDestroy stub
         self.real_destroy = 0
+        self.kernel: Any = None  # the compiled graph kernel, once built
+        self.kernel_failed = False
 
 
 _state = _State()
@@ -246,3 +254,64 @@ def _got_slots(path: str, names: Tuple[str, ...]) -> Dict[str, int]:
             if name in names:
                 found[name] = int(r_offset)
     return found
+
+
+def graph_kernel() -> Optional[Any]:
+    """
+    Return fes-ml's CUDA kernel for PythonTorchForce, registered with OpenMM's CUDA platform.
+
+    Returns
+    -------
+    module or None
+        The compiled extension, or None if OpenMM does not share the primary context, or if the
+        kernel cannot be built here (with a warning in the log).
+    """
+    if not _state.installed:
+        return None
+    if _state.kernel is None and not _state.kernel_failed:
+        try:
+            _state.kernel = _build_kernel()
+            _state.kernel.register_kernel()  # for the Contexts created from now on
+        except Exception as error:
+            _state.kernel_failed = True
+            logger.warning(f"fes-ml's CUDA kernel for PythonTorchForce could not be built, so torch forces call Python at each step: {error}")
+    return _state.kernel
+
+
+def _build_kernel() -> Any:
+    import openmm
+    from torch.utils import cpp_extension
+
+    library = openmm.version.openmm_library_path
+    prefix = os.path.dirname(library)
+    include = os.path.join(prefix, "include")
+    for header in ("PythonTorchForce.h", "TorchKernels.h", os.path.join("openmm", "cuda", "CudaContext.h")):
+        if not os.path.exists(os.path.join(include, header)):
+            raise FileNotFoundError(f"{os.path.join(include, header)} (headers of OpenMM and openmm-torch)")
+    plugins = os.path.join(library, "plugins")
+    # libcuda comes with the driver; a node with no GPU links against the toolkit's stub
+    stubs = [
+        os.path.join(root, *parts)
+        for root in (os.environ.get("CUDA_HOME", ""), prefix)
+        if root
+        for parts in (("lib64", "stubs"), ("lib", "stubs"), ("targets", "x86_64-linux", "lib", "stubs"))
+        if os.path.isdir(os.path.join(root, *parts))
+    ]
+    return cpp_extension.load(
+        name="fes_ml_torch_graph_kernel",
+        sources=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "graph_kernel.cu")],
+        extra_include_paths=[include],
+        extra_cuda_cflags=["-O3", "-std=c++17"],
+        extra_ldflags=[
+            f"-L{library}",
+            f"-L{plugins}",
+            "-lOpenMM",
+            "-lOpenMMCUDA",
+            "-lOpenMMTorch",
+            *[f"-L{stub}" for stub in stubs],
+            "-lcuda",
+            f"-Wl,-rpath,{library}",
+            f"-Wl,-rpath,{plugins}",
+        ],
+        verbose=False,
+    )
