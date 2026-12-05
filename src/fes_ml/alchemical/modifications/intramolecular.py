@@ -1,59 +1,14 @@
 """Module for classes related to modifications of the intramolecular terms and their factories."""
 
 import logging
-from typing import List
+from typing import Any, Callable, List, Sequence, Tuple
 
 import openmm as _mm
 import openmm.unit as _unit
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import BaseModification, Phase
 
 logger = logging.getLogger(__name__)
-
-
-class IntraMolecularNonBondedExceptionsModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularNonBondedModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularNonBondedModification.
-
-        Returns
-        -------
-        IntraMolecularNonBondedExceptionsModification
-            The modification to be applied.
-        """
-        return IntraMolecularNonBondedExceptionsModification(*args, **kwargs)
-
-
-class IntraMolecularNonBondedForcesModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularNonBondedForcesModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularNonBondedForcesModification.
-
-        Returns
-        -------
-        IntraMolecularNonBondedForcesModification
-            The modification to be applied.
-        """
-        return IntraMolecularNonBondedForcesModification(*args, **kwargs)
-
-
-class IntraMolecularBondedRemovalModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularBondedRemovalModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularBondedRemovalModification.
-
-        Returns
-        -------
-        IntraMolecularBondedRemovalModification
-            The modification to be applied.
-        """
-        return IntraMolecularBondedRemovalModification(*args, **kwargs)
 
 
 class IntraMolecularNonBondedExceptionsModification(BaseModification):
@@ -62,7 +17,7 @@ class IntraMolecularNonBondedExceptionsModification(BaseModification):
     NAME = "IntraMolecularNonBondedExceptions"
     phase = Phase.CLEANUP
 
-    def apply(self, system: _mm.System, alchemical_atoms: List[int], *args, **kwargs) -> _mm.System:
+    def apply(self, system: _mm.System, alchemical_atoms: List[int], *args: Any, **kwargs: Any) -> _mm.System:
         """
         Add exceptions to the NonbondedForce and CustomNonbondedForces.
 
@@ -75,6 +30,10 @@ class IntraMolecularNonBondedExceptionsModification(BaseModification):
             The System to modify.
         alchemical_atoms : list of int
             The indices of the alchemical atoms.
+        *args : Any
+            Not used.
+        **kwargs : Any
+            Not used.
 
         Returns
         -------
@@ -109,8 +68,8 @@ class IntraMolecularNonBondedForcesModification(BaseModification):
         system: _mm.System,
         alchemical_atoms: List[int],
         reaction_field: bool = False,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Add the intramolecular nonbonded forces as a CustomBondForce to the System.
@@ -123,10 +82,10 @@ class IntraMolecularNonBondedForcesModification(BaseModification):
             The indices of the alchemical atoms.
         reaction_field : bool, optional, default=False
             If True, the energy expression will include a reaction field term.
-        args : list
-            Additional arguments to be passed to the modification.
-        kwargs : dict
-            Additional keyword arguments to be passed to the modification.
+        *args : Any
+            Not used.
+        **kwargs : Any
+            Not used.
 
         Returns
         -------
@@ -196,7 +155,7 @@ class IntraMolecularBondedRemovalModification(BaseModification):
     NAME = "IntraMolecularBondedRemoval"
     phase = Phase.CLEANUP
 
-    def __init__(self, modification_name: str = None):
+    def __init__(self, modification_name: str = None) -> None:
         """
         Initialize the IntraMolecularBondedRemovalModification.
 
@@ -232,18 +191,38 @@ class IntraMolecularBondedRemovalModification(BaseModification):
     _KEEP_PARAMETER = "fes_ml_keep"
 
     @staticmethod
-    def _remove_custom_terms(force: _mm.Force, remove) -> None:
+    def _remove_custom_terms(force: _mm.Force, remove: Callable[[Sequence[int]], bool]) -> None:
         """
         Remove terms of a custom bonded force by multiplying its energy by a per-term 0/1 parameter.
 
         Zeroing the term's own parameters does not remove a general energy expression, so the
         expression becomes ``fes_ml_keep * (E)``. The force is only changed if a term is removed.
+
+        Parameters
+        ----------
+        force : openmm.Force
+            A CustomBondForce, CustomAngleForce, CustomTorsionForce or CustomCompoundBondForce.
+        remove : callable
+            Takes the atoms of a term and returns True if the term must be removed.
         """
         if isinstance(force, _mm.CustomCompoundBondForce):
             n_terms, get, set_, add = force.getNumBonds(), force.getBondParameters, force.setBondParameters, force.addPerBondParameter
             n_params, get_name = force.getNumPerBondParameters, force.getPerBondParameterName
 
-            def split(term):
+            def split(term: Any) -> Tuple[List[Any], List[Any]]:
+                """
+                Split the parameters of a compound bond into its atoms and its per-bond parameters.
+
+                Parameters
+                ----------
+                term : Any
+                    The result of ``getBondParameters``: (atoms, parameters).
+
+                Returns
+                -------
+                tuple of (list, list)
+                    A list holding the list of atoms, and the list of parameters.
+                """
                 return [list(term[0])], list(term[1])
         else:
             if isinstance(force, _mm.CustomBondForce):
@@ -256,7 +235,20 @@ class IntraMolecularBondedRemovalModification(BaseModification):
                 n_terms, get, set_ = force.getNumTorsions(), force.getTorsionParameters, force.setTorsionParameters
                 add, n_params, get_name = force.addPerTorsionParameter, force.getNumPerTorsionParameters, force.getPerTorsionParameterName
 
-            def split(term):
+            def split(term: Any) -> Tuple[List[Any], List[Any]]:
+                """
+                Split the parameters of a bond, angle or torsion into its atoms and its per-term parameters.
+
+                Parameters
+                ----------
+                term : Any
+                    The result of the ``get...Parameters`` method: the atoms, then the parameters.
+
+                Returns
+                -------
+                tuple of (list, list)
+                    The atoms, and the list of parameters.
+                """
                 return list(term[:-1]), list(term[-1])
 
         terms = [split(get(i)) for i in range(n_terms)]
@@ -281,7 +273,7 @@ class IntraMolecularBondedRemovalModification(BaseModification):
             set_(i, *atoms, params)
 
     @staticmethod
-    def _remove_bonded_interactions(force: _mm.Force, alchemical_atoms: List[int], remove_in_set: bool) -> _mm.System:
+    def _remove_bonded_interactions(force: _mm.Force, alchemical_atoms: List[int], remove_in_set: bool) -> _mm.Force:
         """
         Remove all bonded interactions between atoms in a particular set.
 
@@ -297,12 +289,30 @@ class IntraMolecularBondedRemovalModification(BaseModification):
 
         Returns
         -------
-        mm.System
-            A new System with the specified interactions removed.
+        openmm.Force
+            The same force, changed in place.
+
+        Raises
+        ------
+        NotImplementedError
+            If the force has bonded terms of a type that is not supported.
         """
         atom_set = set(alchemical_atoms)
 
-        def remove(atoms) -> bool:
+        def remove(atoms: Sequence[int]) -> bool:
+            """
+            Return True if the term between ``atoms`` must be removed.
+
+            Parameters
+            ----------
+            atoms : sequence of int
+                The atoms of the term.
+
+            Returns
+            -------
+            bool
+                True if the term must be removed.
+            """
             return IntraMolecularBondedRemovalModification._should_remove(tuple(atoms), atom_set, remove_in_set)
 
         if isinstance(force, _mm.HarmonicBondForce):
@@ -347,8 +357,8 @@ class IntraMolecularBondedRemovalModification(BaseModification):
         alchemical_atoms: List[int],
         remove_in_set: bool = True,
         remove_constraints: bool = True,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Remove all bonded interactions between atoms in a particular set.
@@ -364,15 +374,23 @@ class IntraMolecularBondedRemovalModification(BaseModification):
             any term that does *not* connect atoms in the specified set is removed
         remove_constraints: bool
             If True, remove constraints between pairs of atoms in the set
+        *args : Any
+            Not used.
+        **kwargs : Any
+            Not used.
 
         Returns
         -------
         mm.System
             A new System with the specified interactions removed.
         """
-        # Remove bonded interactions between atoms in the set
-        for id, force in enumerate(system.getForces()):
-            IntraMolecularBondedRemovalModification._remove_bonded_interactions(force, alchemical_atoms, remove_in_set)
+        from .ml_interpolation import is_scaled_copy
+
+        # Remove bonded interactions between atoms in the set, but not from the copies that
+        # MLInterpolation scales by (1 - lambda): they are the MM terms it keeps
+        for force in system.getForces():
+            if not is_scaled_copy(force):
+                IntraMolecularBondedRemovalModification._remove_bonded_interactions(force, alchemical_atoms, remove_in_set)
 
         if remove_constraints:
             for i in range(system.getNumConstraints(), 0, -1):

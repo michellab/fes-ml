@@ -2,6 +2,66 @@
 
 All notable changes to fes-ml are listed here.
 
+## Unreleased
+
+### Fixed
+
+- ANI-2x and ANI-1ccx forces were a tenth of the true forces with openmm-ml 1.6 to 1.8
+  (openmm/openmm-ml#177), so simulations sampled the wrong distribution. Energies were right.
+  `MLPotential` now runs TorchANI itself, as a torch force. Free energies from ANI simulations
+  change.
+
+### Changed
+
+- With an `MLPotential` of ANI-2x or MACE-OFF23 and an `EMLEPotential` in the same group, one
+  emle-engine model (ANI2xEMLE or MACEEMLE) computes the in vacuo ML energy and the embedding in
+  one force. `combine_ml=False` keeps the two forces apart.
+- Torch forces run as openmm-torch's `PythonTorchForce` with `torch.compile` (`torch_force=
+  "compile"`) if openmm-torch has it (from GitHub), and as `TorchForce` (TorchScript, which
+  PyTorch deprecates) if not. `torch_force` picks one: `"torchscript"` or `"compile"`.
+- `fes_ml.share_cuda_context()` (or `FES_ML_SHARED_CUDA_CONTEXT=1`) makes OpenMM use PyTorch's CUDA
+  context (opt-in, Linux x86-64). `"compile"` forces then replay their CUDA graph from a CUDA
+  kernel of fes-ml, with no Python call at each step.
+- On CUDA, emle-engine's fused operators run the EMLE and ANI-2x models when they build
+  (`fused_ops`).
+- `MLInterpolation` scales the MM terms between ML atoms with custom forces, and the ML force
+  fes-ml runs scales itself by lambda, with no `CustomCVForce`, which ran its forces in a second
+  Context at each step. Only openmm-ml's forces and terms with no scaled copy (CMAP) stay in one.
+- MACE-OFF23 runs with emle-engine when it is installed, in double precision as with openmm-ml.
+- Torch forces are in force group 1 by default. Windows that share a Context then run them once
+  per lambda parameter, not once per window, to compute the MBAR energies.
+
+- `EMLEPotential` no longer uses Sire. It is one openmm-torch `TorchForce` (TorchScript), replayed
+  from a CUDA graph on CUDA devices, so no Python runs at each step. The ML charges are scaled by
+  1 - lambda in the NonbondedForce, and the force adds lambda * E_EMLE. lambda = 0 is now the MM
+  System with PME. See the new guide page, "EMLE embedding".
+- With periodic boundary conditions, EMLE sums the ML-MM electrostatics over all periodic images
+  with PME by default (`electrostatics="pme"`).
+- `EMLEPotential` keeps lambda in the global parameter `lambda_emle` (or `lambda_interpolate`
+  when it takes lambda from `MLInterpolation`). Windows with EMLE can share one Context.
+- EMLE energies change, because the scheme is new.
+
+### Upgrading
+
+- The `emle` extra no longer needs Sire. PME needs an emle-engine with `electrostatics="pme"`.
+- The `EMLEPotential` options `backend`, `torch_model`, `neighbour_list_frequency`,
+  `lambda_interpolate`, `interpolate_steps` and `dispersion_mode` raise an error. New options:
+  `electrostatics`, `pme_cutoff`, `pme_tolerance`, `switch_width`, `cuda_graph`, `dense_aev`,
+  `combine_ml` and `torch_force`.
+- `EMLEPotential` and `ChargeScaling` on the same atoms raise an error.
+- The OpenFF strategy no longer takes `emle_plus`.
+
+### Removed
+
+- The strategy inputs `mols`, `parm7`, `mm_charges`, `openmm_charges`, `top_file` and `crd_file`,
+  which only EMLE used, and the lambda "levers" of `AlchemicalState` and `SharedContext`.
+- Code nothing used: the factory class of each modification (entry points name the classes;
+  `BaseModificationFactory` can still be registered), `Alchemist.add_modification`,
+  `plot_graph`, `reset_alchemical_graph` and `remove_modification_from_graph`,
+  `BaseModification.find_force_by_name`, `ChargeTransferModification.get_is_donor_acceptor`, and
+  the `fes_ml._compat` package.
+- The `ChargeTransfer` modification.
+
 ## 0.4.0 (2026-12-04)
 
 This release adds protocol files, one output file per window, MBAR analysis and provenance

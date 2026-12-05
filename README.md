@@ -55,7 +55,8 @@ fes-ml-analyse benzene_water_window_*.h5 --decorrelate
 More in the user guide:
 [λ schedules and modifications](https://michellab.github.io/fes-ml/guide/schedules/),
 [running simulations](https://michellab.github.io/fes-ml/guide/running/) (one window per job, restarts),
-[Sire and OpenFF strategies, EMLE](https://michellab.github.io/fes-ml/guide/strategies/),
+[Sire and OpenFF strategies](https://michellab.github.io/fes-ml/guide/strategies/),
+[EMLE embedding](https://michellab.github.io/fes-ml/guide/emle/),
 [alchemical groups](https://michellab.github.io/fes-ml/guide/groups/),
 [writing a modification](https://michellab.github.io/fes-ml/guide/extending/),
 [logging](https://michellab.github.io/fes-ml/guide/logging/).

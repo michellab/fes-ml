@@ -46,4 +46,4 @@ Tests that need optional packages (`requires_sire`, `requires_openff`, `requires
 are skipped automatically when those packages are missing.
 
 Energies of full systems are evaluated on CUDA in double precision when a GPU is present, otherwise on
-the Reference platform. The CPU platform is avoided because it rejects fes-ml softcore systems (B31).
+the Reference platform. The CPU platform is avoided because it rejects fes-ml softcore systems.

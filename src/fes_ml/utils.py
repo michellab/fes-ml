@@ -6,8 +6,20 @@ from typing import Any, Dict
 import openmm as _mm
 
 
-def is_number(value) -> bool:
-    """Return True for real numbers (int, float, NumPy scalars), but not for booleans."""
+def is_number(value: Any) -> bool:
+    """
+    Return True for real numbers (int, float, NumPy scalars), but not for booleans.
+
+    Parameters
+    ----------
+    value : Any
+        The value to check.
+
+    Returns
+    -------
+    bool
+        True if ``value`` is a real number and not a bool.
+    """
     return isinstance(value, numbers.Real) and not isinstance(value, bool)
 
 
@@ -77,7 +89,7 @@ def write_system_to_xml(system: _mm.System, filename: str) -> None:
         outfile.write(_mm.XmlSerializer.serialize(system))
 
 
-def plot_lambda_schedule(lambda_schedule: dict, output_file: str = None, *args, **kwargs) -> None:
+def plot_lambda_schedule(lambda_schedule: dict, output_file: str = None, *args: Any, **kwargs: Any) -> None:
     """
     Plot the lambda schedule.
 
@@ -88,6 +100,10 @@ def plot_lambda_schedule(lambda_schedule: dict, output_file: str = None, *args, 
         The keys of the dictionary are the λ parameters and the values are lists of λ values.
     output_file : str, optional, default=None
         The name of the output file to save the plot. If None, the plot is shown.
+    *args : Any
+        Positional arguments for ``Axes.plot``.
+    **kwargs : Any
+        Keyword arguments for ``Axes.plot``.
     """
     import matplotlib.pyplot as plt
 

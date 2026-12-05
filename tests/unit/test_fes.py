@@ -148,7 +148,7 @@ def test_set_velocities_accepts_int_temperature(states, tmp_path):
 
 
 def test_emle_kwargs_is_passed_to_emle_with_a_deprecation_warning(tmp_path, states, monkeypatch):
-    """B35: ``emle_kwargs`` (documented in the README) was silently ignored."""
+    """``emle_kwargs`` (documented in the README) was silently ignored."""
     calls = []
 
     def fake_create(strategy_name="sire", *args, **kwargs):
@@ -172,7 +172,7 @@ def test_emle_kwargs_is_passed_to_emle_with_a_deprecation_warning(tmp_path, stat
 
 
 def test_extra_positional_arguments_are_rejected(tmp_path):
-    """B28: positional extras were passed after keyword arguments ("multiple values")."""
+    """Positional extras were passed after keyword arguments ("multiple values")."""
     with pytest.raises(TypeError, match="keyword arguments only"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states({"Toy": [1.0]}, [0], None, "sire", "extra")
 
@@ -201,7 +201,7 @@ def test_lambda_outside_unit_interval_warns(tmp_path, states, monkeypatch):
 
 
 def test_checkpoint_holds_plain_data(tmp_path, states):
-    """R4: checkpoints store arrays and counters, not the FES object or OpenMM objects."""
+    """Checkpoints store arrays and counters, not the FES object or OpenMM objects."""
     import pickle
 
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
@@ -225,7 +225,7 @@ def test_checkpoint_holds_plain_data(tmp_path, states):
 
 
 def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
-    """Checkpoints written before R4 pickled FES.__dict__ (attribute names); they must still restart."""
+    """Older checkpoints pickled FES.__dict__ (attribute names); they must still restart."""
     import pickle
 
     import openmm.unit as unit
@@ -236,7 +236,7 @@ def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
         "checkpoint_frequency": 5,
         "_iter": 2,
         "_alc_id": 1,
-        "_pos": positions,  # name before B30
+        "_pos": positions,  # an older name
         "_pbc": states[0].context.getState().getPeriodicBoxVectors(),
         "_U_kl": [[1.0, 2.0], [3.0, 4.0]],
         "_U_kln": [[[0.0], [0.0]]],

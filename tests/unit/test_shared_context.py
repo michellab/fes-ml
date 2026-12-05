@@ -1,5 +1,5 @@
 """
-λ windows that share one OpenMM Context (R3): FES.create_alchemical_states(..., shared_context=True).
+λ windows that share one OpenMM Context: FES.create_alchemical_states(..., shared_context=True).
 
 The toy decoupling system (three-atom ligand, three solvent atoms, one ion) is built through the real
 Alchemist; the expected energies come from one System and Context per window, as without sharing.
@@ -138,17 +138,12 @@ class _Source(BaseModification):
 
 
 class _Follower(BaseModification):
-    """Holds λ outside OpenMM, like EMLE's calculator; with a lever unless WITH_LEVER is False."""
+    """Takes its λ from FakeSource; builds it into the System (no global parameter)."""
 
     NAME = "FakeFollower"
     LAMBDA_FROM = "FakeSource"
-    LAMBDA_LEVER = "lambda_follower"
-    WITH_LEVER = True
-    seen: list = []
 
     def apply(self, system, alchemical_atoms, lambda_value=None, *args, **kwargs):
-        if self.WITH_LEVER:
-            self._lambda_levers = {"lambda_fake": _Follower.seen.append}
         return system
 
 
@@ -158,46 +153,8 @@ def fake_pair(monkeypatch):
         monkeypatch.setitem(Alchemist._modification_factories, name, None)
     Alchemist.register_modification("FakeSource", _Source)
     Alchemist.register_modification("FakeFollower", _Follower)
-    monkeypatch.setattr(_Follower, "seen", [])
 
 
-def test_inherited_lambda_outside_openmm_follows_the_windows(tmp_path, monkeypatch, reference_platform, fake_pair):
-    """A modification holding its λ outside OpenMM gets each window's value through its lever (EMLE)."""
-
-    def create(strategy_name, alchemical_atoms, lambda_schedule, modifications_kwargs=None, **kwargs):
-        system = oracle.copy_system(_toy_system(periodic=False))
-        alchemist = Alchemist()
-        alchemist.create_alchemical_graph(lambda_schedule)
-        alchemist.apply_modifications(system, LIGAND, modifications_kwargs or {})
-        state = toy_alchemical_state(system, reference_platform, _positions(), modifications=dict(lambda_schedule))
-        levers: dict = {}
-        for modification in alchemist.modifications():
-            for name, lever in modification.lambda_levers.items():
-                levers.setdefault(name, []).append(lever)
-        state.levers = levers or None
-        return state
-
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", create)
-    states = _create(tmp_path, {"FakeSource": [0.0, 0.5, 1.0]}, shared_context=True).alchemical_states
-    _Follower.seen.clear()
-
-    states[2].activate()
-    assert _Follower.seen == [1.0] and states[2].context.getParameter("lambda_fake") == 1.0
-    _Follower.seen.clear()
-    reduced_potentials(states, _positions(), [mm.Vec3(3, 0, 0), mm.Vec3(0, 3, 0), mm.Vec3(0, 0, 3)] * unit.nanometer, KT)
-    assert _Follower.seen == [0.0, 0.5, 1.0, 1.0]  # every window, then back to the active one
-
-
-def test_inherited_lambda_without_a_lever_is_rejected(tmp_path, toy_factory, monkeypatch, fake_pair):
-    """EMLE's Torch backend keeps λ fixed: it cannot follow the windows."""
-    monkeypatch.setattr(_Follower, "WITH_LEVER", False)
-
-    with pytest.raises(ValueError, match=r"FakeFollower:default.*no lever"):
-        _create(tmp_path, {"FakeSource": [0.0, 1.0]}, shared_context=True)
-
-
-def test_inherited_lambda_built_in_without_lever_support_is_rejected(tmp_path, toy_factory, monkeypatch, fake_pair):
-    monkeypatch.setattr(_Follower, "LAMBDA_LEVER", None)
-
+def test_inherited_lambda_built_in_is_rejected(tmp_path, toy_factory, fake_pair):
     with pytest.raises(ValueError, match=r"FakeFollower:default \(λ from FakeSource\)"):
         _create(tmp_path, {"FakeSource": [0.0, 1.0]}, shared_context=True)

@@ -25,7 +25,7 @@ Reference: T. C. Beutler, A. E. Mark, R. C. van Schaik, P. R. Gerber, W. F. van 
 Chem. Phys. Lett. 222, 529-539 (1994).
 """
 
-from typing import Callable, Dict, Iterable, Optional, Sequence, Tuple
+from typing import Dict, Iterable, Optional, Sequence, Tuple
 
 import numpy as np
 import openmm as mm
@@ -377,11 +377,4 @@ def without_dispersion_correction(system: mm.System) -> mm.System:
     """Copy of the system with the NonbondedForce dispersion correction switched off."""
     system = copy_system(system)
     nonbonded_force(system).setUseDispersionCorrection(False)
-    return system
-
-
-def edit_copy(system: mm.System, edit: Callable[[mm.System], None]) -> mm.System:
-    """Copy a system and apply an explicit edit to the copy."""
-    system = copy_system(system)
-    edit(system)
     return system

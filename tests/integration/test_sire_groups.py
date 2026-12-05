@@ -10,6 +10,7 @@ References:
   L * (E_ML - E_MM internal) for its region only.
 """
 
+import openmm as mm
 import openmm.app as app
 import pytest
 
@@ -70,5 +71,9 @@ def test_two_ml_groups_match_openmm_ml(in_tmp_path, benzene_water_files, energy_
     reference = mixed["benzene"] + mixed["water"] - oracle.potential_energy(base, positions, energy_platform, box)
 
     assert oracle.potential_energy(state.system, positions, energy_platform, box) == pytest.approx(reference, rel=1e-6, abs=1e-2)
-    names = {state.system.getForce(i).getName() for i in range(state.system.getNumForces())}
-    assert {"MLInterpolation:benzene", "MLInterpolation:water"} <= names
+    # Each group scales its own MM terms by (1 - lambda), with no CustomCVForce
+    forces = state.system.getForces()
+    names = [force.getName() for force in forces]
+    for group in ("benzene", "water"):
+        assert any(name.startswith(f"MLInterpolation:{group}: ") for name in names)
+    assert not any(isinstance(force, mm.CustomCVForce) for force in forces)
