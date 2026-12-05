@@ -10,14 +10,22 @@ works of forward and reverse switches into free energies (Jarzynski, BAR).
 The path between the end states goes through the windows of the schedule: window i is at
 progress i / (windows - 1), and each global parameter changes linearly between neighbouring
 windows. Several λ parameters can so switch together, or one after the other.
+
+The work needs only the energy of the force groups whose forces use a λ that changes: the other
+groups give the same energy before and after an increment. A switch evaluates only these groups.
+With ``lambda_interval`` above 1, the parameters change every ``lambda_interval`` steps, in larger
+increments, and the energy is evaluated less often. The work is exact for this protocol too.
 """
 
 import logging
-from typing import Callable, Dict, List, Optional, Sequence
+import math
+from typing import Callable, Dict, List, Optional, Sequence, Set
 
+import openmm as _mm
 import openmm.unit as _unit
 
 from ..alchemical import AlchemicalState
+from .shared_context import _torch_force_parameters
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +80,57 @@ def interpolate(path: Sequence[Dict[str, float]], progress: float) -> Dict[str, 
     return {name: (1.0 - fraction) * value + fraction * after[name] for name, value in before.items()}
 
 
-def _potential_energy(state: AlchemicalState) -> float:
+def _force_parameters(force: _mm.Force) -> List[str]:
+    """
+    Return the names of the global parameters that the energy of a force uses.
+
+    Parameters
+    ----------
+    force : openmm.Force
+        The force. The parameters of a CustomCVForce include those of its collective variables.
+
+    Returns
+    -------
+    list of str
+        The names of the global parameters. Empty for a force with none.
+    """
+    names = _torch_force_parameters(force)
+    if names is not None:
+        return names
+    names = []
+    if hasattr(force, "getNumGlobalParameters"):
+        names += [force.getGlobalParameterName(i) for i in range(force.getNumGlobalParameters())]
+    if isinstance(force, _mm.CustomCVForce):
+        for i in range(force.getNumCollectiveVariables()):
+            names += _force_parameters(force.getCollectiveVariable(i))
+    return names
+
+
+def dependent_groups(system: _mm.System, path: Sequence[Dict[str, float]]) -> Optional[Set[int]]:
+    """
+    Return the force groups whose energy changes along ``path``.
+
+    Parameters
+    ----------
+    system : openmm.System
+        The System of the shared Context.
+    path : sequence of dict of str to float
+        The global parameters of each window.
+
+    Returns
+    -------
+    set of int or None
+        The groups with a force that uses a global parameter that changes along the path. None if
+        that is every group of the System, so that the energy of all groups is needed.
+    """
+    changing = {name for name in path[0] if any(window[name] != path[0][name] for window in path)}
+    groups = {force.getForceGroup() for force in system.getForces() if changing & set(_force_parameters(force))}
+    if groups == {force.getForceGroup() for force in system.getForces()}:
+        return None
+    return groups
+
+
+def _potential_energy(state: AlchemicalState, groups: Optional[Set[int]] = None) -> float:
     """
     Return the potential energy of the Context of ``state``, in kJ/mol.
 
@@ -80,17 +138,29 @@ def _potential_energy(state: AlchemicalState) -> float:
     ----------
     state : AlchemicalState
         The state whose Context is evaluated, at its current parameters and positions.
+    groups : set of int, optional
+        The force groups to evaluate. None evaluates all of them.
 
     Returns
     -------
     float
         The potential energy in kJ/mol.
     """
-    energy = state.context.getState(getEnergy=True).getPotentialEnergy()
+    if groups is None:
+        energy = state.context.getState(getEnergy=True).getPotentialEnergy()
+    else:
+        energy = state.context.getState(getEnergy=True, groups=groups).getPotentialEnergy()
     return float(energy.value_in_unit(_unit.kilojoule_per_mole))
 
 
-def switch(state: AlchemicalState, path: Sequence[Dict[str, float]], nsteps: int, kT: _unit.Quantity) -> float:
+def switch(
+    state: AlchemicalState,
+    path: Sequence[Dict[str, float]],
+    nsteps: int,
+    kT: _unit.Quantity,
+    lambda_interval: int = 1,
+    groups: Optional[Set[int]] = None,
+) -> float:
     """
     Run one switch along ``path`` from the configuration of the Context, and return its work.
 
@@ -104,9 +174,15 @@ def switch(state: AlchemicalState, path: Sequence[Dict[str, float]], nsteps: int
     path : sequence of dict of str to float
         The global parameters of each window, from the start state of the switch to its end state.
     nsteps : int
-        The number of steps of the switch: the parameters change by one increment before each step.
+        The number of steps of the switch.
     kT : openmm.unit.Quantity
         The molar thermal energy.
+    lambda_interval : int, optional, default=1
+        The number of steps between changes of the parameters. The parameters change by one
+        increment before the first step and then every ``lambda_interval`` steps.
+    groups : set of int, optional
+        The force groups whose energy changes along the path (:func:`dependent_groups`). None
+        evaluates all groups.
 
     Returns
     -------
@@ -116,14 +192,15 @@ def switch(state: AlchemicalState, path: Sequence[Dict[str, float]], nsteps: int
     shared, integrator = state.shared, state.context.getIntegrator()
     assert shared is not None
     kT_kj_mol = float(kT.value_in_unit(_unit.kilojoule_per_mole))
+    updates = math.ceil(nsteps / lambda_interval)
     work = 0.0
-    energy = _potential_energy(state)
-    for step in range(1, nsteps + 1):
-        shared.set_parameters(interpolate(path, step / nsteps))
-        work += _potential_energy(state) - energy
-        integrator.step(1)
-        if step < nsteps:
-            energy = _potential_energy(state)
+    energy = _potential_energy(state, groups)
+    for update in range(1, updates + 1):
+        shared.set_parameters(interpolate(path, update / updates))
+        work += _potential_energy(state, groups) - energy
+        integrator.step(min(lambda_interval, nsteps - (update - 1) * lambda_interval))
+        if update < updates:
+            energy = _potential_energy(state, groups)
     return work / kT_kj_mol
 
 
@@ -135,6 +212,7 @@ def run_switches(
     steps_between: int,
     kT: _unit.Quantity,
     record: Optional[Callable[[float], None]] = None,
+    lambda_interval: int = 1,
 ) -> List[float]:
     """
     Run switches from the equilibrium sampling of ``state``, and return their works.
@@ -159,6 +237,8 @@ def run_switches(
         The molar thermal energy.
     record : callable, optional
         A function called with the work of each switch, in kT, as soon as it is known.
+    lambda_interval : int, optional, default=1
+        The number of steps between changes of the parameters (see :func:`switch`).
 
     Returns
     -------
@@ -167,11 +247,12 @@ def run_switches(
     """
     state.activate()
     context = state.context
+    groups = dependent_groups(context.getSystem(), path)
     works = []
     for index in range(nswitches):
         state.simulation.step(steps_between)
         saved = context.getState(getPositions=True, getVelocities=True, getParameters=True)
-        work = switch(state, path, nsteps, kT)
+        work = switch(state, path, nsteps, kT, lambda_interval, groups)
         context.setState(saved)
         works.append(work)
         if record is not None:

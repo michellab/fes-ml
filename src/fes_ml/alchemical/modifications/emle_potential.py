@@ -207,7 +207,7 @@ class EMLEPotentialModification(BaseModification):
         import torch
 
         from ..._torch import models
-        from ..._torch.force import TORCH_FORCE_GROUP, fused_ops_available, make_torch_force
+        from ..._torch.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
 
         self._check_options(kwargs)
         if topology is None:
@@ -266,6 +266,7 @@ class EMLEPotentialModification(BaseModification):
             fused_ops = fused_ops_available(torch_device)
         if dense_aev is None:
             dense_aev = not fused_ops
+        check_dense_aev(dense_aev, len(alchemical_atoms))
         options: dict = {"electrostatics": electrostatics}
         if electrostatics == "pme":
             options.update(pme_cutoff=_angstrom(pme_cutoff), pme_tolerance=pme_tolerance)

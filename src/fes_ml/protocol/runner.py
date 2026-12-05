@@ -139,6 +139,7 @@ def _run_replica_exchange(protocol: Protocol) -> None:
         production["iterations"],
         production["steps_per_iteration"],
         reporters=_trajectory_reporters(protocol, append=restarted),
+        seed=sampling["seed"],
     )
 
 
@@ -174,8 +175,9 @@ def _run_switching(protocol: Protocol, analyse: bool) -> Optional[Any]:
     :meth:`fes_ml.FES.run_switching` runs ``sampling.production.iterations`` switches of
     ``sampling.switching.steps`` steps in each direction, with
     ``sampling.production.steps_per_iteration`` steps of equilibrium dynamics before each. The
-    works go to ``<output.directory>/<name>_switching.h5``. There are no checkpoints: a rerun skips
-    a complete run, and starts an incomplete one again.
+    works go to ``<output.directory>/<name>_switching.h5``. With ``checkpoint.restart``, a rerun
+    skips a complete run, and adds the missing switches to an incomplete one, after a new
+    minimisation and equilibration of the end states.
 
     Parameters
     ----------
@@ -210,7 +212,14 @@ def _run_switching(protocol: Protocol, analyse: bool) -> Optional[Any]:
             fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"], window=window)
             if sampling["equilibration"]["steps"]:
                 fes.equilibrate(sampling["equilibration"]["steps"], window=window)
-        fes.run_switching(production["iterations"], switching["steps"], production["steps_per_iteration"], directions)
+        fes.run_switching(
+            production["iterations"],
+            switching["steps"],
+            production["steps_per_iteration"],
+            directions,
+            lambda_interval=switching["lambda_interval"],
+            resume=protocol.data["checkpoint"]["restart"],
+        )
     return analyse_protocol(protocol) if analyse else None
 
 
@@ -302,7 +311,7 @@ def analyse_protocol(protocol: Protocol) -> Any:
         the second. For a switching run, a NEQResult.
     """
     from .. import analysis
-    from ..io.output import read_switching, switching_file
+    from ..io.output import read_exchange_statistics, read_switching, switching_file
 
     if protocol.legs:
         return _combine_legs(protocol, [analyse_protocol(leg) for leg in protocol.legs.values()])
@@ -313,6 +322,9 @@ def analyse_protocol(protocol: Protocol) -> Any:
     else:
         windows = analysis.load_windows(protocol.window_files())
         result = analysis.mbar(windows, discard=settings["discard"], decorrelate=settings["decorrelate"])
+        statistics = read_exchange_statistics(protocol.window_files())
+        if statistics is not None:
+            result.acceptance_rates = statistics["acceptance_rates"]
     with open(os.path.join(protocol.output_dir, "result.json"), "w") as handle:
         json.dump(result.summary(), handle, indent=1)
     logger.info(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")

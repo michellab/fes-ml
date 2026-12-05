@@ -98,6 +98,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `sampling.production.steps_per_iteration` | required | Steps between samples. With `switching`: equilibrium steps before each switch. |
 | `sampling.switching.steps` | | With `switching`: the steps of each switch. |
 | `sampling.switching.directions` | `both` | With `switching`: `both`, `forward` or `reverse`. |
+| `sampling.switching.lambda_interval` | `1` | With `switching`: the steps between changes of lambda. |
 | `execution.windows` | `all` | The windows that `fes-ml run` runs: `all`, or a list. |
 | `checkpoint.every` | `10` | Iterations between checkpoints. `0` turns them off. |
 | `checkpoint.restart` | `true` | Continue windows from their checkpoints, and skip complete windows. |
@@ -105,8 +106,9 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `output.trajectory_every` | `0` | Steps between trajectory frames. `0` writes no trajectory. |
 | `analysis.discard`, `analysis.decorrelate` | `0`, `true` | The samples that MBAR uses (see [analysis](analysis.md#free-energies-with-mbar)). |
 | `legs` | `{}` | Two legs, each with its changes to the protocol (see below). |
+| `sampling.seed` | none | An integer from 1 makes the run reproducible: integrator, velocities and swaps. |
 
-Protocol files do not support lambda schedule presets, random seeds, multiple time stepping and
+Protocol files do not support lambda schedule presets, multiple time stepping and
 atom selections yet. fes-ml gives an error if a file uses them. For multiple time stepping, use
 `fes_ml.MTS` from [Python](running.md#multiple-time-stepping).
 
@@ -167,6 +169,7 @@ select windows.
 
 The checkpoint (`<name>.pickle`), the window output files (`<name>_window_<k>.h5`), the
 provenance and the swap statistics (`<name>_replica_exchange.json`) are in the output directory.
+`result.json` has the acceptance rates of the swaps too.
 The trajectories are in the window directories. If you run the protocol again, it continues from
 the checkpoint.
 
@@ -202,6 +205,7 @@ equilibrium dynamics before each switch. It writes `<name>_switching.h5` and `re
 (Jarzynski and BAR, see [analysis](analysis.md#free-energies-from-switches)) to the output
 directory.
 
-If you run the protocol again, a complete run does not run again, and an incomplete run starts
-again. `analysis.discard` and `analysis.decorrelate` do not apply. A protocol with `legs` cannot
-use switching yet.
+If you run the protocol again, a complete run does not run again. An incomplete run minimises
+and equilibrates the end states again, and adds the missing switches to the works file.
+`analysis.discard` and `analysis.decorrelate` do not apply. With `legs`, each leg runs its
+switches, and the result is the first leg minus the second, as for windows.

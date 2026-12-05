@@ -132,19 +132,23 @@ works["forward"], works["reverse"]   # the work of each switch, in kT
   configurations are not correlated.
 - Each step first changes lambda by one increment, then moves the atoms by one step. So a switch
   of `nsteps` steps has `nsteps` lambda increments. With `nsteps=1`, the switch is one free
-  energy perturbation.
+  energy perturbation. With `lambda_interval=m`, lambda changes every m steps instead, in
+  larger increments. The work is exact for this protocol too.
 - The path goes through the windows of the schedule. Window i is at the fraction i / (windows - 1)
   of the switch, and each global parameter changes linearly between neighbour windows. With two
   windows, all lambda values change together and linearly. With more windows, they can change
   one after the other, for example the electrostatics first and the sterics next.
 - The works go to `<output_prefix>_switching.h5` during the run (see
   [Output files and analysis](analysis.md#free-energies-from-switches)).
-- There are no checkpoints. A run that stops keeps the works that it wrote, but it does not
-  continue.
+- With `resume=True`, a run adds to an existing works file only the switches that it does not
+  have yet. The new switches start from new equilibrium sampling. The file must hold switches
+  with the same schedule, temperature, `nsteps` and `lambda_interval`, else fes-ml stops with an
+  error.
 
-Each step of a switch evaluates the energy two times, before and after the lambda increment, and
-the forces of the step. With ML potentials, a switch step costs about the same as three steps of
-equilibrium dynamics.
+Each lambda increment needs the energy before and after it. fes-ml evaluates only the force
+groups that use a lambda that changes, because the other groups give the same energy before and
+after. An ML potential uses its lambda, so its group is always evaluated. A `lambda_interval`
+above 1 evaluates the energy less often.
 
 In a [protocol file](protocol.md#non-equilibrium-switching), set
 `sampling.production.method: switching`.

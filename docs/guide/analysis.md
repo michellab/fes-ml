@@ -42,7 +42,9 @@ fes-ml-analyse run_window_*.h5 --decorrelate --json result.json
 
 The command prints the free energy of the last state minus that of the first state, in kJ/mol
 and kcal/mol, with its statistical uncertainty. It also prints the smallest overlap between
-neighbour states. For a decoupling schedule (coupled first, decoupled last), the solvation free
+neighbour states. For a replica exchange run, it also prints the fraction of accepted swaps
+between neighbour windows, from `<prefix>_replica_exchange.json` next to the window files. For
+a decoupling schedule (coupled first, decoupled last), the solvation free
 energy is minus this value. You can run the command on windows that are not complete.
 
 The analysis stops with an error when:

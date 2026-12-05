@@ -241,7 +241,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         import torch
 
         from ..._torch import models
-        from ..._torch.force import TORCH_FORCE_GROUP, fused_ops_available, make_torch_force
+        from ..._torch.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
         from .ml_interpolation import MLInterpolationModification
 
         device = torch.device(options.get("device") or ("cuda" if torch.cuda.is_available() else "cpu"))
@@ -255,6 +255,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             fused = options.get("fused_ops")
             fused = fused_ops_available(device) if fused is None else fused
             features = {"use_fused_ops": fused, "dense_aev": not fused}
+            check_dense_aev(not fused, len(atomic_numbers))
             if name == "ani2x":
                 model = emle.models.ANI2xEMLE(model_index=model_index, device=device, **features)
                 models.ANINetworks.install(model, atomic_numbers)

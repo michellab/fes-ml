@@ -236,10 +236,13 @@ class AlchemicalStateCreationStrategy(ABC):
         simulation = _app.Simulation(simulation_topology, base.system, integrator, base.platform)
         simulation.context.setPositions(base.positions)
         if base.set_velocities:
+            # With a seed in the integrator, the velocities are reproducible too
+            seed = integrator.getRandomNumberSeed() if hasattr(integrator, "getRandomNumberSeed") else 0
+            seed_args = (seed,) if seed else ()
             try:
-                simulation.context.setVelocitiesToTemperature(integrator.getTemperature())
+                simulation.context.setVelocitiesToTemperature(integrator.getTemperature(), *seed_args)
             except AttributeError:
-                simulation.context.setVelocitiesToTemperature(base.velocities_temperature)
+                simulation.context.setVelocitiesToTemperature(base.velocities_temperature, *seed_args)
         self._report_energy_decomposition(simulation.context, base.system)
 
         state = AlchemicalState(

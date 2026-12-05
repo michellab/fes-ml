@@ -90,3 +90,14 @@ def test_python_force_copies_and_serialises():
 def test_unknown_torch_force():
     with pytest.raises(ValueError, match="torch_force"):
         make_torch_force(Harmonic(), True, [], "jax")
+
+
+def test_dense_features_on_a_large_ml_region_warn(caplog):
+    from fes_ml._torch.force import check_dense_aev
+
+    with caplog.at_level("WARNING", logger="fes_ml._torch.force"):
+        check_dense_aev(True, 22)
+        check_dense_aev(False, 300)
+        assert not caplog.records
+        check_dense_aev(True, 300)
+    assert "300 atoms" in caplog.text

@@ -119,7 +119,7 @@ files = ["src/fes_ml"]
 
 [[tool.mypy.overrides]]
 # Not yet clean; remove a module from this list once mypy passes on it.
-module = ["fes_ml.fes", "fes_ml.alchemical.strategies.openff_strategy"]
+module = ["fes_ml.alchemical.strategies.openff_strategy"]
 ignore_errors = true
 
 [tool.pytest.ini_options]

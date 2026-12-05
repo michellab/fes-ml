@@ -111,7 +111,7 @@ def test_partial_charges_method_is_used(in_tmp_path):
 
 
 def test_hydrogen_mass_none_leaves_masses_unchanged(in_tmp_path):
-    """``hydrogen_mass=None`` raised although the docstring says it leaves masses unchanged."""
+    """``hydrogen_mass=None`` used to raise, although the docstring says it leaves masses unchanged."""
     state = _openff_state({"ChargeScaling": 1.0}, hydrogen_mass=None)
     masses = [state.system.getParticleMass(i).value_in_unit(unit.dalton) for i in ETHANOL]
     expected = [atom.mass.m for atom in _ethanol().atoms]
