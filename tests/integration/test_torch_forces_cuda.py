@@ -18,7 +18,7 @@ pytest.importorskip("emle.models")
 
 from fes_ml.alchemical.modifications.emle_potential import EMLEPotentialModification  # noqa: E402
 
-from ..unit.test_emle_force import ML, POSITIONS_NM, _system  # noqa: E402
+from ..unit.torch_forces.test_emle_force import ML, POSITIONS_NM, _system  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.requires_emle]
 NOISE = 5e-3  # kJ/mol: float32 on CUDA

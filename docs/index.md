@@ -1,52 +1,103 @@
 # fes-ml
 
-fes-ml runs alchemical free-energy simulations with hybrid machine-learning / molecular-mechanics
-(ML/MM) potentials on top of [OpenMM](https://openmm.org).
+fes-ml runs alchemical free energy calculations on [OpenMM](https://openmm.org), with MM and
+hybrid machine learning / molecular mechanics (ML/MM) potentials.
 
-You describe *what changes* between the end states as a **λ schedule** of named
-[modifications](guide/schedules.md): decoupling (`LJSoftCore`, `ChargeScaling`), MM → ML
-interpolation (`MLInterpolation`, `MLCorrection`), electrostatic embedding (`EMLEPotential`), and
-others. fes-ml builds one OpenMM System per λ window, samples every window, and returns the reduced
-potentials `U_kln` for MBAR.
+You give the changes between the end states as a lambda schedule of
+[modifications](guide/schedules.md): decoupling (`LJSoftCore`, `ChargeScaling`), MM to ML
+interpolation (`MLInterpolation`, `MLCorrection`), electrostatic embedding (`EMLEPotential`), a
+binding restraint (`BoreschRestraint`), and others. fes-ml builds one state for each lambda
+window, samples the windows, and computes the free energy.
 
 ## Quick start
 
+A [protocol file](guide/protocol.md) describes the run. This one decouples benzene from water:
+
+```yaml
+schema_version: 1
+name: benzene
+
+system:
+  strategy: openff
+  ligand: {smiles: "c1ccccc1"}
+  solvent: {smiles: "O", count: 1000}
+
+alchemical_groups:
+  ligand: {atoms: "0-11"}             # benzene is the first molecule
+
+lambda_schedule:
+  ChargeScaling:ligand: [1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
+  LJSoftCore:ligand:    [1.0, 1.0, 1.0, 0.75, 0.5, 0.25, 0.0]
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 2 fs
+
+sampling:
+  equilibration: {steps: 50_000}
+  production: {iterations: 1000, steps_per_iteration: 500}
+
+output: {directory: results}
+```
+
+Check it, run it, and compute the free energy with MBAR:
+
+```bash
+fes-ml validate benzene.yaml
+fes-ml run benzene.yaml               # all windows, then MBAR
+fes-ml run benzene.yaml --window 3    # or one window in each job
+fes-ml analyse benzene.yaml
+```
+
+The result is the free energy of the decoupled state minus that of the coupled state. The
+[examples](https://github.com/michellab/fes-ml/tree/main/examples) have a protocol file for
+each task: a hydration free energy with two legs, an MM to ML/MM correction with EMLE, the same
+with non-equilibrium switching, replica exchange, and a binding free energy template.
+
+## Python API
+
+The same calculation from Python:
+
 ```python
-from fes_ml import FES, config_logger
+import glob
 
-config_logger()  # print progress messages
+from fes_ml import FES, analysis, config_logger
 
-lambda_schedule = {
-    "LJSoftCore":    [1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0, 0.0, 0.0],
-    "ChargeScaling": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0],
-}
+config_logger()  # print the progress messages of fes-ml
 
-fes = FES(output_prefix="benzene_water")
+fes = FES(output_prefix="benzene")
 fes.create_alchemical_states(
-    lambda_schedule=lambda_schedule,
-    alchemical_atoms=list(range(12)),  # benzene is the first molecule: atoms 0 to 11
+    lambda_schedule={
+        "ChargeScaling": [1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "LJSoftCore": [1.0, 1.0, 1.0, 0.75, 0.5, 0.25, 0.0],
+    },
+    alchemical_atoms=list(range(12)),
     smiles_ligand="c1ccccc1",
     smiles_solvent="O",
 )
 fes.minimize(max_iterations=1000)
-fes.equilibrate(100_000)                      # 100 ps at 1 fs per state
-fes.run_production_batch(1000, 1000)  # 1000 samples, 1 ps apart; writes benzene_water_window_<k>.h5
+fes.equilibrate(50_000)
+fes.run_production_batch(niterations=1000, nsteps=500)   # writes benzene_window_<k>.h5
+
+result = analysis.mbar(analysis.load_windows(glob.glob("benzene_window_*.h5")), decorrelate=True)
+print(result.free_energy(unit="kcal/mol"), result.uncertainty(unit="kcal/mol"))
 ```
 
-Then compute the free energy with MBAR:
+## User guide
 
-```bash
-fes-ml-analyse benzene_water_window_*.h5 --decorrelate
-```
-
-## Where to go next
-
-- [Installation](installation.md): which extras you need.
-- [λ schedules and modifications](guide/schedules.md): what each modification does.
-- [Running simulations](guide/running.md): minimisation, equilibration, production, restarts.
-- [EMLE embedding](guide/emle.md): electrostatic embedding of the ML region, without Sire.
-- [Creation strategies](guide/strategies.md): Sire or OpenFF, and dynamics options.
-- [Alchemical groups and dependencies](guide/groups.md): several regions in one schedule, and how
-  the modifications are ordered.
+- [Installation](installation.md): the extras that each feature needs.
+- [Protocol files](guide/protocol.md): describe a run in YAML, and run it with `fes-ml`.
+- [Running simulations](guide/running.md): the Python API, one window per job, one Context for
+  all windows, replica exchange, non-equilibrium switching, restarts and provenance.
+- [Output files and analysis](guide/analysis.md): window files, MBAR, two legs, BAR and
+  Jarzynski.
+- [Lambda schedules and modifications](guide/schedules.md): what each modification does.
+- [EMLE embedding](guide/emle.md): electrostatic embedding of the ML region.
+- [Binding free energies](guide/binding.md): Boresch restraints and the standard-state
+  correction.
+- [Creation strategies](guide/strategies.md): build the system with OpenFF or Sire.
+- [Alchemical groups and dependencies](guide/groups.md): several regions in one schedule.
 - [Writing a modification](guide/extending.md): add your own.
+- [Logging](guide/logging.md).
 - [API reference](api/fes.md).

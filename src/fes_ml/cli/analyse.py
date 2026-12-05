@@ -110,7 +110,7 @@ def _analyse_switching(path: str) -> "NEQResult":
         The estimates from the works.
     """
     from .. import analysis
-    from ..output import read_switching
+    from ..io.output import read_switching
 
     data = read_switching(path)
     result = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K)

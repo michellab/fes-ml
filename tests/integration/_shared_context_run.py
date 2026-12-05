@@ -34,7 +34,7 @@ def _counted(self, state, positions):
 
 
 _torch_force.PythonComputation.__call__ = _counted
-from tests.unit.test_emle_force import ML, POSITIONS_NM, _system  # noqa: E402
+from tests.unit.torch_forces.test_emle_force import ML, POSITIONS_NM, _system  # noqa: E402
 
 
 def run(torch_force):

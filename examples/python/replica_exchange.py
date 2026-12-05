@@ -1,0 +1,57 @@
+"""
+Decouple benzene from water with Hamiltonian replica exchange, then compute the free energy with MBAR.
+
+    python replica_exchange.py
+
+All windows run together. After each iteration, fes-ml tries to swap the configurations of
+neighbour windows. The samples of window k are always taken at the lambda values of window k, so
+the analysis is the same as without swaps. The protocol file
+../protocols/decoupling_replica_exchange.yaml does the same.
+"""
+
+import glob
+import os
+
+import openmm.unit as unit
+
+from fes_ml import FES, analysis, config_logger
+
+OUTPUT = "replica_exchange"
+ITERATIONS = 1000  # samples in each window, and swap attempts
+STEPS_PER_ITERATION = 500  # 1 ps at 2 fs
+SEED = 1  # the random numbers of the swaps
+
+LAMBDA_SCHEDULE = {
+    "ChargeScaling": [1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "LJSoftCore": [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0],
+}
+
+config_logger()
+os.makedirs(OUTPUT, exist_ok=True)
+
+fes = FES(output_prefix=os.path.join(OUTPUT, "benzene"), restart=False)
+fes.create_alchemical_states(
+    lambda_schedule=LAMBDA_SCHEDULE,
+    alchemical_atoms=list(range(12)),
+    modifications_kwargs={"LJSoftCore": {"include_attraction": True, "include_repulsion": True}},
+    strategy_name="openff",
+    smiles_ligand="c1ccccc1",
+    smiles_solvent="O",
+    packmol_kwargs={"number_of_copies": {"solvent": 1000}},
+    forcefields=["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"],
+    temperature=298.15 * unit.kelvin,
+    pressure=1.0 * unit.atmosphere,
+    timestep=2.0 * unit.femtosecond,
+    shared_context=True,  # all windows in one Context
+)
+fes.minimize(max_iterations=1000)
+fes.equilibrate(50_000)
+fes.run_replica_exchange(ITERATIONS, STEPS_PER_ITERATION, seed=SEED)
+
+# One rate for each pair of neighbour windows. A rate near 0 means that two windows overlap too
+# little: add a window between them. The rates are also in replica_exchange/benzene_replica_exchange.json.
+print("Acceptance rates of neighbour windows:", fes.acceptance_rates)
+
+windows = analysis.load_windows(glob.glob(os.path.join(OUTPUT, "benzene_window_*.h5")))
+result = analysis.mbar(windows, decorrelate=True)
+print(f"Decoupling free energy: {result.free_energy(unit='kcal/mol'):.2f} +- {result.uncertainty(unit='kcal/mol'):.2f} kcal/mol")

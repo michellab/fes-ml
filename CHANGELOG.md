@@ -38,6 +38,15 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- New examples: protocol files in `examples/protocols/` for each task, and short Python scripts
+  in `examples/python/`. The README and the user guide start from protocol files.
+- Modules are grouped in packages: `fes_ml.sampling` (shared Context, replica exchange,
+  switching, MTS), `fes_ml.analysis` (`mbar`, `legs`, `neq`), `fes_ml.io` (checkpoint, output,
+  provenance, log) and `fes_ml.protocol` (`schema`, `runner`). `from fes_ml import FES, MTS,
+  analysis, provenance, protocol` and the names of `fes_ml.analysis` and `fes_ml.protocol` work
+  as before; imports of `fes_ml.output`, `fes_ml.checkpoint`, `fes_ml.switching`, `fes_ml.mts` and
+  `fes_ml.log` change to the new paths. Old checkpoints still load. The unit tests are in
+  folders that follow the packages.
 - With an `MLPotential` of ANI-2x or MACE-OFF23 and an `EMLEPotential` in the same group, one
   emle-engine model (ANI2xEMLE or MACEEMLE) computes the in vacuo ML energy and the embedding in
   one force. `combine_ml=False` keeps the two forces apart.

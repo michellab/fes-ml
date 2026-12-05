@@ -2,8 +2,8 @@
 
 ## Groups
 
-A group is a named set of alchemical atoms with its own λ values. Declare the atoms of each group
-once, as a dictionary, and add the group name after a colon in the schedule keys:
+A group is a named set of alchemical atoms with its own lambda values. Give the atoms of each
+group one time, as a dictionary. Then add the group name after a colon in the schedule keys:
 
 ```python
 alchemical_atoms = {
@@ -21,44 +21,49 @@ lambda_schedule = {
 }
 ```
 
+In a [protocol file](protocol.md), the groups are the `alchemical_groups` section, and the keys
+are the same: `LJSoftCore:ligand1`.
+
 Rules:
 
-- A plain list of atoms is the `default` group; a schedule key without a group (`"LJSoftCore"`)
-  means `"LJSoftCore:default"`. Every group used in the schedule must be declared.
-- Groups are either identical or disjoint, and one kind of modification cannot act on the same atom
-  in two groups.
-- Interactions **between** two decoupled groups are scaled by the product of their λ values:
-  `ChargeScaling` gives this for Coulomb, and `LJSoftCore` uses softcore LJ at `λ_a · λ_b`.
-  Interactions with the rest of the system use each group's own λ.
+- A plain list of atoms is the `default` group. A schedule key without a group (`"LJSoftCore"`)
+  means `"LJSoftCore:default"`. You must declare each group that the schedule uses.
+- Two groups are identical or have no atoms in common. One kind of modification cannot act on
+  the same atom in two groups.
+- The product of the lambda values of two decoupled groups scales the interactions between
+  them. `ChargeScaling` does this for Coulomb, and `LJSoftCore` uses softcore LJ at
+  `lambda_a * lambda_b`. The interactions with the rest of the system use the lambda of each
+  group.
 - Each ML group has its own ML forces and its own global parameter, `lambda_interpolate_<group>`.
-- `modifications_kwargs` is looked up by `Name:group` first, then by `Name`.
+- fes-ml looks up `modifications_kwargs` by `Name:group` first, then by `Name`.
 
 ## Dependencies
 
-Each modification class declares how it relates to others:
+Each modification class declares how it relates to other modifications:
 
 | Attribute | Meaning |
 |---|---|
-| `pre_dependencies` | modifications that must be applied **before** this one; added automatically |
-| `post_dependencies` | modifications that must be applied **after** this one; added automatically |
-| `excludes` | modifications that must **not** be applied to this group, even if another one requires them |
-| `phase` | stage used to order modifications that have no dependency between them |
-| `requires_lambda` | the modification needs a λ value; a missing one raises `ValueError` before anything is applied |
-| `inputs` | keyword arguments the creation strategy provides, such as `topology` |
+| `pre_dependencies` | modifications to apply before this one. fes-ml adds them. |
+| `post_dependencies` | modifications to apply after this one. fes-ml adds them. |
+| `excludes` | modifications not to apply to this group, also if another modification requires them |
+| `phase` | the stage that orders modifications with no dependency between them |
+| `requires_lambda` | the modification needs a lambda value. If one is missing, fes-ml raises a `ValueError` before it applies a modification. |
+| `inputs` | keyword arguments that the creation strategy gives, such as `topology` |
 
-A dependency belongs to the group of the modification that requires it and acts on the same atoms
-(for example `IntraMolecularNonBondedForces:ligand1` for `LJSoftCore:ligand1`). If several
-modifications require it with the same atoms, it is applied once.
+A dependency belongs to the group of the modification that requires it, and acts on the same
+atoms. For example, `LJSoftCore:ligand1` requires `IntraMolecularNonBondedForces:ligand1`. If
+several modifications require a dependency with the same atoms, fes-ml applies it one time.
 
-Modifications are applied in topological order of this graph. Ties are broken by phase, then by
-name, so the result does not depend on the order of the schedule keys or on the group names:
+fes-ml applies the modifications in the topological order of this graph. The phase, then the
+name, decide between modifications with no order in the graph. So the result does not depend on
+the order of the schedule keys or on the group names:
 
 | Phase | What happens |
 |---|---|
 | `PREPARE` | read the unmodified system (copy the intramolecular nonbonded terms) |
 | `PARAMETERS` | change nonbonded parameters or add nonbonded forces |
 | `POTENTIALS` | add ML or embedding potentials |
-| `INTERPOLATION` | combine forces into collective variables |
+| `INTERPOLATION` | combine forces |
 | `CLEANUP` | remove the terms that other modifications replaced |
 
 To see the graph for a schedule:
