@@ -51,7 +51,7 @@ ml = ["openmm-ml", "openmm-torch", "torch", "torchani"]
 emle = ["emle-engine", "openmm-torch", "torch"]
 viz = ["matplotlib"]
 analysis = ["pymbar"]
-protocol = ["pyyaml"]
+protocol = ["pyyaml", "pydantic>=2"]
 tests = ["pytest", "pytest-cov"]
 dev = ["pytest", "pytest-cov", "ruff", "mypy", "pre-commit"]
 docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
@@ -112,10 +112,11 @@ warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
-# Lenient start (Phase 4): tighten module by module.
+# Lenient start: tighten module by module.
 ignore_missing_imports = true
 implicit_optional = true
 files = ["src/fes_ml"]
+plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 # Not yet clean; remove a module from this list once mypy passes on it.

@@ -363,3 +363,28 @@ def test_seed_sets_the_integrator_seed():
     assert protocol.check(_with(SIRE, "sampling.seed", 42)).integrator().getRandomNumberSeed() == 42
     with pytest.raises(protocol.ProtocolError, match="sampling.seed"):
         protocol.check(_with(SIRE, "sampling.seed", 0))
+
+
+def test_the_models_give_the_defaults_and_a_json_schema(capsys):
+    from fes_ml.cli.main import main
+
+    model = protocol.ProtocolModel.model_validate(SIRE)
+    assert model.checkpoint.every == 10 and model.sampling.switching.directions == "both"
+    assert protocol.SCHEMA["dynamics"]["nonbonded"] == {"method": "pme", "cutoff": "10 A", "dispersion_correction": None}
+
+    schema = protocol.json_schema()
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == {"alchemical_groups", "lambda_schedule", "dynamics", "sampling"}
+    dynamics = schema["$defs"]["Dynamics"]["properties"]
+    assert dynamics["temperature"]["examples"] == ["298.15 K"] and dynamics["constraints"]["enum"] == ["none", "h-bonds"]
+    assert main(["schema"]) == 0
+    assert json.loads(capsys.readouterr().out)["title"] == "fes-ml protocol"
+
+
+def test_unknown_keys_in_nested_sections_are_named():
+    data = _with(_with(SIRE, "dynamics.nonbonded.metod", "pme"), "alchemical_groups.ligand.atom", 1)
+    problems = _problems(data)
+    assert "dynamics.nonbonded.metod: unknown key. Did you mean 'method'?" in problems
+    assert "alchemical_groups.ligand.atom: unknown key. Did you mean 'atoms'?" in problems
+    with pytest.raises(protocol.ProtocolError, match="expected a mapping"):
+        protocol.check([1, 2])

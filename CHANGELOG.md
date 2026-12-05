@@ -13,6 +13,8 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- Pydantic models define the protocol file format (`fes_ml.protocol.ProtocolModel`), and
+  `fes-ml schema` prints its JSON Schema for editors. The `protocol` extra now needs pydantic.
 - A warning when an ML region of more than 50 atoms uses the dense features, which are much
   slower than the fused operators there.
 - `sampling.seed` in protocol files. With a seed, window k uses the seed plus k.

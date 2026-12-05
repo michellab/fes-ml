@@ -11,15 +11,18 @@ import glob
 import logging
 import os
 import re
+import types
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Annotated, Any, Dict, List, Optional, Tuple, Type, Union, get_args, get_origin
 
 import openmm as _mm
 import openmm.unit as _unit
+from pydantic import BaseModel, ValidationError
+
+from . import models
+from .models import SCHEMA_VERSION, ProtocolModel
 
 logger = logging.getLogger(__name__)
-
-SCHEMA_VERSION = 1
 
 
 class ProtocolError(ValueError):
@@ -27,56 +30,63 @@ class ProtocolError(ValueError):
 
 
 # --------------------------------------------------------------------------------------------
-# The format: defaults, and the keys each section accepts
+# The format: the pydantic models of .models, and the defaults they give
 # --------------------------------------------------------------------------------------------
 
 _REQUIRED = object()
 
+
+def _unwrap(annotation: Any) -> Any:
+    """
+    Return the type of a field without its Annotated metadata and without None.
+
+    Parameters
+    ----------
+    annotation : Any
+        The annotation of a field.
+
+    Returns
+    -------
+    Any
+        The inner type.
+    """
+    while get_origin(annotation) is Annotated:
+        annotation = get_args(annotation)[0]
+    if get_origin(annotation) in (Union, types.UnionType):
+        others = [arg for arg in get_args(annotation) if arg is not type(None)]
+        if len(others) == 1:
+            return _unwrap(others[0])
+    return annotation
+
+
+def _defaults(model: Type[BaseModel]) -> Dict[str, Any]:
+    """
+    Return the defaults of a model as a dict, with _REQUIRED for required keys and a dict for each section.
+
+    Parameters
+    ----------
+    model : type of pydantic.BaseModel
+        The model of a section.
+
+    Returns
+    -------
+    dict of str to Any
+        The default of each key.
+    """
+    defaults: Dict[str, Any] = {}
+    for name, info in model.model_fields.items():
+        inner = _unwrap(info.annotation)
+        if isinstance(inner, type) and issubclass(inner, models._Section) and inner is not models.Molecule:
+            defaults[name] = _defaults(inner)
+        elif info.is_required():
+            defaults[name] = _REQUIRED
+        else:
+            defaults[name] = info.get_default(call_default_factory=True)
+    return defaults
+
+
 # Each section maps a key to its default. A dict is a subsection. _REQUIRED marks required keys.
-SCHEMA: Dict[str, Any] = {
-    "schema_version": SCHEMA_VERSION,
-    "name": "fes",
-    "description": "",
-    "system": {
-        "strategy": "openff",
-        # sire
-        "topology": None,
-        "coordinates": None,
-        # openff
-        "ligand": None,  # {smiles: ...} or {sdf: ...}
-        "solvent": None,  # {smiles: ..., count: ...}, {sdf: ..., count: ...}, or null for vacuum
-        "force_fields": None,
-        # passed to the strategy as they are
-        "options": {},
-    },
-    "alchemical_groups": _REQUIRED,  # {name: {atoms: ...}}
-    "modifications": {},  # {Name or Name:group: {options}}
-    "lambda_schedule": _REQUIRED,  # {windows: n, Name or Name:group: [...]}
-    "dynamics": {
-        "temperature": _REQUIRED,
-        "pressure": None,
-        "timestep": "1 fs",
-        "friction": "1 /ps",
-        "constraints": "h-bonds",
-        "nonbonded": {"method": "pme", "cutoff": "10 A", "dispersion_correction": None},
-        "platform": None,
-        "shared_context": False,
-    },
-    "sampling": {
-        "minimisation": {"max_iterations": 1000},
-        "equilibration": {"steps": 0},
-        "production": {"method": "independent", "iterations": _REQUIRED, "steps_per_iteration": _REQUIRED},
-        # production.method "switching": non-equilibrium switches between the end states
-        "switching": {"steps": None, "directions": "both", "lambda_interval": 1},
-        # An integer makes the run reproducible: the integrator, the velocities and the swaps
-        "seed": None,
-    },
-    "execution": {"windows": "all"},
-    "checkpoint": {"every": 10, "restart": True},
-    "output": {"directory": ".", "trajectory_every": 0},
-    "analysis": {"discard": 0, "decorrelate": True},
-    "legs": {},  # {name: {changes to the protocol}}: two legs, the result is the first minus the second
-}
+SCHEMA: Dict[str, Any] = _defaults(ProtocolModel)
 
 # Keys of the design draft that need features that do not exist yet
 _NOT_YET = {
@@ -92,9 +102,6 @@ _UNITS = {
     "rate": {"/ps": _unit.picosecond**-1, "1/ps": _unit.picosecond**-1, "/fs": _unit.femtosecond**-1, "1/fs": _unit.femtosecond**-1},
 }
 
-_NONBONDED_METHODS = ("pme", "reaction-field", "none")
-_CONSTRAINTS = ("none", "h-bonds")
-_PRODUCTION_METHODS = ("independent", "replica-exchange", "switching")
 _DIRECTIONS = {"both": ("forward", "reverse"), "forward": ("forward",), "reverse": ("reverse",)}
 
 
@@ -463,9 +470,11 @@ def _atoms(value: Any, where: str) -> List[int]:
     return atoms
 
 
-def _merge(defaults: Dict[str, Any], given: Any, where: str, problems: List[str]) -> Dict[str, Any]:
+def _fill(defaults: Dict[str, Any], given: Any) -> Dict[str, Any]:
     """
-    Fill the defaults of one section, and note unknown, missing and misplaced keys.
+    Return a section with the given values and the defaults of the keys not given.
+
+    Unknown keys are left out: the validation reports them.
 
     Parameters
     ----------
@@ -473,50 +482,104 @@ def _merge(defaults: Dict[str, Any], given: Any, where: str, problems: List[str]
         The default values of the section. Nested non-empty dicts are sections too.
     given : Any
         The section as given in the file, or None.
-    where : str
-        The path of the section in the protocol, such as ``"dynamics.nonbonded"``. Empty for the top.
-    problems : list of str
-        The list of problems. A problem found here is appended to it.
 
     Returns
     -------
     dict of str to Any
         The section with the given values and the defaults.
     """
-    if given is None:
-        given = {}
-    if not isinstance(given, dict):
-        problems.append(f"{where or 'the file'}: expected a mapping of keys to values.")
-        return copy.deepcopy({k: v for k, v in defaults.items() if v is not _REQUIRED})
-    merged: Dict[str, Any] = {}
+    given = given if isinstance(given, dict) else {}
+    filled: Dict[str, Any] = {}
     for key, default in defaults.items():
-        path = f"{where}.{key}" if where else key
-        if path in _NOT_YET and key in given:
-            continue
-        if isinstance(default, dict) and default and key in given and isinstance(given[key], dict) is False and given[key] is not None:
-            problems.append(f"{path}: expected a mapping.")
-        elif isinstance(default, dict) and default:
-            merged[key] = _merge(default, given.get(key), path, problems)
+        if isinstance(default, dict) and default:
+            filled[key] = _fill(default, given.get(key))
         elif key in given:
-            merged[key] = copy.deepcopy(given[key])
-        elif default is _REQUIRED:
-            problems.append(f"{path}: required.")
+            filled[key] = copy.deepcopy(given[key])
+        elif default is not _REQUIRED:
+            filled[key] = copy.deepcopy(default)
+    return filled
+
+
+def _known_keys(path: Tuple[Any, ...]) -> List[str]:
+    """
+    Return the keys that the section at ``path`` accepts.
+
+    Parameters
+    ----------
+    path : tuple
+        The place of the section in the protocol, as pydantic gives it.
+
+    Returns
+    -------
+    list of str
+        The keys of the section, or an empty list if it has no fixed keys.
+    """
+    current: Any = ProtocolModel
+    for part in path:
+        current = _unwrap(current)
+        if isinstance(current, type) and issubclass(current, BaseModel) and part in current.model_fields:
+            current = current.model_fields[part].annotation
+        elif get_origin(current) is dict:
+            current = get_args(current)[1]
         else:
-            merged[key] = copy.deepcopy(default)
-    for key in given:
-        path = f"{where}.{key}" if where else key
-        if path in _NOT_YET:
-            problems.append(f"{path}: {_NOT_YET[path]} are not supported yet.")
-        elif key not in defaults:
-            close = difflib.get_close_matches(str(key), list(defaults), n=1)
-            hint = f" Did you mean '{close[0]}'?" if close else f" Known keys: {', '.join(defaults)}."
-            problems.append(f"{path}: unknown key.{hint}")
-    return merged
+            return []
+    current = _unwrap(current)
+    return list(current.model_fields) if isinstance(current, type) and issubclass(current, BaseModel) else []
+
+
+def _validation_problems(data: Any) -> List[str]:
+    """
+    Validate a protocol with :class:`ProtocolModel`, and return its problems in the words of the guide.
+
+    Parameters
+    ----------
+    data : Any
+        The content of the protocol file.
+
+    Returns
+    -------
+    list of str
+        One problem per invalid value, unknown key or missing key, with its place.
+    """
+    try:
+        ProtocolModel.model_validate(data)
+    except ValidationError as error:
+        errors = error.errors()
+    else:
+        return []
+    problems = []
+    for item in errors:
+        loc = tuple(item["loc"])
+        where = ".".join(str(part) for part in loc)
+        kind = item["type"]
+        if kind == "protocol":
+            problems.append(f"{where or 'the file'}: {item['msg']}")
+        elif kind == "missing":
+            problems.append(f"{where}: required.")
+        elif kind == "extra_forbidden":
+            if where in _NOT_YET:
+                problems.append(f"{where}: {_NOT_YET[where]} are not supported yet.")
+                continue
+            known = _known_keys(loc[:-1])
+            close = difflib.get_close_matches(str(loc[-1]), known, n=1)
+            hint = f" Did you mean '{close[0]}'?" if close else f" Known keys: {', '.join(known)}."
+            problems.append(f"{where}: unknown key.{hint}")
+        elif kind == "string_type":
+            problems.append(f"{where}: expected text.")
+        elif kind in ("model_type", "dict_type", "model_attributes_type"):
+            problems.append(f"{where}: expected a mapping." if where else "the file: expected a mapping of keys to values.")
+        else:
+            problems.append(f"{where}: {item['msg']}.")
+    return problems
 
 
 def check(data: Any, path: Optional[str] = None) -> Protocol:
     """
     Check the content of a protocol file, fill in the defaults, and return the protocol.
+
+    :class:`fes_ml.protocol.models.ProtocolModel` checks the keys and values of each section; the
+    rules between sections (for example, what each strategy needs) are checked next. All problems
+    are reported at once.
 
     Parameters
     ----------
@@ -538,7 +601,10 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
     problems: List[str] = []
     if isinstance(data, dict) and data.get("schema_version", SCHEMA_VERSION) != SCHEMA_VERSION:
         raise ProtocolError(f"schema_version: this fes-ml reads version {SCHEMA_VERSION}, not {data.get('schema_version')}.")
-    merged = _merge(SCHEMA, data, "", problems)
+    problems += _validation_problems(data)
+    if not isinstance(data, dict):
+        raise ProtocolError(f"{path or 'the protocol'}: expected a mapping of keys to values, such as the sections of the user guide.")
+    merged = _fill(SCHEMA, data)
     try:
         _check_values(merged, problems)
     except (KeyError, TypeError, AttributeError, StopIteration):
@@ -620,7 +686,9 @@ def _update(data: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
 
 def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
     """
-    Check the values of a merged protocol, and note the problems.
+    Check the rules between the values of a protocol, and note the problems.
+
+    The models check each value on its own; this checks what one value needs of others.
 
     Parameters
     ----------
@@ -631,7 +699,7 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
     """
     system, dynamics, sampling = data["system"], data["dynamics"], data["sampling"]
 
-    # System
+    # System: what each strategy needs and uses
     strategy = system["strategy"]
     if strategy == "sire":
         for key in ("topology", "coordinates"):
@@ -644,46 +712,27 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
         for key in ("topology", "coordinates"):
             if system[key] is not None:
                 problems.append(f"system.{key}: used only by the sire strategy.")
-        _check_molecule(system["ligand"], "system.ligand", problems, required=True)
-        _check_molecule(system["solvent"], "system.solvent", problems, required=False)
+        if system["ligand"] is None:
+            problems.append("system.ligand: required by the openff strategy, for example {smiles: 'c1ccccc1'}.")
         if dynamics["platform"] is not None:
             problems.append(
                 "dynamics.platform: the openff strategy uses the fastest OpenMM platform. Choose the GPU with CUDA_VISIBLE_DEVICES."
             )
         if dynamics["nonbonded"]["dispersion_correction"] is not None:
             problems.append("dynamics.nonbonded.dispersion_correction: the openff strategy takes it from the force field. Remove the key.")
-    else:
-        problems.append(f"system.strategy: {strategy!r} is not a strategy. Use 'openff' or 'sire'.")
-    if not isinstance(system["options"], dict):
-        problems.append("system.options: expected a mapping of strategy options.")
 
     # Groups and schedule
-    groups = data["alchemical_groups"]
-    if not isinstance(groups, dict) or not groups:
+    groups = data.get("alchemical_groups")
+    if isinstance(groups, dict) and not groups:
         problems.append("alchemical_groups: give at least one group, for example {ligand: {atoms: '0-11'}}.")
-        groups = {}
-    for name, group in groups.items():
-        if not isinstance(group, dict) or set(group) - {"atoms", "selection"}:
-            problems.append(f"alchemical_groups.{name}: expected {{atoms: ...}}.")
-        elif "selection" in group:
-            problems.append(f"alchemical_groups.{name}.selection: selections are not supported yet. Give atoms.")
-        elif "atoms" not in group:
-            problems.append(f"alchemical_groups.{name}.atoms: required.")
-        else:
-            try:
-                _atoms(group["atoms"], f"alchemical_groups.{name}.atoms")
-            except ProtocolError as error:
-                problems.append(str(error))
-
-    schedule = data["lambda_schedule"]
-    if not isinstance(schedule, dict):
-        problems.append("lambda_schedule: expected a mapping of modifications to lists of lambda values.")
-        schedule = {}
+    groups = groups if isinstance(groups, dict) else {}
+    schedule = data.get("lambda_schedule")
+    schedule = schedule if isinstance(schedule, dict) else {}
     if "preset" in schedule or "groups" in schedule:
         problems.append(f"lambda_schedule.preset: {_NOT_YET['lambda_schedule.preset']} are not supported yet. Give the rows.")
         schedule = {key: value for key, value in schedule.items() if key not in ("preset", "groups")}
     rows = {key: value for key, value in schedule.items() if key != "windows"}
-    if not rows:
+    if "lambda_schedule" in data and not rows:
         problems.append("lambda_schedule: give at least one modification.")
     lengths = set()
     for key, row in rows.items():
@@ -699,70 +748,34 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
     windows = schedule.get("windows")
     if windows is not None and lengths and lengths != {windows}:
         problems.append(f"lambda_schedule.windows: is {windows}, but the rows have {sorted(lengths)} values.")
-    for key in data["modifications"]:
+    modifications = data["modifications"] if isinstance(data["modifications"], dict) else {}
+    for key in modifications:
         if _group_of(key) not in groups and groups:
             problems.append(f"modifications.{key}: the group '{_group_of(key)}' is not in alchemical_groups.")
-        if not isinstance(data["modifications"][key], dict):
-            problems.append(f"modifications.{key}: expected a mapping of options (use {{}} for none).")
 
     # Dynamics
-    for key, kind in (("temperature", "temperature"), ("timestep", "time"), ("friction", "rate"), ("pressure", "pressure")):
-        if dynamics[key] is not None:
-            _check_quantity(dynamics[key], kind, f"dynamics.{key}", problems)
-    if dynamics["constraints"] not in _CONSTRAINTS:
-        problems.append(f"dynamics.constraints: use one of {list(_CONSTRAINTS)}.")
-    nonbonded = dynamics["nonbonded"]
-    if nonbonded["method"] not in _NONBONDED_METHODS:
-        problems.append(f"dynamics.nonbonded.method: use one of {list(_NONBONDED_METHODS)}.")
-    elif nonbonded["method"] != "none":
-        _check_quantity(nonbonded["cutoff"], "length", "dynamics.nonbonded.cutoff", problems)
-    if nonbonded["method"] == "none" and dynamics["pressure"] is not None:
+    if dynamics["nonbonded"]["method"] == "none" and dynamics["pressure"] is not None:
         problems.append("dynamics.pressure: a system without periodic boundaries cannot use a barostat.")
-    if not isinstance(dynamics["shared_context"], bool):
-        problems.append("dynamics.shared_context: expected true or false.")
 
-    # Sampling, execution, checkpoint, output, analysis
-    production = sampling["production"]
-    if production["method"] not in _PRODUCTION_METHODS:
-        problems.append(f"sampling.production.method: {production['method']!r} is not supported yet. Use one of {list(_PRODUCTION_METHODS)}.")
-    elif production["method"] == "replica-exchange" and data["execution"]["windows"] != "all":
+    # Sampling and execution
+    method = sampling["production"]["method"]
+    selected = data["execution"]["windows"]
+    if method == "replica-exchange" and selected != "all":
         problems.append("execution.windows: replica exchange runs all windows together. Use 'all'.")
-    _check_int(production["iterations"], "sampling.production.iterations", problems, minimum=1)
-    _check_int(production["steps_per_iteration"], "sampling.production.steps_per_iteration", problems, minimum=1)
-    switching = sampling["switching"]
-    if production["method"] == "switching":
-        if switching["steps"] is None:
+    if method == "switching":
+        if sampling["switching"]["steps"] is None:
             problems.append("sampling.switching.steps: required by the switching method: the number of steps of each switch.")
-        else:
-            _check_int(switching["steps"], "sampling.switching.steps", problems, minimum=1)
-        if switching["directions"] not in _DIRECTIONS:
-            problems.append(f"sampling.switching.directions: use one of {list(_DIRECTIONS)}.")
         if dynamics["shared_context"] is not True:
             problems.append("dynamics.shared_context: the switching method needs true: a switch changes the parameters of one Context.")
-        if data["execution"]["windows"] != "all":
+        if selected != "all":
             problems.append("execution.windows: the switching method runs all windows in one job. Use 'all'.")
-        _check_int(switching["lambda_interval"], "sampling.switching.lambda_interval", problems, minimum=1)
-    elif switching["steps"] is not None:
+    elif sampling["switching"]["steps"] is not None:
         problems.append("sampling.switching.steps: used only by the switching method (sampling.production.method: switching).")
-    _check_int(sampling["minimisation"]["max_iterations"], "sampling.minimisation.max_iterations", problems, minimum=0)
-    if sampling["seed"] is not None:
-        # OpenMM takes a seed of 0 as "choose a random seed"
-        _check_int(sampling["seed"], "sampling.seed", problems, minimum=1)
-    _check_int(sampling["equilibration"]["steps"], "sampling.equilibration.steps", problems, minimum=0)
-    _check_int(data["checkpoint"]["every"], "checkpoint.every", problems, minimum=0)
-    _check_int(data["output"]["trajectory_every"], "output.trajectory_every", problems, minimum=0)
-    _check_int(data["analysis"]["discard"], "analysis.discard", problems, minimum=0)
-    selected = data["execution"]["windows"]
     n_windows = next(iter(lengths)) if len(lengths) == 1 else None
-    if production["method"] == "switching" and n_windows is not None and n_windows < 2:
+    if method == "switching" and n_windows is not None and n_windows < 2:
         problems.append("lambda_schedule: the switching method needs at least two windows: the two end states.")
-    if selected != "all":
-        if not isinstance(selected, list) or not all(isinstance(w, int) and not isinstance(w, bool) for w in selected):
-            problems.append("execution.windows: use 'all' or a list of window indices.")
-        elif n_windows is not None and any(w < 0 or w >= n_windows for w in selected):
-            problems.append(f"execution.windows: the schedule has windows 0 to {n_windows - 1}.")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", str(data["name"])):
-        problems.append("name: use letters, digits, '_', '.' and '-' only: it names the output files.")
+    if isinstance(selected, list) and n_windows is not None and any(isinstance(w, int) and (w < 0 or w >= n_windows) for w in selected):
+        problems.append(f"execution.windows: the schedule has windows 0 to {n_windows - 1}.")
 
 
 def _group_of(key: str) -> str:
@@ -780,71 +793,6 @@ def _group_of(key: str) -> str:
         The part after the first colon, or ``"default"`` if there is no colon.
     """
     return key.split(":", 1)[1] if ":" in key else "default"
-
-
-def _check_molecule(value: Any, where: str, problems: List[str], required: bool) -> None:
-    """
-    Check a molecule of the openff strategy (``{smiles: ...}`` or ``{sdf: ...}``, with an optional count).
-
-    Parameters
-    ----------
-    value : Any
-        The molecule as given, or None.
-    where : str
-        The place of the value in the protocol, for error messages.
-    problems : list of str
-        The list of problems. A problem found here is appended to it.
-    required : bool
-        Note a problem if ``value`` is None.
-    """
-    if value is None:
-        if required:
-            problems.append(f"{where}: required by the openff strategy, for example {{smiles: 'c1ccccc1'}}.")
-        return
-    if not isinstance(value, dict) or len({"smiles", "sdf"} & set(value)) != 1 or set(value) - {"smiles", "sdf", "count"}:
-        problems.append(f"{where}: give one of smiles or sdf, for example {{smiles: 'O', count: 1000}}.")
-    elif "count" in value:
-        _check_int(value["count"], f"{where}.count", problems, minimum=1)
-
-
-def _check_quantity(value: Any, kind: str, where: str, problems: List[str]) -> None:
-    """
-    Check that a value is a quantity of ``kind`` with a known unit.
-
-    Parameters
-    ----------
-    value : Any
-        The value as given.
-    kind : str
-        The kind of quantity, as for :func:`quantity`.
-    where : str
-        The place of the value in the protocol, for error messages.
-    problems : list of str
-        The list of problems. A problem found here is appended to it.
-    """
-    try:
-        quantity(value, kind)
-    except ValueError as error:
-        problems.append(f"{where}: {error}")
-
-
-def _check_int(value: Any, where: str, problems: List[str], minimum: int) -> None:
-    """
-    Check that a value is an integer (not a bool) of ``minimum`` or more.
-
-    Parameters
-    ----------
-    value : Any
-        The value as given.
-    where : str
-        The place of the value in the protocol, for error messages.
-    problems : list of str
-        The list of problems. A problem found here is appended to it.
-    minimum : int
-        The smallest allowed value.
-    """
-    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
-        problems.append(f"{where}: expected an integer of {minimum} or more.")
 
 
 def load(path: str) -> Protocol:
