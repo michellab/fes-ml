@@ -9,6 +9,7 @@ The ``fes-ml`` command.
 """
 
 import argparse
+import json
 import sys
 from typing import List, Optional, Sequence
 
@@ -43,6 +44,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     run.add_argument("--window", type=int, action="append", help="run this window only (give it more than once for more windows)")
     run.add_argument("--no-analysis", action="store_true", help="do not run MBAR when all windows are complete")
 
+    commands.add_parser("schema", help="print the JSON Schema of protocol files, for editors")
+
     analyse = commands.add_parser("analyse", help="free energies of a protocol run, or of window files")
     analyse.add_argument("inputs", nargs="+", help="a protocol file, or window files (as for fes-ml-analyse)")
 
@@ -59,6 +62,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"{args.protocol} is valid.")
                 for key, value in _protocol.describe(protocol):
                     print(f"  {key:12s} {value}")
+            return 0
+
+        if args.command == "schema":
+            print(json.dumps(_protocol.json_schema(), indent=1))
             return 0
 
         if args.command == "run":

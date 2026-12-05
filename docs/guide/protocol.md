@@ -5,7 +5,7 @@ modifications, the lambda schedule, the dynamics, the sampling and the output. U
 files first. Use the [Python API](running.md) for the features that protocol files do not
 support yet.
 
-The `fes-ml` command checks and runs a protocol file. It needs the `protocol` extra (PyYAML).
+The `fes-ml` command checks and runs a protocol file. It needs the `protocol` extra (PyYAML and pydantic).
 
 ```bash
 fes-ml validate protocol.yaml               # check the file, and show a summary
@@ -13,11 +13,21 @@ fes-ml validate protocol.yaml --resolved    # show the file with every default
 fes-ml run protocol.yaml                    # run all windows, then MBAR
 fes-ml run protocol.yaml --window 3         # run one window (one job per window)
 fes-ml analyse protocol.yaml                # MBAR on the windows that ran
+fes-ml schema > fes-ml-protocol.schema.json # the JSON Schema of protocol files
 ```
 
 `fes-ml validate` reports all the problems in the file at once, each with its place in the file.
 For example: `dynamics.temprature: unknown key. Did you mean 'temperature'?`. Run it before you
 submit jobs.
+
+Pydantic models define the format (`fes_ml.protocol.ProtocolModel`): the keys of each section,
+their types and their defaults. `fes-ml schema` prints the JSON Schema of the format. Editors with
+YAML support (for example VS Code with the YAML extension) use it to complete keys and to mark
+errors while you type. Add this line at the top of a protocol file:
+
+```yaml
+# yaml-language-server: $schema=fes-ml-protocol.schema.json
+```
 
 A protocol file gives the same arguments as the Python API. To see the arguments of
 `FES.create_alchemical_states` that a file gives, use
