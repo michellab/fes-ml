@@ -90,7 +90,7 @@ class AlchemicalStateFactory:
         if strategy:
             alchemical_state = strategy.create_alchemical_state(*args, **kwargs)
             return alchemical_state
-        else:
+        else:  # pragma: no cover  (get_strategy raises for an unknown name, and strategies are never falsy)
             raise ValueError(f"No strategy found with name {strategy_name}. Available strategies are {list(self.strategies.keys())}.")
 
 

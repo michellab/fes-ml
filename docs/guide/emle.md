@@ -90,6 +90,11 @@ The force is a `torch.nn.Module`. openmm-torch runs it in one of two ways (`torc
 `PythonTorchForce` needs openmm-torch from GitHub. Release 1.5.1 does not have it. `"auto"`
 uses `"compile"` if openmm-torch has `PythonTorchForce`, and `"torchscript"` if not.
 
+PyTorch deprecates TorchScript, so `"compile"` is the way forward. With `"auto"` and openmm-torch
+1.5.1, fes-ml says once in the log that it uses TorchScript, and hides PyTorch's warnings about
+it. If a PyTorch cannot compile the force with TorchScript, fes-ml stops and says to install
+openmm-torch with `PythonTorchForce`.
+
 On CUDA, the fused operators of emle-engine (`fused_ops`) replace many small kernels with a
 few. emle-engine compiles them the first time that it uses them. This needs nvcc and
 `CUDA_HOME`. By default, fes-ml uses them if they load, and the dense implementation of

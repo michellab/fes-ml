@@ -13,7 +13,7 @@ import os
 import re
 import types
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Dict, List, Optional, Tuple, Type, Union, get_args, get_origin
+from typing import Annotated, Any, Dict, List, Optional, Set, Tuple, Type, Union, get_args, get_origin
 
 import openmm as _mm
 import openmm.unit as _unit
@@ -99,6 +99,7 @@ _UNITS = {
     "time": {"fs": _unit.femtosecond, "ps": _unit.picosecond},
     "length": {"A": _unit.angstrom, "nm": _unit.nanometer},
     "pressure": {"atm": _unit.atmosphere, "bar": _unit.bar},
+    "mass": {"amu": _unit.amu, "Da": _unit.dalton},
     "rate": {"/ps": _unit.picosecond**-1, "1/ps": _unit.picosecond**-1, "/fs": _unit.femtosecond**-1, "1/fs": _unit.femtosecond**-1},
 }
 
@@ -439,6 +440,10 @@ class Protocol:
             "dispersion_correction": nonbonded["dispersion_correction"] is not False,
             "platform": dynamics["platform"],
         }
+        if nonbonded["ewald_error_tolerance"] is not None:
+            kwargs["ewald_error_tolerance"] = float(nonbonded["ewald_error_tolerance"])
+        if dynamics["hydrogen_mass"] is not None:
+            kwargs["hydrogen_mass"] = quantity(dynamics["hydrogen_mass"], "mass")
         if system["force_fields"] is not None:
             kwargs["force_fields"] = [self._force_field_path(name) for name in system["force_fields"]]
         return kwargs
@@ -468,6 +473,8 @@ class Protocol:
             "timestep": quantity(dynamics["timestep"], "time"),
             "friction": quantity(dynamics["friction"], "rate"),
         }
+        if dynamics["hydrogen_mass"] is not None:
+            kwargs["hydrogen_mass"] = quantity(dynamics["hydrogen_mass"], "mass")
         ligand, solvent = system["ligand"], system["solvent"]
         kwargs["smiles_ligand"], kwargs["sdf_file_ligand"] = ligand.get("smiles"), self.resolve_path(ligand.get("sdf"))
         if solvent is not None:
@@ -660,6 +667,9 @@ def _validation_problems(data: Any) -> List[str]:
     """
     Validate a protocol with :class:`ProtocolModel`, and return its problems in the words of the guide.
 
+    The rules between keys run only on valid values. So that one look finds every problem, the
+    invalid values are taken out of a copy and the copy is validated again.
+
     Parameters
     ----------
     data : Any
@@ -668,14 +678,68 @@ def _validation_problems(data: Any) -> List[str]:
     Returns
     -------
     list of str
-        One problem per invalid value, unknown key or missing key, with its place.
+        One problem per invalid value, unknown key, missing key or broken rule, with its place.
     """
-    try:
-        ProtocolModel.model_validate(data)
-    except ValidationError as error:
-        errors = error.errors()
-    else:
-        return []
+    problems: List[str] = []
+    taken_out: Set[Tuple[Any, ...]] = set()
+    data = copy.deepcopy(data)
+    for _ in range(_PASSES):
+        try:
+            ProtocolModel.model_validate(data)
+        except ValidationError as error:
+            errors = [item for item in error.errors() if not (item["type"] == "missing" and tuple(item["loc"]) in taken_out)]
+        else:
+            break
+        problems += [problem for problem in _messages(errors) if problem not in problems]
+        invalid = {tuple(item["loc"]) for item in errors if item["type"] not in ("missing", "protocol_rules")}
+        invalid = {loc for loc in invalid if _take_out(data, loc)}
+        if not invalid:
+            break
+        taken_out |= invalid
+    return problems
+
+
+_PASSES = 5  # each pass takes out invalid values; a value inside an invalid section needs one more
+
+
+def _take_out(data: Any, loc: Tuple[Any, ...]) -> bool:
+    """
+    Remove the value at ``loc`` from ``data``.
+
+    Parameters
+    ----------
+    data : Any
+        The protocol data. It is changed in place.
+    loc : tuple
+        The place of the value, as pydantic gives it.
+
+    Returns
+    -------
+    bool
+        Whether a value was removed.
+    """
+    for part in loc[:-1]:
+        data = data.get(part) if isinstance(data, dict) else None
+    if not loc or not isinstance(data, dict) or loc[-1] not in data:
+        return False
+    del data[loc[-1]]
+    return True
+
+
+def _messages(errors: List[Any]) -> List[str]:
+    """
+    Return the problems of pydantic errors in the words of the guide.
+
+    Parameters
+    ----------
+    errors : list
+        The errors of a :class:`pydantic.ValidationError`.
+
+    Returns
+    -------
+    list of str
+        One problem per error, or per rule of a ``protocol_rules`` error, with its place.
+    """
     problems = []
     for item in errors:
         loc = tuple(item["loc"])
@@ -683,6 +747,10 @@ def _validation_problems(data: Any) -> List[str]:
         kind = item["type"]
         if kind == "protocol":
             problems.append(f"{where or 'the file'}: {item['msg']}")
+        elif kind == "protocol_rules":  # the rules of a section, each at its own place
+            for place, message in item["ctx"]["problems"]:
+                full = ".".join(part for part in (where, place) if part)
+                problems.append(f"{full or 'the file'}: {message}")
         elif kind == "missing":
             problems.append(f"{where}: required.")
         elif kind == "extra_forbidden":
@@ -712,9 +780,9 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
     """
     Check the content of a protocol file, fill in the defaults, and return the protocol.
 
-    :class:`fes_ml.protocol.models.ProtocolModel` checks the keys and values of each section; the
-    rules between sections (for example, what each strategy needs) are checked next. All problems
-    are reported at once.
+    :class:`fes_ml.protocol.models.ProtocolModel` checks the keys and values of each section, and
+    the rules between them (for example, what each strategy needs). Presets are expanded first, so
+    that the checks see their λ values. All problems are reported at once.
 
     Parameters
     ----------
@@ -740,16 +808,15 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
             f"schema_version: this fes-ml reads version {SCHEMA_VERSION}, not {version}. In version 2 (fes-ml 1.0), each "
             "modification is under its group, with its lambdas and options: see the 'Protocol files' page of the user guide."
         )
-    problems += _validation_problems(data)
     if not isinstance(data, dict):
+        problems += _validation_problems(data)
         raise ProtocolError(f"{path or 'the protocol'}: expected a mapping of keys to values, such as the sections of the user guide.")
-    merged = _fill(SCHEMA, data)
-    _expand_presets(merged, problems)
-    try:
-        _check_values(merged, problems)
-    except (KeyError, TypeError, AttributeError, StopIteration):
-        if not problems:  # a structure problem stops some value checks; it is reported already
-            raise
+    expanded = copy.deepcopy(data)
+    _expand_presets(expanded, problems)
+    problems += _validation_problems(expanded)
+    merged = _fill(SCHEMA, expanded)
+    if isinstance(merged["dynamics"].get("mts"), dict):  # an optional section: its defaults apply when the file gives it
+        merged["dynamics"]["mts"] = _fill(_defaults(models.MultipleTimeStepping), merged["dynamics"]["mts"])
     if problems:
         source = f"{path}: " if path else ""
         raise ProtocolError(f"{source}{len(problems)} problem(s) in the protocol:\n" + "\n".join(f"  - {problem}" for problem in problems))
@@ -766,16 +833,16 @@ def _expand_presets(data: Dict[str, Any], problems: List[str]) -> None:
     Parameters
     ----------
     data : dict of str to Any
-        The protocol, with its defaults. It is changed in place.
+        The content of the protocol file. It is changed in place.
     problems : list of str
         The list of problems. A problem found here is appended to it.
     """
-    from ..alchemical.presets import preset_lambdas
+    from ..alchemical.presets import PRESETS, preset_lambdas
 
     groups = data.get("alchemical_groups")
     for name, group in groups.items() if isinstance(groups, dict) else []:
-        if not isinstance(group, dict) or not isinstance(group.get("preset"), dict):
-            continue
+        if not isinstance(group, dict) or not isinstance(group.get("preset"), dict) or group["preset"].get("name") not in PRESETS:
+            continue  # the validation reports a preset that is not one
         preset = dict(group.pop("preset"))
         where = f"alchemical_groups.{name}"
         try:
@@ -860,134 +927,6 @@ def _update(data: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
         else:
             result[key] = copy.deepcopy(value)
     return result
-
-
-def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
-    """
-    Check the rules between the values of a protocol, and note the problems.
-
-    The models check each value on its own; this checks what one value needs of others.
-
-    Parameters
-    ----------
-    data : dict of str to Any
-        The protocol data, with the defaults filled in.
-    problems : list of str
-        The list of problems. A problem found here is appended to it.
-    """
-    system, dynamics, sampling = data["system"], data["dynamics"], data["sampling"]
-
-    # System: what each strategy needs and uses
-    strategy = system["strategy"]
-    if strategy == "openmm":
-        if not system["topology"]:
-            problems.append("system.topology: required by the openmm strategy (Amber, GROMACS, CHARMM, PDB or PDBx).")
-        pdb = str(system["topology"] or "").lower().endswith((".pdb", ".cif", ".pdbx"))
-        if not pdb and not system["coordinates"]:
-            problems.append("system.coordinates: required by the openmm strategy, except for a PDB or PDBx topology.")
-        if pdb and not system["force_fields"]:
-            problems.append(
-                "system.force_fields: a PDB or PDBx topology needs OpenMM force fields, such as [amber14-all.xml, amber14/tip3p.xml]."
-            )
-        if not pdb and system["force_fields"] is not None:
-            problems.append("system.force_fields: only a PDB or PDBx topology uses them. The other files hold their parameters.")
-        for key in ("ligand", "solvent"):
-            if system[key] is not None:
-                problems.append(f"system.{key}: used only by the openff strategy.")
-    elif strategy == "sire":
-        for key in ("topology", "coordinates"):
-            if not system[key]:
-                problems.append(f"system.{key}: required by the sire strategy.")
-        for key in ("ligand", "solvent", "force_fields"):
-            if system[key] is not None:
-                problems.append(f"system.{key}: used only by the openff strategy.")
-    elif strategy == "openff":
-        for key in ("topology", "coordinates"):
-            if system[key] is not None:
-                problems.append(f"system.{key}: used only by the openmm and sire strategies.")
-        if system["ligand"] is None:
-            problems.append("system.ligand: required by the openff strategy, for example {smiles: 'c1ccccc1'}.")
-        if dynamics["platform"] is not None:
-            problems.append(
-                "dynamics.platform: the openff strategy uses the fastest OpenMM platform. Choose the GPU with CUDA_VISIBLE_DEVICES."
-            )
-        if dynamics["nonbonded"]["dispersion_correction"] is not None:
-            problems.append("dynamics.nonbonded.dispersion_correction: the openff strategy takes it from the force field. Remove the key.")
-
-    # Groups and their modifications
-    groups = data.get("alchemical_groups")
-    if isinstance(groups, dict) and not groups:
-        problems.append("alchemical_groups: give at least one group, for example {ligand: {atoms: '0-11'}}.")
-    groups = groups if isinstance(groups, dict) else {}
-    from ..alchemical.alchemist import Alchemist
-
-    known = sorted(Alchemist._modification_factories)
-    windows: Dict[int, str] = {}
-    for name, group in groups.items():
-        selection = group.get("selection") if isinstance(group, dict) else None
-        if isinstance(selection, str) and selection.split()[:1] == ["ligand"] and system["strategy"] != "openff":
-            problems.append(f"alchemical_groups.{name}.selection: 'ligand' needs the openff strategy. Otherwise, use 'resname LIG'.")
-        if isinstance(selection, str) and selection.split()[:1] == ["resname"] and system["strategy"] == "openff":
-            problems.append(f"alchemical_groups.{name}.selection: 'resname' reads a topology file, which openff does not have. Use 'ligand'.")
-        modifications = group.get("modifications") if isinstance(group, dict) else None
-        for modification, entry in (modifications if isinstance(modifications, dict) else {}).items():
-            where = f"alchemical_groups.{name}.modifications.{modification}"
-            if modification not in known:
-                close = difflib.get_close_matches(str(modification), known, n=1)
-                hint = f" Did you mean '{close[0]}'?" if close else f" Known modifications: {', '.join(known)}."
-                problems.append(f"{where}: unknown modification.{hint}")
-            if not isinstance(entry, dict) or "lambdas" not in entry:
-                continue
-            row = entry["lambdas"]
-            if (
-                not isinstance(row, list)
-                or not row
-                or not all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)) for v in row)
-            ):
-                problems.append(f"{where}.lambdas: expected a list of numbers (or null), one per window.")
-                continue
-            windows.setdefault(len(row), f"{name} {modification}")
-    mts = dynamics.get("mts")
-    if isinstance(mts, dict) and isinstance(mts.get("slow"), list):
-        used = {m for group in groups.values() if isinstance(group, dict) for m in (group.get("modifications") or {})}
-        for name in mts["slow"]:
-            if name in known and name != "MLPotential" and name not in used:
-                problems.append(f"dynamics.mts.slow: no alchemical group has the modification '{name}'. Use one of {sorted(used)}.")
-            elif name not in known:
-                close = difflib.get_close_matches(str(name), known, n=1)
-                problems.append(f"dynamics.mts.slow: unknown modification '{name}'." + (f" Did you mean '{close[0]}'?" if close else ""))
-        if dynamics["shared_context"]:
-            problems.append("dynamics.mts: multiple time stepping does not work with dynamics.shared_context yet. Remove one.")
-    if groups and not windows:
-        problems.append("alchemical_groups: give lambdas to at least one modification, for example LJSoftCore: {lambdas: [1.0, 0.0]}.")
-    if len(windows) > 1:
-        detail = ", ".join(f"{where}: {n}" for n, where in windows.items())
-        problems.append(f"alchemical_groups: the lambdas have different numbers of windows ({detail}).")
-    lengths = set(windows)
-
-    # Dynamics
-    if dynamics["nonbonded"]["method"] == "none" and dynamics["pressure"] is not None:
-        problems.append("dynamics.pressure: a system without periodic boundaries cannot use a barostat.")
-
-    # Sampling and execution
-    method = sampling["production"]["method"]
-    selected = data["execution"]["windows"]
-    if method == "replica-exchange" and selected != "all":
-        problems.append("execution.windows: replica exchange runs all windows together. Use 'all'.")
-    if method == "switching":
-        if sampling["switching"]["steps"] is None:
-            problems.append("sampling.switching.steps: required by the switching method: the number of steps of each switch.")
-        if dynamics["shared_context"] is not True:
-            problems.append("dynamics.shared_context: the switching method needs true: a switch changes the parameters of one Context.")
-        if selected != "all":
-            problems.append("execution.windows: the switching method runs all windows in one job. Use 'all'.")
-    elif sampling["switching"]["steps"] is not None:
-        problems.append("sampling.switching.steps: used only by the switching method (sampling.production.method: switching).")
-    n_windows = next(iter(lengths)) if len(lengths) == 1 else None
-    if method == "switching" and n_windows is not None and n_windows < 2:
-        problems.append("alchemical_groups: the switching method needs at least two windows (two lambda values): the two end states.")
-    if isinstance(selected, list) and n_windows is not None and any(isinstance(w, int) and (w < 0 or w >= n_windows) for w in selected):
-        problems.append(f"execution.windows: the schedule has windows 0 to {n_windows - 1}.")
 
 
 def load(path: str) -> Protocol:

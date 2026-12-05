@@ -17,9 +17,8 @@ import pytest
 from fes_ml import Group
 
 from ..reference import oracle
-from .helpers import alchemical_state, sire_base_system
 
-pytestmark = [pytest.mark.slow, pytest.mark.requires_sire]
+pytestmark = [pytest.mark.slow]
 
 WATER = [2412, 2413, 2414]
 ABS_TOL = 1e-3  # kJ/mol. ChargeScaling uses parameter offsets, for which OpenMM's CUDA PME differs by ~4e-4 kJ/mol
@@ -31,16 +30,16 @@ def _groups(ligand):
 
 
 @pytest.mark.parametrize(("q_b", "lj_b", "q_w", "lj_w"), [(0.0, 0.5, 1.0, 1.0), (0.5, 0.3, 0.2, 0.6)])
-def test_two_group_decoupling_matches_reference(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme, q_b, lj_b, q_w, lj_w):
+def test_two_group_decoupling_matches_reference(in_tmp_path, benzene_water_files, energy_platform, build, q_b, lj_b, q_w, lj_w):
     top, crd, ligand = benzene_water_files
     benzene, water = _groups(ligand)
     benzene.add("ChargeScaling", [q_b]).add("LJSoftCore", [lj_b])
     water.add("ChargeScaling", [q_w]).add("LJSoftCore", [lj_w])
-    state = alchemical_state(top, crd, [benzene, water], dynamics_pme)
+    state = build.state(top, crd, [benzene, water])
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
 
-    base = sire_base_system(top, crd, dynamics_pme)
+    base = build.base(top, crd)
     reference = oracle.decoupling_reference_groups_pme(
         base, positions, box, {"benzene": (ligand, q_b, lj_b), "water": (WATER, q_w, lj_w)}, energy_platform
     )
@@ -49,7 +48,7 @@ def test_two_group_decoupling_matches_reference(in_tmp_path, benzene_water_files
 
 
 @pytest.mark.requires_ml
-def test_two_ml_groups_match_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme):
+def test_two_ml_groups_match_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, build):
     from openmmml import MLPotential
 
     top, crd, ligand = benzene_water_files
@@ -57,11 +56,11 @@ def test_two_ml_groups_match_openmm_ml(in_tmp_path, benzene_water_files, energy_
     benzene, water = _groups(ligand)
     benzene.add("MLInterpolation", [lam_b]).add("MLPotential", name="ani2x")
     water.add("MLInterpolation", [lam_w]).add("MLPotential", name="ani2x")
-    state = alchemical_state(top, crd, [benzene, water], dynamics_pme)
+    state = build.state(top, crd, [benzene, water])
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
 
-    base = sire_base_system(top, crd, dynamics_pme)
+    base = build.base(top, crd)
     topology = app.AmberPrmtopFile(top).topology
     potential = MLPotential("ani2x")
     mixed = {

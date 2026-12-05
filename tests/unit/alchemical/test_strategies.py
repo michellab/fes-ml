@@ -103,3 +103,99 @@ def test_integrator_without_temperature_is_rejected_before_the_modifications(mon
     monkeypatch.setattr(Strategy, "_run_alchemist", lambda *a, **k: pytest.fail("the modifications must not run"))
     with pytest.raises(ValueError, match="'temperature'"):
         Strategy._finish_state(None, Base(), {"Toy": 1.0}, None, remove_constraints=False, integrator=None, keep_tmp_files=True)
+
+
+def test_factory_imports_a_strategy_on_first_use_and_keeps_it():
+    from fes_ml.alchemical.alchemical_factory import AlchemicalStateFactory
+    from fes_ml.alchemical.strategies.openmm_strategy import OpenMMCreationStrategy
+
+    factory = AlchemicalStateFactory()
+    factory.register_strategy("openmm", "fes_ml.alchemical.strategies.openmm_strategy:OpenMMCreationStrategy")
+    strategy = factory.get_strategy("openmm")
+    assert isinstance(strategy, OpenMMCreationStrategy)
+    assert factory.get_strategy("openmm") is strategy
+
+    with pytest.raises(ValueError, match=r"Unknown strategy 'sire'. Available strategies: \['openmm'\]"):
+        factory.get_strategy("sire")
+
+
+def test_factory_names_the_missing_package_of_a_strategy():
+    from fes_ml.alchemical.alchemical_factory import AlchemicalStateFactory
+
+    factory = AlchemicalStateFactory()
+    factory.register_strategy("mine", "no_such_package.strategy:Mine")
+    with pytest.raises(ImportError, match=r"The 'mine' strategy needs 'no_such_package'.*pip install fes-ml\[mine\]"):
+        factory.create_alchemical_state("mine")
+
+
+def test_factory_passes_the_arguments_to_the_strategy():
+    from fes_ml.alchemical.alchemical_factory import AlchemicalStateFactory
+
+    class Echo(Strategy):
+        def create_alchemical_state(self, *args, **kwargs):
+            return args, kwargs
+
+    factory = AlchemicalStateFactory()
+    factory.register_strategy("echo", Echo())
+    assert factory.create_alchemical_state("echo", 1, lambda_schedule={"A": 0.5}) == ((1,), {"lambda_schedule": {"A": 0.5}})
+
+
+def test_strategy_classes_are_imported_lazily():
+    from fes_ml.alchemical import strategies
+    from fes_ml.alchemical.strategies.openmm_strategy import OpenMMCreationStrategy
+
+    assert strategies.OpenMMCreationStrategy is OpenMMCreationStrategy
+    with pytest.raises(AttributeError, match="has no attribute 'NoSuchStrategy'"):
+        strategies.NoSuchStrategy  # noqa: B018
+
+
+def _complete_state():
+    import openmm as mm
+    import openmm.app as app
+
+    from fes_ml.alchemical.alchemical_state import AlchemicalState
+
+    system = mm.System()
+    system.addParticle(1.0)
+    topology = app.Topology()
+    topology.addAtom("X", None, topology.addResidue("X", topology.addChain()))
+    integrator = mm.VerletIntegrator(0.001)
+    simulation = app.Simulation(topology, system, integrator, mm.Platform.getPlatformByName("Reference"))
+    return AlchemicalState(
+        system=system, integrator=integrator, context=simulation.context, simulation=simulation, topology=topology, modifications={"A": 1.0}
+    )
+
+
+@pytest.mark.parametrize(
+    ("attribute", "message"),
+    [
+        ("system", "System is not an OpenMM System"),
+        ("integrator", "Integrator is not an OpenMM Integrator"),
+        ("context", "Context is not an OpenMM Context"),
+        ("simulation", "Simulation is not an OpenMM Simulation"),
+        ("topology", "Topology is not an OpenMM Topology"),
+        ("modifications", "Modifications is not a dictionary"),
+    ],
+)
+def test_alchemical_state_integrity(attribute, message):
+    state = _complete_state()
+    state.check_integrity()
+    setattr(state, attribute, None)
+    with pytest.raises(TypeError, match=message):
+        state.check_integrity()
+
+
+def test_alchemical_state_activates_its_shared_context():
+    state = _complete_state()
+    state.activate()  # no shared Context: nothing to do
+
+    class Shared:
+        def __init__(self):
+            self.activated = []
+
+        def activate(self, window):
+            self.activated.append(window)
+
+    state.shared = Shared()
+    state.activate()
+    assert state.shared.activated == [state]

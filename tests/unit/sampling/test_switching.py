@@ -380,3 +380,30 @@ def test_switching_protocol_runs_and_analyses(tmp_path, monkeypatch, reference_p
     assert len(runs) == 1
     with pytest.raises(protocol.ProtocolError, match="do not select windows"):
         protocol.run(proto, windows=[0])
+
+
+def test_switching_protocol_equilibrates_the_end_states(tmp_path, monkeypatch, reference_platform):
+    yaml = pytest.importorskip("yaml")
+
+    def create(self, **kwargs):
+        self.alchemical_states = _oscillator_states(reference_platform, lambdas=(0.0, 0.5, 1.0))
+        self._lambda_schedule = schedule_from_groups(kwargs["groups"])[1]
+        return self.alchemical_states
+
+    equilibrated = []
+    original = FES.equilibrate
+
+    def equilibrate(self, nsteps, *args, window=None, **kwargs):
+        equilibrated.append((nsteps, window))
+        return original(self, nsteps, *args, window=window, **kwargs)
+
+    monkeypatch.setattr(FES, "create_alchemical_states", create)
+    monkeypatch.setattr(FES, "equilibrate", equilibrate)
+    data = json.loads(json.dumps(PROTOCOL))
+    data["sampling"]["equilibration"] = {"steps": 7}
+    data["sampling"]["production"]["iterations"] = 2
+    path = tmp_path / "protocol.yaml"
+    path.write_text(yaml.safe_dump(data))
+
+    assert protocol.run(protocol.load(str(path)), analyse=False) is None
+    assert equilibrated == [(7, 0), (7, 2)]  # the first window starts forward switches, the last reverse ones

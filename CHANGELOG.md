@@ -6,10 +6,18 @@ All notable changes to fes-ml are listed here.
 
 ### Fixed
 
+- The `openff` strategy added a barostat to a non-periodic system when the topology had a box
+  (solvent packed by packmol with a non-periodic `mdconfig_dict`), so OpenMM refused the system.
 - ANI-2x and ANI-1ccx forces were a tenth of the true forces with openmm-ml 1.6 to 1.8
   (openmm/openmm-ml#177), so simulations sampled the wrong distribution. Energies were right.
   `MLPotential` now runs TorchANI itself, as a torch force. Free energies from ANI simulations
   change.
+- Protocol files: `dynamics.mts` without `inner_steps` stopped the run with a `KeyError`. It now
+  takes the default, 2.
+- A window file with fewer samples than its checkpoint gave an h5py `RuntimeError` in place of the
+  message that says so.
+- An `FES` object read back with `pickle` had no `alchemical_states`, so the checks for missing
+  states gave an `AttributeError`. It now has an empty list.
 
 ### Removed
 
@@ -20,6 +28,8 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- Protocol files: `dynamics.hydrogen_mass` (openmm and openff) and
+  `dynamics.nonbonded.ewald_error_tolerance` (openmm).
 - The `openmm` creation strategy builds the system from files with the readers of OpenMM: Amber
   (`.prm7` and `.rst7`), GROMACS (`.top` and `.gro`, with `include_dir`), CHARMM (`.psf` and
   `.crd` or `.pdb`, with `parameter_files`), and PDB or PDBx with OpenMM force fields
@@ -77,6 +87,8 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- The TorchScript fallback (openmm-torch 1.5.1) hides PyTorch's deprecation warnings, says once
+  in the log why it is used, and stops with a clear message if TorchScript cannot compile the force.
 - `MTS.set_force_groups(force_group_dict=...)` takes the names of modifications, such as
   `{"MLCorrection": 0}`, for their forces in every group. The name of one force, such as
   `"MLCorrection:ligand"`, still works and wins over the name of a modification.
