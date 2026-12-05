@@ -116,17 +116,17 @@ their own, which is the default (group 1).
 ## Speed
 
 Alanine dipeptide in 630 waters (1912 atoms), 1 fs steps, one RTX 4090, PME, fused operators,
-in ns/day:
+in ns/day. "Shared" is with `fes_ml.share_cuda_context()`.
 
-| Model | `"torchscript"` | `"compile"` |
-|---|---|---|
-| MM | 545 | 545 |
-| MM + EMLE, mechanical | 77 | 101 |
-| MM + EMLE, electrostatic | 64 | 88 |
-| ANI-2x (`MLInterpolation`, no EMLE) | 111 | 102 |
-| ANI2xEMLE, electrostatic | 51 | 66 |
-| MACEEMLE small, electrostatic | 35 | 38 |
-| MACEEMLE medium, electrostatic | 25 | 26 |
+| Model | `"torchscript"` | `"torchscript"`, shared | `"compile"` | `"compile"`, shared |
+|---|---|---|---|---|
+| MM | 803 | 954 | | |
+| MM + EMLE, mechanical | 81 | 93 | 121 | 188 |
+| MM + EMLE, electrostatic | 66 | 73 | 105 | 153 |
+| ANI-2x (`MLInterpolation`, no EMLE) | 118 | 145 | 123 | 193 |
+| ANI2xEMLE, electrostatic | 52 | 56 | 77 | 99 |
+| MACEEMLE small, electrostatic | | | 40 | 46 |
+| MACEEMLE medium, electrostatic | | | 27 | 30 |
 
 Without a CUDA graph, a step is several times slower. In float32 on CUDA, two evaluations at the
 same positions differ by up to about 4e-3 kJ/mol.

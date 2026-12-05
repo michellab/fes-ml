@@ -257,6 +257,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             features = {"use_fused_ops": fused, "dense_aev": not fused}
             if name == "ani2x":
                 model = emle.models.ANI2xEMLE(model_index=model_index, device=device, **features)
+                models.ANINetworks.install(model, atomic_numbers)
             else:
                 # As openmm-ml: the precision of the model (double for MACE-OFF23), unless given
                 dtype = torch.float32 if options.get("precision") == "single" else torch.float64

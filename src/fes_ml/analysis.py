@@ -57,7 +57,9 @@ class MBARResult:
     The result of :func:`mbar`.
 
     ``delta_f[i, j]`` is the free energy of state j minus that of state i, in kT, and
-    ``d_delta_f[i, j]`` its statistical uncertainty.
+    ``d_delta_f[i, j]`` its statistical uncertainty. With a Boresch restraint,
+    ``standard_state_correction`` is the free energy, in kT, of releasing the restrained,
+    decoupled ligand into the standard volume; :meth:`leg_free_energy` adds it.
     """
 
     delta_f: np.ndarray
@@ -65,6 +67,7 @@ class MBARResult:
     overlap: np.ndarray
     temperature_K: float
     n_samples: List[int]
+    standard_state_correction: float = 0.0
 
     @property
     def kT_kj_mol(self) -> float:
@@ -121,6 +124,22 @@ class MBARResult:
         """
         return float(self.d_delta_f[first, last]) * self._scale(unit)
 
+    def leg_free_energy(self, unit: str = "kJ/mol") -> float:
+        """
+        Return the free energy of the leg: from the first state to the last, plus the standard-state correction.
+
+        Parameters
+        ----------
+        unit : str, optional, default="kJ/mol"
+            The unit of the result: "kJ/mol", "kcal/mol" or "kT".
+
+        Returns
+        -------
+        float
+            The free energy of the leg, in ``unit``. Its uncertainty is that of :meth:`free_energy`.
+        """
+        return (float(self.delta_f[0, -1]) + self.standard_state_correction) * self._scale(unit)
+
     def _scale(self, unit: str) -> float:
         """
         Return the factor that converts a value in kT to ``unit``.
@@ -153,8 +172,9 @@ class MBARResult:
         -------
         dict of str to Any
             The temperature, the number of samples, the free energy and its uncertainty from the
-            first to the last state (in kJ/mol and kcal/mol), and the ``delta_f``, ``d_delta_f`` and
-            ``overlap`` matrices as lists.
+            first to the last state (in kJ/mol and kcal/mol), the ``delta_f``, ``d_delta_f`` and
+            ``overlap`` matrices as lists, the standard-state correction, and the free energy of
+            the leg (:meth:`MBARResult.leg_free_energy`).
         """
         return {
             "temperature_K": self.temperature_K,
@@ -166,6 +186,9 @@ class MBARResult:
             "delta_f_kT": self.delta_f.tolist(),
             "d_delta_f_kT": self.d_delta_f.tolist(),
             "overlap": self.overlap.tolist(),
+            "standard_state_correction_kj_mol": self.standard_state_correction * self.kT_kj_mol,
+            "leg_free_energy_kj_mol": self.leg_free_energy(),
+            "leg_free_energy_kcal_mol": self.leg_free_energy(unit="kcal/mol"),
         }
 
 
@@ -380,4 +403,95 @@ def mbar(windows: Windows, discard: int = 0, stride: int = 1, decorrelate: bool 
         overlap=np.asarray(estimator.compute_overlap()["matrix"], dtype=float),
         temperature_K=windows.temperature_K,
         n_samples=n_k,
+        standard_state_correction=standard_state_correction(windows),
     )
+
+
+def standard_state_correction(windows: Windows) -> float:
+    """
+    Return the standard-state correction of the Boresch restraints of a run, in kT.
+
+    The restraints are those in the provenance of the window files. The correction is
+    :meth:`BoreschRestraintModification.standard_state_correction`, the free energy of releasing
+    the restrained, decoupled ligand into the standard volume.
+
+    Parameters
+    ----------
+    windows : Windows
+        The samples of all the windows.
+
+    Returns
+    -------
+    float
+        The correction in kT, summed over the restraints. 0 if the run has no restraint.
+    """
+    from .alchemical.modifications.boresch_restraint import BoreschRestraintModification
+
+    restraints = windows.provenance[0].get("boresch_restraints", []) if windows.provenance else []
+    correction = sum(BoreschRestraintModification.standard_state_correction(r, windows.temperature_K) for r in restraints)
+    return float(correction) / (GAS_CONSTANT_KJ * windows.temperature_K)
+
+
+@dataclass
+class LegsResult:
+    """
+    The free energy of a two-leg calculation, :func:`combine_legs`: the first leg minus the second.
+
+    For a hydration free energy, decouple the solute in vacuum (first leg) and in water (second).
+    For a binding free energy, decouple the ligand in solvent (first leg) and in the complex with
+    a Boresch restraint (second); the standard-state correction is in the second leg.
+    """
+
+    names: List[str]
+    legs: List[MBARResult]
+    free_energy_kj_mol: float
+    uncertainty_kj_mol: float
+
+    def summary(self) -> Dict[str, Any]:
+        """
+        Return the result as JSON data.
+
+        Returns
+        -------
+        dict of str to Any
+            The free energy and its uncertainty, in kJ/mol and kcal/mol, and the summary of each leg.
+        """
+        return {
+            "free_energy_kj_mol": self.free_energy_kj_mol,
+            "uncertainty_kj_mol": self.uncertainty_kj_mol,
+            "free_energy_kcal_mol": self.free_energy_kj_mol / KJ_PER_KCAL,
+            "uncertainty_kcal_mol": self.uncertainty_kj_mol / KJ_PER_KCAL,
+            "legs": {name: leg.summary() for name, leg in zip(self.names, self.legs)},
+        }
+
+
+def combine_legs(names: Sequence[str], legs: Sequence[MBARResult]) -> LegsResult:
+    """
+    Return the free energy of the first leg minus that of the second, with its uncertainty.
+
+    Each leg's free energy is :meth:`MBARResult.leg_free_energy`. The uncertainties of the two
+    legs, which are independent runs, add in quadrature.
+
+    Parameters
+    ----------
+    names : sequence of str
+        The names of the two legs.
+    legs : sequence of MBARResult
+        The analyses of the two legs.
+
+    Returns
+    -------
+    LegsResult
+        The combined free energy.
+
+    Raises
+    ------
+    ValueError
+        If there are not two legs.
+    """
+    if len(legs) != 2 or len(names) != 2:
+        raise ValueError(f"Give two legs, not {len(legs)}.")
+    first, second = legs
+    value = first.leg_free_energy() - second.leg_free_energy()
+    uncertainty = float(np.hypot(first.uncertainty(), second.uncertainty()))
+    return LegsResult(names=list(names), legs=list(legs), free_energy_kj_mol=value, uncertainty_kj_mol=uncertainty)

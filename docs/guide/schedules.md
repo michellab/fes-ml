@@ -26,6 +26,7 @@ values outside [0, 1] give a warning. `None` in a window leaves that modificatio
 | `MLCorrection` | MM + (ML − MM) Δ-learning correction | MM | `ml` extra |
 | `EMLEPotential` | EMLE electrostatic embedding | MM electrostatics | `emle` extra |
 | `CustomLJ` | optimised LJ parameters (from an offxml) | original LJ parameters | `openff` extra |
+| `BoreschRestraint` | ligand restrained to the receptor ([binding](binding.md)) | no restraint | — |
 
 Intramolecular interactions of the alchemical region are kept: decoupling removes only its
 interactions with the rest of the system. Modifications such as `IntraMolecularNonBondedForces`,
@@ -50,7 +51,7 @@ The options of each modification are the keyword arguments of its `apply` method
 
 ## λ as OpenMM global parameters
 
-`LJSoftCore`, `ChargeScaling`, `MLInterpolation`, `MLCorrection` and `EMLEPotential` keep λ in an OpenMM global
+`LJSoftCore`, `ChargeScaling`, `BoreschRestraint`, `MLInterpolation`, `MLCorrection` and `EMLEPotential` keep λ in an OpenMM global
 parameter, so an existing Context can be moved to another λ with `context.setParameter(...)`:
 
 | Modification | Parameter |
@@ -58,6 +59,7 @@ parameter, so an existing Context can be moved to another λ with `context.setPa
 | `LJSoftCore` | `lambda_sterics` |
 | `ChargeScaling` | `lambda_electrostatics` (NonbondedForce parameter offsets) |
 | `MLInterpolation`, `MLCorrection` | `lambda_interpolate` |
+| `BoreschRestraint` | `lambda_restraints` |
 | `EMLEPotential` | `lambda_emle` (or `lambda_interpolate`, without its own λ) |
 
 For a named [group](groups.md), the name gets the suffix `_<group>`, for example

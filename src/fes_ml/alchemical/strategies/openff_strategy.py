@@ -627,10 +627,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         inputs: Dict[str, Any] = {}
         inputs.update(
             {
-                "topology": lambda group, atoms: topology,
                 "original_offxml": lambda group, atoms: ffs,
                 "topology_off": lambda group, atoms: topology_off,
-                "positions": lambda group, atoms: positions,
             }
         )
 

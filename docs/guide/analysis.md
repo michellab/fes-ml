@@ -62,6 +62,22 @@ result.delta_f      # f_j - f_i in kT, for all pairs of states
 result.overlap      # overlap matrix
 ```
 
+If the run has a [Boresch restraint](binding.md), its window files record it, and the analysis
+gives the standard-state correction (`result.standard_state_correction`, in kT) and the free
+energy of the leg with it (`result.leg_free_energy()`).
+
+### Two legs
+
+With two legs, the command gives the free energy of the first leg minus that of the second, each
+with its standard-state correction. The uncertainties add in quadrature:
+
+```bash
+fes-ml-analyse --leg vacuum vacuum/window_*/*.h5 --leg water water/window_*/*.h5
+```
+
+From Python: `analysis.combine_legs(["vacuum", "water"], [vacuum_result, water_result])`. A
+protocol file with [legs](protocol.md#two-legs) does this when its windows are complete.
+
 ### Results of fes-ml 0.3 and earlier
 
 `fes-ml-analyse` also reads the `.npy` files of earlier versions. These files have no temperature,

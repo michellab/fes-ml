@@ -92,3 +92,58 @@ def test_whole_with_a_triclinic_box():
     xyz = torch.tensor([[1.0, 1.0, 1.0], [1.5, 1.2, 0.8], [0.4, 1.7, 1.1]])
     shifted = xyz + torch.tensor([[0.0, 0.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 1.0]]) @ cell
     assert torch.allclose(whole(shifted, cell), xyz, atol=1e-5)
+
+
+# Alanine dipeptide (ACE-ALA-NME), with H, C, N and O, in Angstrom
+ALA2_NUMBERS = [1, 6, 1, 1, 6, 8, 7, 1, 6, 1, 6, 1, 1, 1, 6, 8, 7, 1, 6, 1, 1, 1]
+ALA2_ANGSTROM = [
+    [2.000, 1.000, -0.000],
+    [2.000, 2.090, 0.000],
+    [1.486, 2.454, 0.890],
+    [1.486, 2.454, -0.890],
+    [3.427, 2.641, -0.000],
+    [4.391, 1.877, -0.000],
+    [3.555, 3.970, -0.000],
+    [2.733, 4.556, -0.000],
+    [4.853, 4.614, -0.000],
+    [5.408, 4.316, 0.890],
+    [5.661, 4.221, -1.232],
+    [5.123, 4.521, -2.131],
+    [6.630, 4.719, -1.206],
+    [5.809, 3.141, -1.241],
+    [4.713, 6.129, 0.000],
+    [3.601, 6.653, -0.000],
+    [5.846, 6.835, 0.000],
+    [6.737, 6.359, -0.000],
+    [5.846, 8.284, 0.000],
+    [4.819, 8.648, 0.000],
+    [6.360, 8.648, 0.890],
+    [6.360, 8.648, -0.890],
+]
+
+
+@pytest.mark.parametrize("model_index", [None, 3])
+def test_ani_networks_match_torchani(model_index):
+    """fes-ml's per-element networks in emle-engine's ANI2xEMLE give TorchANI's energy and forces."""
+    emle_models = pytest.importorskip("emle.models")
+    from fes_ml._torch.models import ANINetworks
+
+    model = emle_models.ANI2xEMLE(model_index=model_index, device=torch.device("cpu"), dense_aev=True)
+    ANINetworks.install(model, ALA2_NUMBERS)
+    assert isinstance(model._networks, ANINetworks)
+
+    reference = torchani.models.ANI2x(periodic_table_index=True)
+    if model_index is not None:
+        reference = reference[model_index]
+
+    def energy_and_gradient(function):
+        xyz = torch.tensor(ALA2_ANGSTROM, dtype=torch.float32, requires_grad=True)
+        energy = function(xyz).double() * HARTREE_TO_KJ_MOL
+        (gradient,) = torch.autograd.grad(energy, xyz)
+        return energy.item(), gradient.numpy()
+
+    numbers = torch.tensor(ALA2_NUMBERS)
+    energy, gradient = energy_and_gradient(lambda xyz: model(numbers, torch.zeros(0), xyz, torch.zeros((0, 3)))[0].sum())
+    expected, expected_gradient = energy_and_gradient(lambda xyz: reference((numbers.unsqueeze(0), xyz.unsqueeze(0))).energies.sum())
+    assert energy == pytest.approx(expected, abs=ENERGY_TOLERANCE)
+    assert np.abs(gradient - expected_gradient).max() * 10.0 < FORCE_TOLERANCE
