@@ -230,10 +230,26 @@ def _check_windows(value: Any) -> None:
         raise _problem("use 'all' or a list of window indices.")
 
 
+# "ligand", or "resname" and one or more residue names
+SELECTION_PATTERN = r"ligand|resname(\s+[A-Za-z0-9_+-]+)+"
+
+
 def _check_selection(value: Any) -> None:
-    """Raise for any selection: they are not supported yet."""
+    """Raise if ``value`` is not null or a selection that fes-ml knows."""
+    if value is not None and not (isinstance(value, str) and re.fullmatch(SELECTION_PATTERN, value.strip())):
+        raise _problem("use 'ligand' (openff) or 'resname' and residue names, such as 'resname LIG' (sire).")
+
+
+def _check_optional_atoms(value: Any) -> None:
+    """Raise if ``value`` is not null, a list of atom indices or text with ranges."""
     if value is not None:
-        raise _problem("selections are not supported yet. Give atoms.")
+        _check_atoms(value)
+
+
+def _check_names(value: Any) -> None:
+    """Raise if ``value`` is not a non-empty list of names."""
+    if not isinstance(value, list) or not value or not all(isinstance(name, str) and name for name in value):
+        raise _problem("expected a list of modification names, such as [MLCorrection].")
 
 
 def _strategy_message(value: Any) -> str:
@@ -264,7 +280,17 @@ Atoms = Annotated[
     _keep(_check_atoms),
     WithJsonSchema({"anyOf": [{"type": "array", "items": _INT}, {"type": "string", "examples": ["0-11, 20"]}]}),
 ]
-Selection = Annotated[Any, _keep(_check_selection), WithJsonSchema({"type": "null"})]
+Names = Annotated[Any, _keep(_check_names), WithJsonSchema({"type": "array", "items": {"type": "string"}, "minItems": 1})]
+OptionalAtoms = Annotated[
+    Any,
+    _keep(_check_optional_atoms),
+    WithJsonSchema(_optional({"anyOf": [{"type": "array", "items": _INT}, {"type": "string", "examples": ["0-11, 20"]}]})),
+]
+Selection = Annotated[
+    Any,
+    _keep(_check_selection),
+    WithJsonSchema(_optional({"type": "string", "pattern": f"^({SELECTION_PATTERN})$", "examples": ["ligand", "resname LIG"]})),
+]
 Windows = Annotated[Any, _keep(_check_windows), WithJsonSchema({"anyOf": [{"const": "all"}, {"type": "array", "items": _INT}]})]
 Strategy = Annotated[Any, _keep(_choice(STRATEGIES, _strategy_message)), WithJsonSchema({"enum": list(STRATEGIES)})]
 NonbondedMethod = Annotated[Any, _keep(_choice(NONBONDED_METHODS)), WithJsonSchema({"enum": list(NONBONDED_METHODS)})]
@@ -319,14 +345,28 @@ class System(_Section):
 
 
 class AlchemicalGroup(_Section):
-    """The atoms of an alchemical group."""
+    """The atoms of an alchemical group, and its modifications."""
 
-    atoms: Atoms
-    selection: Selection = None
+    atoms: OptionalAtoms = Field(None, description="Atom indices, such as '0-11, 20'.")
+    selection: Selection = Field(None, description="'ligand' (openff) or 'resname LIG' (sire), in place of atoms.")
     modifications: Dict[str, Dict[str, Any]] = Field(
         default_factory=dict,
         description="{Name: {lambdas: [one value per window], option: value}}. Without lambdas, a modification only gets options.",
     )
+
+    @model_validator(mode="after")
+    def _one_way(self) -> "AlchemicalGroup":
+        """
+        Check that exactly one of atoms and selection is given.
+
+        Returns
+        -------
+        AlchemicalGroup
+            The group.
+        """
+        if (self.atoms is None) == (self.selection is None):
+            raise _problem("give one of atoms or selection, for example {atoms: '0-11'} or {selection: ligand}.")
+        return self
 
 
 class Nonbonded(_Section):
@@ -335,6 +375,13 @@ class Nonbonded(_Section):
     method: NonbondedMethod = "pme"
     cutoff: Length = "10 A"
     dispersion_correction: OptionalBool = None
+
+
+class MultipleTimeStepping(_Section):
+    """Multiple time stepping: the slow forces run once per time step, the other forces more often."""
+
+    slow: Names = Field(..., description="The modifications whose forces run once per time step, such as [MLCorrection].")
+    inner_steps: PositiveCount = Field(2, description="How many times the other forces run in one time step.")
 
 
 class Dynamics(_Section):
@@ -348,6 +395,7 @@ class Dynamics(_Section):
     nonbonded: Nonbonded = Field(default_factory=Nonbonded)
     platform: Optional[str] = Field(None, description="The OpenMM platform (sire strategy).")
     shared_context: Bool = Field(False, description="All windows share one OpenMM Context.")
+    mts: Optional[MultipleTimeStepping] = Field(None, description="Multiple time stepping. The time step is the outer step.")
 
 
 class Minimisation(_Section):

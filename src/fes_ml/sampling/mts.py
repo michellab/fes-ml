@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class MTS:
     """Class with various utility functions for the Multiple Timestep (MTS) integrator."""
 
-    def __init__(self, alchemical_states: Optional[List[AlchemicalState]] = None) -> None:
+    def __init__(self, alchemical_states: Optional[List[AlchemicalState]] = None, groups: Optional[List[Tuple[int, int]]] = None) -> None:
         """
         Initialize the MTS object.
 
@@ -24,9 +24,12 @@ class MTS:
         ----------
         alchemical_states : list of AlchemicalState, optional, default=None
             The alchemical states whose force groups are set by ``set_force_groups``.
+        groups : list of tuple of (int, int), optional, default=None
+            The force groups of an integrator made elsewhere, as in :meth:`create_integrator`.
+            ``create_integrator`` sets them too.
         """
         self.alchemical_states = alchemical_states
-        self._groups: Optional[List[Tuple[int, int]]] = None
+        self._groups: Optional[List[Tuple[int, int]]] = groups
 
     def create_integrator(
         self,

@@ -76,23 +76,49 @@ Rules:
 fes-ml checks the names of the modifications and the number of lambda values before it builds
 anything.
 
-## The old form (deprecated)
+## Moving from fes-ml 0.4
 
-Before groups held their modifications, a run gave three separate parts, with `"Name:group"`
-keys. They still work, but they are deprecated. Python gives a `DeprecationWarning`.
+In fes-ml 0.4, a run gave three separate dictionaries with `"Name:group"` keys:
+`alchemical_atoms`, `lambda_schedule` and `modifications_kwargs` (and `emle_kwargs` for EMLE).
+fes-ml 1.0 does not accept them. If you give them, fes-ml stops with a `TypeError` that tells
+you to give groups. Change your code as follows:
 
-| Old form | New form |
+| fes-ml 0.4 | fes-ml 1.0 |
 |---|---|
-| `alchemical_atoms={"ligand": [0, 1, 2]}` | `Group("ligand", atoms=[0, 1, 2])` |
+| `alchemical_atoms={"ligand": [0, 1, 2]}` | `ligand = Group("ligand", atoms=[0, 1, 2])` |
 | `lambda_schedule={"LJSoftCore:ligand": [1.0, 0.0]}` | `ligand.add("LJSoftCore", [1.0, 0.0])` |
 | `modifications_kwargs={"LJSoftCore:ligand": {"alpha": 0.5}}` | `ligand.add("LJSoftCore", [1.0, 0.0], alpha=0.5)` |
-| a plain list of atoms, and keys without a group (`"LJSoftCore"`) | the group `default` |
+| `emle_kwargs={"method": "mechanical"}` | `ligand.add("EMLEPotential", [...], method="mechanical")` |
+| a plain list of atoms, and keys without a group (`"LJSoftCore"`) | the group `default`: `Group("default", atoms)` |
 | an options key without a group, for all groups | the options in each group |
 
+A group named `default` keeps the names of the global parameters and the forces of 0.4, for
+example `lambda_sterics`.
+
 Protocol files of version 1 had the sections `lambda_schedule` and `modifications`, with the
-same `"Name:group"` keys. fes-ml still reads them: it moves each lambda row and its options under
-the modifications of the group. `fes-ml validate --resolved old.yaml` prints the file in the new
-form (`schema_version: 2`).
+same `"Name:group"` keys. fes-ml 1.0 reads only version 2, and stops with an error for a file of
+version 1. Move each lambda row and its options under the modifications of its group, in
+`alchemical_groups`, and set `schema_version: 2`:
+
+```yaml
+# Version 1
+alchemical_groups:
+  ligand: {atoms: "0-11"}
+lambda_schedule:
+  "LJSoftCore:ligand": [1.0, 0.0]
+modifications:
+  "LJSoftCore:ligand": {alpha: 0.5}
+```
+
+```yaml
+# Version 2
+schema_version: 2
+alchemical_groups:
+  ligand:
+    atoms: "0-11"
+    modifications:
+      LJSoftCore: {lambdas: [1.0, 0.0], alpha: 0.5}
+```
 
 ## Dependencies
 

@@ -44,9 +44,7 @@ def _base_system(state, box):
 def test_ml_interpolation_matches_openmm_ml(in_tmp_path, energy_platform, lam):
     from openmmml import MLPotential
 
-    state = _openff_state(
-        {"MLInterpolation": lam}, mdconfig_dict=_mdconfig(), modifications_kwargs={"MLPotential": {"name": "ani2x"}}, **WATERS
-    )
+    state = _openff_state({"MLInterpolation": lam}, {"MLPotential": {"name": "ani2x"}}, mdconfig_dict=_mdconfig(), **WATERS)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
 

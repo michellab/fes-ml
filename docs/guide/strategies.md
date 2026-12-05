@@ -111,4 +111,5 @@ The results can depend on the Sire version that built the system. The
 ligand.add("EMLEPotential", [0.0, 0.5, 1.0], method="electrostatic")
 ```
 
-The old `emle_kwargs` argument still works, but it is deprecated.
+fes-ml 1.0 does not accept the `emle_kwargs` argument of 0.4. Give the options to
+`EMLEPotential` instead (see [Moving from fes-ml 0.4](groups.md#moving-from-fes-ml-04)).

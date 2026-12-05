@@ -134,7 +134,6 @@ def test_options_go_to_the_strategy():
         ("alchemical_groups.ligand.modifications", {"MLPotential": {"name": "ani2x"}}, "give lambdas to at least one modification"),
         ("sampling.production.method", "hremd", "'hremd' is not supported yet"),
         ("sampling.seed", 0, "sampling.seed"),
-        ("alchemical_groups.ligand", {"selection": "resname LIG"}, "selections are not supported yet"),
         ("alchemical_groups.ligand", {"atoms": "11-0"}, "the range '11-0' goes down"),
         ("system.ligand", {"smiles": "C"}, "system.ligand: used only by the openff strategy."),
         ("system.strategy", "gromacs", "'gromacs' is not a strategy"),
@@ -405,3 +404,82 @@ def test_unknown_keys_in_nested_sections_are_named():
     assert "alchemical_groups.ligand.atom: unknown key. Did you mean 'atoms'?" in problems
     with pytest.raises(protocol.ProtocolError, match="expected a mapping"):
         protocol.check([1, 2])
+
+
+def test_mts_gives_an_mts_integrator_and_puts_the_slow_forces_in_group_0(reference_platform):
+    import openmm as mm
+    from openmm.mtsintegrator import MTSLangevinIntegrator
+
+    from ..toy_systems import pair_positions, toy_alchemical_state
+
+    proto = protocol.check(_with(SIRE, "dynamics.mts", {"slow": ["LJSoftCore"], "inner_steps": 4}))
+    assert proto.data["dynamics"]["mts"] == {"slow": ["LJSoftCore"], "inner_steps": 4}
+    assert isinstance(proto.integrator(), MTSLangevinIntegrator)
+    assert protocol.check(SIRE).data["dynamics"]["mts"] is None
+
+    system = mm.System()
+    for _ in range(2):
+        system.addParticle(12.0)
+    for name in ("LJSoftCore:ligand", "HarmonicBondForce"):
+        force = mm.CustomBondForce("0")
+        force.addBond(0, 1, [])
+        force.setName(name)
+        system.addForce(force)
+    state = toy_alchemical_state(system, reference_platform, pair_positions(0.2))
+    proto.set_force_groups([state])
+    assert {f.getName(): f.getForceGroup() for f in system.getForces()} == {"LJSoftCore:ligand": 0, "HarmonicBondForce": 1}
+
+
+@pytest.mark.parametrize(
+    ("mts", "extra", "message"),
+    [
+        ({"slow": ["MLCorrection"]}, {}, "no alchemical group has the modification 'MLCorrection'"),
+        ({"slow": ["LJSoftcore"]}, {}, "Did you mean 'LJSoftCore'"),
+        ({"slow": []}, {}, "expected a list of modification names"),
+        ({"slow": ["LJSoftCore"], "inner_steps": 0}, {}, "inner_steps"),
+        ({"slow": ["LJSoftCore"]}, {"shared_context": True}, "does not work with dynamics.shared_context"),
+    ],
+)
+def test_bad_mts_settings_are_reported(mts, extra, message):
+    data = _with(SIRE, "dynamics.mts", mts)
+    data["dynamics"].update(extra)
+    assert message in _problems(data)
+
+
+def _selecting(base, selection):
+    data = json.loads(json.dumps(base))
+    group = next(iter(data["alchemical_groups"].values()))
+    group.pop("atoms")
+    group["selection"] = selection
+    return data
+
+
+def test_a_group_gives_atoms_or_a_selection():
+    assert "give one of atoms or selection" in _problems(_with(SIRE, "alchemical_groups.ligand.atoms", ...))
+    both = _with(SIRE, "alchemical_groups.ligand.selection", "resname LIG")
+    assert "give one of atoms or selection" in _problems(both)
+    assert "use 'ligand' (openff)" in _problems(_selecting(SIRE, "name C1"))
+    assert "'ligand' needs the openff strategy" in _problems(_selecting(SIRE, "ligand"))
+    assert "'resname' needs the sire strategy" in _problems(_selecting(OPENFF, "resname LIG"))
+
+
+def test_ligand_selects_every_atom_of_the_openff_ligand():
+    pytest.importorskip("openff.toolkit")
+    proto = protocol.check(_selecting(OPENFF, "ligand"))
+    assert proto.n_windows == 2
+    assert proto.group_atoms("default") == list(range(12))  # benzene with its hydrogens
+    assert ("group default", "selection 'ligand': LJSoftCore") in protocol.describe(proto)
+
+
+def test_resname_selects_residues_of_an_amber_topology(tmp_path):
+    from fes_ml.protocol.selection import SelectionError, select_atoms
+
+    topology = os.path.join(os.path.dirname(__file__), "..", "..", "test_data", "benzene_gaff2_water.prm7")
+    system = {"strategy": "sire", "topology": topology}
+    assert select_atoms("resname LIG", system, str) == list(range(12))
+    with pytest.raises(SelectionError, match="no residue"):
+        select_atoms("resname XYZ", system, str)
+    with pytest.raises(SelectionError, match="does not exist"):
+        select_atoms("resname LIG", {**system, "topology": str(tmp_path / "missing.prm7")}, str)
+    with pytest.raises(SelectionError, match="Amber topologies"):
+        select_atoms("resname LIG", {**system, "topology": str(tmp_path / "x.gro")}, str)

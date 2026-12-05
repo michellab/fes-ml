@@ -10,6 +10,7 @@ import openmm.unit as _unit
 import pytest
 from openmmml import MLPotential
 
+from fes_ml import Group
 from fes_ml.fes import FES
 
 # Get the directory of the current script
@@ -99,13 +100,17 @@ class TestAlchemicalStates:
         # Create the FES object to run the simulations
         fes = FES()
 
+        # The alchemical atoms form the "default" group, with one modification per schedule key
+        group = Group("default", alchemical_atoms)
+        for name, values in lambda_schedule.items():
+            group.add(name, values)
+
         # Create the alchemical state
         fes.create_alchemical_states(
+            groups=[group],
             strategy_name="sire",
             top_file=top_file,
             crd_file=crd_file,
-            alchemical_atoms=alchemical_atoms,
-            lambda_schedule=lambda_schedule,
             dynamics_kwargs=self._DYNAMICS_KWARGS,
             **kwargs,
         )
