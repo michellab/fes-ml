@@ -13,4 +13,4 @@ repos:
         # Checks src/fes_ml with the settings in pyproject.toml (lenient to start; see [tool.mypy])
         pass_filenames: false
         args: []
-        additional_dependencies: ["numpy"]
+        additional_dependencies: ["numpy", "pydantic>=2"]
