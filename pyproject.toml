@@ -10,6 +10,7 @@ keywords = ["free energy simulations", "free energy", "force field", "machine le
 authors = [{name = "Joao Morado", email = "jmorado@ed.ac.uk"}]
 maintainers = [{name = "Joao Morado", email = "jmorado@ed.ac.uk"}]
 classifiers = [
+  "Development Status :: 5 - Production/Stable",
   "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
   "Intended Audience :: Science/Research",
   "Intended Audience :: Developers",

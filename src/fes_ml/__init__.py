@@ -1,6 +1,6 @@
 """fes_ml base package."""
 
-__version__ = "0.4.0"
+__version__ = "1.0.0"
 __author__ = "Joao Morado"
 
 from ._torch import cuda as _cuda
