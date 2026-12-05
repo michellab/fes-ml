@@ -1,17 +1,18 @@
 [build-system]
-requires = ["setuptools>=42", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "fes_ml"
 description = "A package to run hybrid ML/MM free energy simulations."
+license = "MIT"
+license-files = ["LICENSE.md"]
 requires-python = ">=3.10"
 keywords = ["free energy simulations", "free energy", "force field", "machine learning", "openmm"]
 authors = [{name = "Joao Morado", email = "jmorado@ed.ac.uk"}]
 maintainers = [{name = "Joao Morado", email = "jmorado@ed.ac.uk"}]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
-  "License :: OSI Approved :: MIT License",
   "Intended Audience :: Science/Research",
   "Intended Audience :: Developers",
   "Topic :: Scientific/Engineering :: Chemistry",
@@ -31,6 +32,8 @@ dependencies = [
   "numpy",
   "networkx",
   "h5py",
+  "pyyaml",
+  "pydantic>=2",
 ]
 
 [project.scripts]
@@ -41,9 +44,6 @@ fes-ml-analyse = "fes_ml.cli.analyse:main"
 file = "README.md"
 content-type = "text/markdown"
 
-[project.license]
-file = "LICENSE.md"
-content-type = "text/markdown"
 
 [project.optional-dependencies]
 sire = ["sire"]
@@ -52,8 +52,8 @@ ml = ["openmm-ml", "openmm-torch", "torch", "torchani"]
 emle = ["emle-engine", "openmm-torch", "torch"]
 viz = ["matplotlib"]
 analysis = ["pymbar"]
-protocol = ["pyyaml", "pydantic>=2"]
-tests = ["pytest", "pytest-cov", "parmed"]
+protocol = []  # protocol files need no extra since fes-ml 1.0; kept so that old install commands work
+tests = ["pytest", "pytest-cov", "parmed", "scipy"]
 dev = ["pytest", "pytest-cov", "ruff", "mypy", "pre-commit"]
 docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 

@@ -74,10 +74,10 @@ def _ligand_atoms(ligand: Optional[Dict[str, Any]], resolve_path: Any) -> int:
     int
         The number of atoms.
     """
-    from openff.toolkit import Molecule
-
     if not ligand:
         raise SelectionError("'ligand' needs system.ligand.")
+    from openff.toolkit import Molecule
+
     if ligand.get("smiles") is not None:
         return int(Molecule.from_smiles(ligand["smiles"], allow_undefined_stereo=True).n_atoms)
     return int(Molecule.from_file(resolve_path(ligand["sdf"]), allow_undefined_stereo=True).n_atoms)
