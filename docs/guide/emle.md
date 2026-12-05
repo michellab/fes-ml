@@ -35,6 +35,47 @@ schedule = {"MLInterpolation": [1.0, 0.5, 0.0], "EMLEPotential": [1.0, 0.5, 0.0]
 modifications_kwargs = {"MLPotential": {"name": "ani2x"}}
 ```
 
+## ANI2xEMLE and MACEEMLE
+
+If the group also has an `MLPotential` with `ani2x` or a MACE-OFF23 model (`mace-off23-small`,
+`-medium` or `-large`), on the same atoms and with no `MLCorrection`, one emle-engine model
+(`ANI2xEMLE` or `MACEEMLE`) computes both the in vacuo ML energy and the embedding, in the
+EMLE force:
+
+```
+E = λ_interpolate E_vac + λ_emle E_EMLE
+```
+
+`MLPotential` then adds no force, and `MLInterpolation` adds only the MM terms between ML
+atoms, `(1 − λ_interpolate) E_MM`. The energy is the same as with two forces, but the two models share
+their work. Without `MLInterpolation`, `E_vac` has weight 1. `combine_ml=False` keeps two forces.
+
+## TorchForce or PythonTorchForce
+
+The force is a `torch.nn.Module`, which openmm-torch runs in one of three ways (`torch_force`):
+
+- `"torchscript"`: `TorchForce`, compiled with TorchScript and run from C++, with no Python at
+  each step. PyTorch deprecates TorchScript.
+- `"python"`: `PythonTorchForce`, which calls the module from Python, replayed from a CUDA graph.
+- `"compile"`: `PythonTorchForce` with the module run through `torch.compile`, which fuses its
+  many small kernels. It is the fastest for the EMLE embedding. If the model fails to compile, it
+  runs without `torch.compile`, with a warning.
+
+`PythonTorchForce` needs openmm-torch from GitHub; release 1.5.1 does not have it. `"auto"`
+uses `"compile"` if openmm-torch has `PythonTorchForce`, and `"torchscript"` if not.
+
+On CUDA, emle-engine's fused operators (`fused_ops`) replace many small kernels with a few.
+They are compiled the first time they are used, which needs nvcc and `CUDA_HOME`. By default,
+fes-ml uses them if they load, and emle-engine's dense implementation if not.
+
+## Energies across windows
+
+When λ windows share one Context, fes-ml evaluates each configuration in every window for MBAR.
+The torch forces are linear in their λ parameters (`λ_emle E_EMLE`, `λ_interpolate E_vac`), so
+fes-ml runs them once per λ parameter, not once per window, and multiplies. The other forces
+are evaluated in each window. This is exact, and it needs the torch forces in force groups of
+their own, which is the default (group 1).
+
 ## Options
 
 | Option | Default | Meaning |
@@ -50,22 +91,38 @@ modifications_kwargs = {"MLPotential": {"name": "ani2x"}}
 | `switch_width` | `0.2` | part of the cutoff over which the switch goes from 1 to 0 |
 | `device` | CUDA if available | device of the EMLE model |
 | `cuda_graph` | `True` | replay the force from a CUDA graph (openmm-torch's `useCUDAGraphs`) |
-| `dense_aev` | `True` | emle-engine's dense features, which a CUDA graph can capture (cost grows with the cube of the number of ML atoms) |
-| `forceGroup` | `0` | force group of the EMLE force |
+| `fused_ops` | if they load | emle-engine's fused CUDA operators |
+| `dense_aev` | `not fused_ops` | emle-engine's dense features, which a CUDA graph can capture (cost grows with the cube of the number of ML atoms) |
+| `combine_ml` | `True` | compute the ML energy in the same force, with ANI2xEMLE or MACEEMLE |
+| `torch_force` | `"auto"` | `"torchscript"`, `"python"`, `"compile"` or `"auto"` |
+| `forceGroup` | `1` | force group of the EMLE force |
 
 `EMLEPotential` and `ChargeScaling` cannot both scale the charges of the same atoms.
 
 ## Speed
 
-Ethanol in 1000 waters (3009 atoms), 1 fs steps, one RTX 4090, EMLE with a CUDA graph: about
-1.3 ms per step with PME, against 0.1 ms for MM alone. Without the CUDA graph, a step is 6 to 8
-times slower. In float32 on CUDA, two evaluations at the same positions differ by up to about
-4e-3 kJ/mol.
+Alanine dipeptide in 630 waters (1912 atoms), 1 fs steps, one RTX 4090, PME, fused operators,
+in ns/day:
+
+| Model | `"torchscript"` | `"compile"` |
+|---|---|---|
+| MM | 545 | 545 |
+| MM + EMLE, mechanical | 77 | 101 |
+| MM + EMLE, electrostatic | 64 | 88 |
+| ANI-2x (`MLInterpolation`, no EMLE) | 111 | 102 |
+| ANI2xEMLE, electrostatic | 51 | 66 |
+| MACEEMLE small, electrostatic | 35 | 38 |
+| MACEEMLE medium, electrostatic | 25 | 26 |
+
+Without a CUDA graph, a step is several times slower. In float32 on CUDA, two evaluations at the
+same positions differ by up to about 4e-3 kJ/mol.
 
 ## Installation
 
 The `emle` extra installs emle-engine and openmm-torch. PME needs an emle-engine with
-`electrostatics="pme"`.
+`electrostatics="pme"`. `torch_force="python"` and `"compile"` need openmm-torch built from
+GitHub. `"compile"` also needs a C compiler and the CUDA runtime headers (`cuda-cudart-dev`), and
+the fused operators need nvcc (`cuda-nvcc`), of the CUDA version of PyTorch.
 
 ## Changes from fes-ml 0.4
 

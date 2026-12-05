@@ -424,6 +424,7 @@ class Alchemist:
                     tuple(
                         alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
                     ),
+                    dict(modifications_kwargs.get(name, modifications_kwargs.get(ModificationName(name).base, {}))),
                 )
                 for name in order
             )

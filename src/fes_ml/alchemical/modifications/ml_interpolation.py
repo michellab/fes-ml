@@ -1,6 +1,7 @@
 """Module for the MLInterpolationModification class and its factory."""
 
 import logging
+from copy import deepcopy
 from typing import List
 
 import openmm as _mm
@@ -79,24 +80,61 @@ class MLInterpolationModification(MLBaseModification, BaseModification):
         This code is heavily inspired on https://github.com/openmm/openmm-ml/blob/main/openmmml/mlpotential.py#L190-L351.
         """
         # Create the CustomCVForce
+        from ._scaled_terms import scaled_copies
+        from .emle_potential import combined_model
+        from .ml_potential import scales_itself
+
+        group = self.alchemical_group or "default"
+        context = getattr(self, "alchemical_context", None)
         lam = self.lambda_parameter_name
-        cv, mm_vars, ml_vars, _, ml_forces = self.create_cv(
-            system, alchemical_atoms, lambda_value, lam, *args, ml_force_names=self.ml_force_names, **kwargs
+        # The ML energy: in the EMLE force (combined model), in a torch force that scales itself,
+        # or in openmm-ml forces, which go in a CustomCVForce
+        ml_in_cv = combined_model(context, group) is None and not scales_itself(context, group)
+        ml_forces = (
+            [(index, force) for index, force in enumerate(system.getForces()) if force.getName() in self.ml_force_names] if ml_in_cv else []
+        )
+        if ml_in_cv and not ml_forces:
+            raise ValueError(f"No ML forces named {list(self.ml_force_names)} found; is the matching MLPotential applied?")
+
+        # The MM terms between ML atoms, scaled by (1 - lambda) in their own expression. A
+        # CustomCVForce runs its forces in an inner Context at each step, which is slow on a GPU, so
+        # only the forces that cannot be scaled so go in one
+        ml_indices = {index for index, _ in ml_forces}
+        copies, unscalable = scaled_copies(system, alchemical_atoms, f"(1-{lam})", lam, lambda_value, skip=ml_indices)
+        for copy in copies:
+            copy.setName(f"{self.modification_name}: {copy.getName()}")  # keeps the suffix of a scaled copy
+            system.addForce(copy)
+
+        cv_forces = [force for _, force in ml_forces] + [_restricted(system.getForce(index), alchemical_atoms) for index in unscalable]
+        if cv_forces:
+            cv = _mm.CustomCVForce("")
+            cv.addGlobalParameter(lam, lambda_value)
+            ml_vars: List[str] = []
+            mm_vars: List[str] = []
+            for number, force in enumerate(cv_forces):
+                name = f"mlForce{number + 1}" if number < len(ml_forces) else f"{force.getName()}{number + 1}"
+                cv.addCollectiveVariable(name, deepcopy(force))
+                (ml_vars if number < len(ml_forces) else mm_vars).append(name)
+            terms = []
+            if ml_vars:
+                terms.append(f"{lam}*({'+'.join(ml_vars)})")
+            if mm_vars:
+                terms.append(f"(1-{lam})*({'+'.join(mm_vars)})")
+            cv.setEnergyFunction(" + ".join(terms))
+            cv.setName(self.modification_name)
+            for index in sorted(ml_indices, reverse=True):
+                system.removeForce(index)
+            system.addForce(cv)
+            logger.debug(f"ML interpolation CustomCVForce: {cv.getEnergyFunction()}")
+        logger.debug(
+            f"ML interpolation: {len(copies)} scaled MM forces, ML energy {'in a CustomCVForce' if ml_forces else 'scaled by its own force'}"
         )
 
-        # Remove ML forces from the system
-        forces_to_remove = sorted([force_id for force_id, _ in ml_forces], reverse=True)
-        for force_id in forces_to_remove:
-            system.removeForce(force_id)
-
-        # Set the energy function
-        ml_sum = "+".join(ml_vars) if len(ml_vars) > 0 else "0"
-        mm_sum = "+".join(mm_vars) if len(mm_vars) > 0 else "0"
-        ml_interpolation_function = f"{lam}*({ml_sum}) + (1-{lam})*({mm_sum})"
-        cv.setEnergyFunction(ml_interpolation_function)
-        system.addForce(cv)
-        cv.setName(self.modification_name)
-
-        logger.debug(f"ML interpolation function: {ml_interpolation_function}")
-
         return system
+
+
+def _restricted(force: _mm.Force, alchemical_atoms: List[int]) -> _mm.Force:
+    """A copy of a bonded force with only its terms between alchemical atoms."""
+    force = deepcopy(force)
+    IntraMolecularBondedRemovalModification._remove_bonded_interactions(force, alchemical_atoms, False)
+    return force

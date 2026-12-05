@@ -12,7 +12,14 @@ from .emle_potential import HARTREE_TO_KJ_MOL
 
 
 class _Embedding(torch.nn.Module):
-    """``lambda * E_EMLE`` in kJ/mol, from the positions in nm (and the box, if periodic)."""
+    """
+    The EMLE energy in kJ/mol, from the positions in nm (and the box, if periodic).
+
+    For EMLE alone, the energy is ``lambda_emb * E_EMLE``. For a combined model (ANI2xEMLE or
+    MACEEMLE), which also gives the in vacuo energy of the ML atoms, it is
+    ``lambda_vac * E_vac + lambda_emb * E_EMLE``. The forward methods of the subclasses take one
+    lambda (``lambda_vac`` is then the same lambda, or 1) or two.
+    """
 
     ml: torch.Tensor
     mm: torch.Tensor
@@ -28,6 +35,8 @@ class _Embedding(torch.nn.Module):
         charges: List[float],
         qm_charge: int,
         cutoff_mode: bool,
+        with_vacuum: bool = False,
+        vacuum_uses_lambda: bool = False,
     ) -> None:
         super().__init__()
         is_mm = torch.ones(n_atoms, dtype=torch.bool)
@@ -39,9 +48,13 @@ class _Embedding(torch.nn.Module):
         self.register_buffer("charges_mm", torch.tensor(charges, dtype=torch.float32)[is_mm])
         self.qm_charge = int(qm_charge)
         self.cutoff_mode = cutoff_mode
+        self.with_vacuum = with_vacuum
+        self.vacuum_uses_lambda = vacuum_uses_lambda
         self.hartree_to_kj_mol = HARTREE_TO_KJ_MOL
 
-    def embedding(self, positions: torch.Tensor, cell: Optional[torch.Tensor], lam: torch.Tensor) -> torch.Tensor:
+    def energy(
+        self, positions: torch.Tensor, cell: Optional[torch.Tensor], lambda_vac: Optional[torch.Tensor], lambda_emb: torch.Tensor
+    ) -> torch.Tensor:
         # OpenMM's minimiser can evaluate the System on the CPU: compute on the model's
         # device, and give the energy back on the device of the positions
         device = self.ml.device
@@ -58,16 +71,39 @@ class _Embedding(torch.nn.Module):
             preprocess=self.cutoff_mode and cell is not None,
             use_switching_function=self.cutoff_mode,
         )
-        energy = lam.to(device=device, dtype=torch.float32) * energies.sum()
+        lambda_emb = lambda_emb.to(device=device, dtype=torch.float32)
+        if self.with_vacuum:
+            energy = lambda_emb * (energies[1] + energies[2])
+            if lambda_vac is None:
+                energy = energy + energies[0]
+            else:
+                energy = energy + lambda_vac.to(device=device, dtype=torch.float32) * energies[0]
+        else:
+            energy = lambda_emb * energies.sum()
         result: torch.Tensor = (energy.to(torch.float64) * self.hartree_to_kj_mol).to(positions.device)
         return result
+
+    def one_lambda(self, positions: torch.Tensor, cell: Optional[torch.Tensor], lam: torch.Tensor) -> torch.Tensor:
+        if self.vacuum_uses_lambda:
+            return self.energy(positions, cell, lam, lam)
+        return self.energy(positions, cell, None, lam)
 
 
 class PeriodicEmbedding(_Embedding):
     def forward(self, positions: torch.Tensor, boxvectors: torch.Tensor, lam: torch.Tensor) -> torch.Tensor:
-        return self.embedding(positions, boxvectors, lam)
+        return self.one_lambda(positions, boxvectors, lam)
 
 
 class VacuumEmbedding(_Embedding):
     def forward(self, positions: torch.Tensor, lam: torch.Tensor) -> torch.Tensor:
-        return self.embedding(positions, None, lam)
+        return self.one_lambda(positions, None, lam)
+
+
+class PeriodicCombined(_Embedding):
+    def forward(self, positions: torch.Tensor, boxvectors: torch.Tensor, lambda_vac: torch.Tensor, lambda_emb: torch.Tensor) -> torch.Tensor:
+        return self.energy(positions, boxvectors, lambda_vac, lambda_emb)
+
+
+class VacuumCombined(_Embedding):
+    def forward(self, positions: torch.Tensor, lambda_vac: torch.Tensor, lambda_emb: torch.Tensor) -> torch.Tensor:
+        return self.energy(positions, None, lambda_vac, lambda_emb)

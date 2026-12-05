@@ -1,0 +1,60 @@
+NVIDIA GeForce RTX 4090, 0 %, 15 MiB
+NVIDIA GeForce RTX 4090, 0 %, 15 MiB
+NVIDIA GeForce RTX 4090, 0 %, 52 MiB
+FAILED ala2 mm noemle auto auto
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mm mechanical compile auto
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mm electrostatic torchscript off
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mm electrostatic torchscript on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mm electrostatic compile off
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mm electrostatic compile on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x noemle torchscript off
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x noemle torchscript on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x noemle compile on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x mechanical torchscript on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x mechanical compile on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x electrostatic torchscript off
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x electrostatic torchscript on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x electrostatic compile off
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 ani2x electrostatic compile on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mace-off23-small electrostatic torchscript on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mace-off23-small electrostatic compile on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mace-off23-medium electrostatic torchscript on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:
+FAILED ala2 mace-off23-medium electrostatic compile on
+    raise UndefinedStereochemistryError(err_msg_prefix + msg)
+openff.toolkit.utils.exceptions.UndefinedStereochemistryError: Unable to make OFFMol from SMILES: RDMol has unspecified stereochemistry. Undefined chiral centers are:

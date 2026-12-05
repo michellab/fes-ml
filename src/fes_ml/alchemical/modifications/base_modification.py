@@ -1,9 +1,9 @@
 """Module for the BaseModification abstract class and its factory."""
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -57,6 +57,8 @@ class GroupModification:
     name: ModificationName
     lambda_value: Optional[float]
     alchemical_atoms: Tuple[int, ...]
+    options: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False)
+    """The keyword arguments the modification is applied with (``modifications_kwargs``)."""
 
 
 @dataclass(frozen=True)

@@ -16,7 +16,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 emle_models = pytest.importorskip("emle.models")
-pytest.importorskip("openmmtorch")
+openmmtorch = pytest.importorskip("openmmtorch")
 
 from fes_ml.alchemical.modifications.emle_potential import HARTREE_TO_KJ_MOL, EMLEPotentialModification, _angstrom  # noqa: E402
 
@@ -39,6 +39,11 @@ POSITIONS_NM = np.array(
     ]
 )
 OPTIONS = {"device": "cpu", "pme_cutoff": PME_CUTOFF_A, "forceGroup": 1}
+
+
+def _skip_without(torch_force):
+    if torch_force == "python" and not hasattr(openmmtorch, "PythonTorchForce"):
+        pytest.skip("needs openmm-torch from GitHub (PythonTorchForce)")
 
 
 def _system(periodic=True, ml_charge_scale=1.0):
@@ -127,31 +132,39 @@ def test_mm_part_scales_the_ml_charges(lam):
     assert _energy(context, {0}) == pytest.approx(_energy(reference), abs=1e-6)
 
 
+@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
 @pytest.mark.parametrize("lam", [0.4, 1.0])
-def test_pme_embedding_matches_the_emle_model(lam):
-    context = _emle_context(lam)
+def test_pme_embedding_matches_the_emle_model(lam, torch_force):
+    _skip_without(torch_force)
+    context = _emle_context(lam, torch_force=torch_force)
     energy, forces = _reference(lam, electrostatics="pme", pme_cutoff=PME_CUTOFF_A)
     assert _energy(context, {1}) == pytest.approx(energy, rel=1e-5, abs=1e-6)
     assert np.allclose(_forces(context, {1}), forces, rtol=1e-4, atol=1e-4)
     assert abs(energy) > 0.1
 
 
-def test_cutoff_embedding_matches_the_emle_model():
-    context = _emle_context(1.0, electrostatics="cutoff", cutoff=9.0)
+@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
+def test_cutoff_embedding_matches_the_emle_model(torch_force):
+    _skip_without(torch_force)
+    context = _emle_context(1.0, electrostatics="cutoff", cutoff=9.0, torch_force=torch_force)
     energy, forces = _reference(1.0, electrostatics="cutoff", cutoff=9.0)
     assert _energy(context, {1}) == pytest.approx(energy, rel=1e-5, abs=1e-6)
     assert np.allclose(_forces(context, {1}), forces, rtol=1e-4, atol=1e-4)
 
 
-def test_vacuum_embedding_uses_all_mm_atoms():
-    context = _emle_context(1.0, periodic=False)
+@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
+def test_vacuum_embedding_uses_all_mm_atoms(torch_force):
+    _skip_without(torch_force)
+    context = _emle_context(1.0, periodic=False, torch_force=torch_force)
     energy, forces = _reference(1.0, periodic=False)
     assert _energy(context, {1}) == pytest.approx(energy, rel=1e-5, abs=1e-6)
     assert np.allclose(_forces(context, {1}), forces, rtol=1e-4, atol=1e-4)
 
 
-def test_lambda_is_a_global_parameter():
-    context = _emle_context(0.0)
+@pytest.mark.parametrize("torch_force", ["torchscript", "python"])
+def test_lambda_is_a_global_parameter(torch_force):
+    _skip_without(torch_force)
+    context = _emle_context(0.0, torch_force=torch_force)
     context.setParameter("lambda_emle", 1.0)
     energy, _ = _reference(1.0, electrostatics="pme", pme_cutoff=PME_CUTOFF_A)
     assert _energy(context, {1}) == pytest.approx(energy, rel=1e-5)

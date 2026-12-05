@@ -30,6 +30,9 @@ dependencies:
   - pytorch=*=*cuda*
   - torchani
   - nnpops
+  # torch.compile (Triton) needs the CUDA runtime headers, and emle-engine's fused operators nvcc
+  - cuda-cudart-dev
+  - cuda-nvcc
   # Analysis (MBAR)
   - pymbar
   - pip

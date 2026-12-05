@@ -370,9 +370,13 @@ class IntraMolecularBondedRemovalModification(BaseModification):
         mm.System
             A new System with the specified interactions removed.
         """
-        # Remove bonded interactions between atoms in the set
-        for id, force in enumerate(system.getForces()):
-            IntraMolecularBondedRemovalModification._remove_bonded_interactions(force, alchemical_atoms, remove_in_set)
+        from ._scaled_terms import is_scaled_copy
+
+        # Remove bonded interactions between atoms in the set, but not from the copies that
+        # MLInterpolation scales by (1 - lambda): they are the MM terms it keeps
+        for force in system.getForces():
+            if not is_scaled_copy(force):
+                IntraMolecularBondedRemovalModification._remove_bonded_interactions(force, alchemical_atoms, remove_in_set)
 
         if remove_constraints:
             for i in range(system.getNumConstraints(), 0, -1):

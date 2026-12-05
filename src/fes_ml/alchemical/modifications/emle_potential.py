@@ -8,6 +8,11 @@ between the ML and MM atoms go from full (lambda = 0) to none (lambda = 1). The 
 to a separate force, as with MLInterpolation, so they do not change with lambda. At lambda = 0 the
 System is the MM System; at lambda = 1 the ML-MM electrostatics are EMLE.
 
+If the group also has an MLPotential with ANI-2x or MACE-OFF23, one combined model of emle-engine
+(ANI2xEMLE or MACEEMLE) gives both the in vacuo ML energy and the embedding, in the same force:
+``lambda_interpolate * E_vac + lambda * E_EMLE``. MLPotential then adds no force of its own, and
+MLInterpolation keeps only the MM terms. The two models share the features of the ML atoms.
+
 With periodic boundary conditions, EMLE sums the electrostatics over all periodic images with PME
 (``electrostatics="pme"``, the default). ``electrostatics="cutoff"`` uses a cutoff and a switch.
 The force is TorchScript, replayed from a CUDA graph on CUDA devices: no Python runs at each step.
@@ -22,7 +27,7 @@ import openmm as _mm
 import openmm.unit as _unit
 
 from ..._optional import require
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import AlchemicalContext, BaseModification, BaseModificationFactory, Phase
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +44,35 @@ _REMOVED_OPTIONS = {
 }
 # Inputs that the Sire strategy gave to the Sire EMLE path
 _OLD_INPUTS = ("mols", "parm7", "mm_charges", "openmm_charges", "top_file", "crd_file")
+
+
+# MLPotential names that emle-engine has a combined model for
+COMBINED_MODELS = ("ani2x", "mace-off23-small", "mace-off23-medium", "mace-off23-large")
+
+
+def combined_model(context: Optional[AlchemicalContext], group: str) -> Optional[str]:
+    """
+    The MLPotential name of ``group`` if its EMLEPotential computes the ML energy too, else None.
+
+    That is when the group has an EMLEPotential (without ``combine_ml=False``) and an MLPotential
+    on the same atoms, with a model in :data:`COMBINED_MODELS`, and no MLCorrection.
+    """
+    if context is None:
+        return None
+    emle = context.of_kind("EMLEPotential").get(group)
+    potential = context.of_kind("MLPotential").get(group)
+    if emle is None or potential is None or group in context.of_kind("MLCorrection"):
+        return None
+    name = potential.options.get("name", "ani2x")
+    if (
+        not emle.options.get("combine_ml", True)
+        or name not in COMBINED_MODELS
+        or potential.options.get("modelPath") is not None
+        or potential.options.get("modelIndex") is not None
+        or sorted(emle.alchemical_atoms) != sorted(potential.alchemical_atoms)
+    ):
+        return None
+    return str(name)
 
 
 class EMLEPotentialModificationFactory(BaseModificationFactory):
@@ -89,8 +123,11 @@ class EMLEPotentialModification(BaseModification):
         switch_width: float = 0.2,
         device: Optional[str] = None,
         cuda_graph: bool = True,
-        dense_aev: bool = True,
-        forceGroup: int = 0,
+        dense_aev: Optional[bool] = None,
+        fused_ops: Optional[bool] = None,
+        combine_ml: bool = True,
+        torch_force: str = "auto",
+        forceGroup: Optional[int] = None,
         *args: Any,
         **kwargs: Any,
     ) -> _mm.System:
@@ -133,15 +170,29 @@ class EMLEPotentialModification(BaseModification):
             The device of the EMLE model. None uses CUDA if it is available.
         cuda_graph : bool, optional, default=True
             Replay the force from a CUDA graph on CUDA devices (openmm-torch's ``useCUDAGraphs``).
-        dense_aev : bool, optional, default=True
+        dense_aev : bool, optional
             Compute the EMLE features with emle-engine's dense implementation, which a CUDA graph
-            can capture. Its cost grows with the cube of the number of ML atoms.
-        forceGroup : int, optional, default=0
-            The force group of the EMLE force.
+            can capture. Its cost grows with the cube of the number of ML atoms. None uses it
+            without the fused operators.
+        fused_ops : bool, optional
+            Use emle-engine's fused CUDA operators, which are faster and which a CUDA graph can
+            capture. They are compiled the first time, which needs a CUDA toolkit. None uses them
+            if they load.
+        combine_ml : bool, optional, default=True
+            With an MLPotential of ANI-2x or MACE-OFF23 in the group, compute the ML energy in the
+            same force, with one combined model. False keeps the two forces apart.
+        torch_force : str, optional, default="auto"
+            How OpenMM runs the model: "torchscript" (openmm-torch's ``TorchForce``), "python"
+            (``PythonTorchForce``, from openmm-torch on GitHub), "compile" (``PythonTorchForce``
+            with ``torch.compile``, the fastest) or "auto" ("compile" if openmm-torch has
+            ``PythonTorchForce``, else "torchscript").
+        forceGroup : int, optional
+            The force group of the EMLE force. None puts it in group 1, with the other torch forces
+            of fes-ml, so that windows that share a Context can reuse its energy.
         """
         torch = require("EMLEPotential", "torch")
         emle_models = require("EMLEPotential", "emle.models")
-        openmmtorch = require("EMLEPotential", "openmmtorch")
+        require("EMLEPotential", "openmmtorch")
         self._check_options(kwargs)
         if topology is None:
             raise ValueError("EMLEPotential needs the topology, for the elements of the ML atoms.")
@@ -195,33 +246,70 @@ class EMLEPotentialModification(BaseModification):
                 nonbonded_force.addParticleParameterOffset(parameter, index, -charge, 0.0, 0.0)
 
         torch_device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        from ._torch_force import fused_ops_available
+
+        if fused_ops is None:
+            fused_ops = fused_ops_available(torch_device)
+        if dense_aev is None:
+            dense_aev = not fused_ops
         options: dict = {"electrostatics": electrostatics}
         if electrostatics == "pme":
             options.update(pme_cutoff=_angstrom(pme_cutoff), pme_tolerance=pme_tolerance)
         elif periodic:
             options.update(cutoff=_angstrom(cutoff), switch_width=switch_width)
-        emle = emle_models.EMLE(
-            model=model,
-            method=method,
+        common = dict(
             alpha_mode=alpha_mode,
             qm_charge=qm_charge,
             mm_charges=np.asarray(ml_charges, dtype=np.float64),
             device=torch_device,
             dense_aev=dense_aev,
+            use_fused_ops=fused_ops,
             **options,
         )
-        from ._emle_torch import PeriodicEmbedding, VacuumEmbedding
+        ml_model = combined_model(self.alchemical_context, group) if combine_ml else None
+        if ml_model is None:
+            emle = emle_models.EMLE(model=model, method=method, **common)
+        elif ml_model == "ani2x":
+            emle = emle_models.ANI2xEMLE(emle_model=model, emle_method=method, **common)
+        else:
+            emle = emle_models.MACEEMLE(emle_model=model, emle_method=method, mace_model=ml_model, dense_graph=True, **common)
 
-        module = (PeriodicEmbedding if periodic else VacuumEmbedding)(
-            emle, list(alchemical_atoms), system.getNumParticles(), atomic_numbers, charges, qm_charge, electrostatics == "cutoff" and periodic
+        from . import _emle_torch
+        from .ml_interpolation import MLInterpolationModification
+
+        # The lambda of the in vacuo ML energy: that of MLInterpolation, or 1 without it
+        interpolation = self.alchemical_context.of_kind("MLInterpolation").get(group) if self.alchemical_context and ml_model else None
+        vacuum_parameter = MLInterpolationModification.lambda_parameter_for(group) if interpolation else None
+        two_lambdas = vacuum_parameter is not None and vacuum_parameter != parameter
+        module_class: type
+        if two_lambdas:
+            module_class = _emle_torch.PeriodicCombined if periodic else _emle_torch.VacuumCombined
+        else:
+            module_class = _emle_torch.PeriodicEmbedding if periodic else _emle_torch.VacuumEmbedding
+        module = module_class(
+            emle,
+            list(alchemical_atoms),
+            system.getNumParticles(),
+            atomic_numbers,
+            charges,
+            qm_charge,
+            electrostatics == "cutoff" and periodic,
+            with_vacuum=ml_model is not None,
+            vacuum_uses_lambda=vacuum_parameter is not None,
         ).to(torch_device)
-        force = openmmtorch.TorchForce(torch.jit.script(module))
-        force.setUsesPeriodicBoundaryConditions(periodic)
-        force.addGlobalParameter(parameter, float(lambda_value))
-        force.setProperty("useCUDAGraphs", "true" if cuda_graph and torch_device.type == "cuda" else "false")
-        force.setForceGroup(forceGroup)
+        from ._torch_force import TORCH_FORCE_GROUP, make_torch_force
+
+        parameters = [(parameter, float(lambda_value))]
+        if two_lambdas:
+            # The module takes the lambda of the in vacuo energy first
+            assert interpolation is not None and interpolation.lambda_value is not None
+            parameters.insert(0, (str(vacuum_parameter), float(interpolation.lambda_value)))
+        force = make_torch_force(module, periodic, parameters, torch_force, cuda_graph)
+        force.setForceGroup(TORCH_FORCE_GROUP if forceGroup is None else forceGroup)
         force.setName(self.modification_name)
         system.addForce(force)
+        if ml_model is not None:
+            logger.debug(f"EMLE force also computes the in vacuo energy of '{ml_model}' (lambda in '{vacuum_parameter or 1}')")
         logger.debug(f"EMLE ({method}, {electrostatics}) on {len(alchemical_atoms)} atoms, lambda in '{parameter}' = {lambda_value}")
         return system
 
