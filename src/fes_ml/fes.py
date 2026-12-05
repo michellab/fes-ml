@@ -13,13 +13,14 @@ import numpy as np
 import openmm as _mm
 import openmm.unit as _unit
 
-from . import output, provenance
 from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory
 from .alchemical.alchemist import Alchemist
 from .alchemical.modifications.base_modification import ModificationName
-from .checkpoint import Checkpoint, box_to_nm, box_vectors, positions_to_nm
-from .sampling import SharedContext, exchange_probability, reduced_potentials, thermal_energy
-from .switching import run_switches, switching_path
+from .io import output, provenance
+from .io.checkpoint import Checkpoint, box_to_nm, box_vectors, positions_to_nm
+from .sampling import replica_exchange
+from .sampling.shared_context import SharedContext, reduced_potentials, thermal_energy
+from .sampling.switching import run_switches, switching_path
 from .utils import is_number
 
 logger = logging.getLogger(__name__)
@@ -1037,8 +1038,7 @@ class FES:
     @property
     def acceptance_rates(self) -> List[Optional[float]]:
         """The fraction of the swaps between windows k and k + 1 that were accepted, for each k (None before the first try)."""
-        attempts, accepted = self._exchange_attempts or [], self._exchange_accepted or []
-        return [n_accepted / n_attempts if n_attempts else None for n_accepted, n_attempts in zip(accepted, attempts)]
+        return replica_exchange.acceptance_rates(self._exchange_attempts or [], self._exchange_accepted or [])
 
     def _write_exchange_statistics(self) -> None:
         """Write the swap statistics of the replica exchange to :attr:`replica_exchange_file`."""
@@ -1053,70 +1053,6 @@ class FES:
         }
         with open(self.replica_exchange_file, "w") as handle:
             json.dump(statistics, handle, indent=1)
-
-    @staticmethod
-    def _configuration(alchemical_state: AlchemicalState) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Return the configuration that the Context of a window holds.
-
-        Parameters
-        ----------
-        alchemical_state : AlchemicalState
-            The state of the window. It is activated first.
-
-        Returns
-        -------
-        tuple of numpy.ndarray
-            The positions (nm), the velocities (nm/ps) and the box vectors (nm, one per row).
-        """
-        alchemical_state.activate()
-        state = alchemical_state.context.getState(getPositions=True, getVelocities=True)
-        positions = state.getPositions(asNumpy=True).value_in_unit(_unit.nanometer)
-        velocities = state.getVelocities(asNumpy=True).value_in_unit(_unit.nanometer / _unit.picosecond)
-        return np.array(positions), np.array(velocities), box_to_nm(state.getPeriodicBoxVectors())
-
-    @staticmethod
-    def _set_configuration(alchemical_state: AlchemicalState, configuration: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
-        """
-        Activate a window and give its Context a configuration.
-
-        Parameters
-        ----------
-        alchemical_state : AlchemicalState
-            The state of the window.
-        configuration : tuple of numpy.ndarray
-            The positions (nm), the velocities (nm/ps) and the box vectors (nm, one per row).
-        """
-        positions, velocities, box = configuration
-        alchemical_state.activate()
-        alchemical_state.context.setPeriodicBoxVectors(*box_vectors(box))
-        alchemical_state.context.setPositions(positions)
-        alchemical_state.context.setVelocities(velocities)
-
-    def _exchange(self, u_kl: List[List[float]], iteration: int) -> None:
-        """
-        Try swaps between neighbour windows, and swap the configurations of the accepted pairs.
-
-        The pairs (0, 1), (2, 3), ... are tried at even iterations, and (1, 2), (3, 4), ... at odd
-        ones, so that no window is in two pairs.
-
-        Parameters
-        ----------
-        u_kl : list of list of float
-            ``u_kl[k][l]`` is the reduced potential of the configuration of window k in state l.
-        iteration : int
-            The index of the iteration.
-        """
-        assert self._configurations is not None and self._replicas is not None and self._exchange_rng is not None
-        assert self._exchange_attempts is not None and self._exchange_accepted is not None
-        for first in range(iteration % 2, len(u_kl) - 1, 2):
-            second = first + 1
-            self._exchange_attempts[first] += 1
-            if self._exchange_rng.random() < exchange_probability(u_kl, first, second):
-                self._exchange_accepted[first] += 1
-                configurations, replicas = self._configurations, self._replicas
-                configurations[first], configurations[second] = configurations[second], configurations[first]
-                replicas[first], replicas[second] = replicas[second], replicas[first]
 
     def run_replica_exchange(
         self, niterations: int, nsteps: int, reporters: Reporters = None, seed: Optional[int] = None
@@ -1170,7 +1106,7 @@ class FES:
         if not self._U_kln:
             self._iter = 0
             self._U_kln = [[[] for _ in states] for _ in states]
-            self._configurations = [self._configuration(alc) for alc in states]
+            self._configurations = [replica_exchange.configuration(alc) for alc in states]
             self._replicas = list(range(len(states)))
             self._exchange_attempts = [0] * (len(states) - 1)
             self._exchange_accepted = [0] * (len(states) - 1)
@@ -1191,10 +1127,10 @@ class FES:
                 logger.info(f"Replica exchange iteration {iteration + 1} / {niterations}")
                 u_kl = []
                 for window, alc in enumerate(states):
-                    self._set_configuration(alc, configurations[window])
+                    replica_exchange.set_configuration(alc, configurations[window])
                     with self._reporters_attached(alc, attached[window]):
                         alc.simulation.step(nsteps)
-                    configurations[window] = self._configuration(alc)
+                    configurations[window] = replica_exchange.configuration(alc)
 
                     # Reduced potential of this configuration in every state
                     positions, _, box = configurations[window]
@@ -1203,7 +1139,11 @@ class FES:
                         self._U_kln[window][alc_id].append(energy)
                     writers[window].add_sample(sample)
                     u_kl.append(sample)
-                self._exchange(u_kl, iteration)
+                assert self._replicas is not None and self._exchange_rng is not None
+                assert self._exchange_attempts is not None and self._exchange_accepted is not None
+                replica_exchange.try_swaps(
+                    u_kl, iteration, configurations, self._replicas, self._exchange_attempts, self._exchange_accepted, self._exchange_rng
+                )
 
                 # Save the checkpoint
                 if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
@@ -1213,7 +1153,7 @@ class FES:
 
         # Each window keeps its configuration, as after run_production_batch
         for alc, configuration in zip(states, configurations):
-            self._set_configuration(alc, configuration)
+            replica_exchange.set_configuration(alc, configuration)
         self._iter = max(self._iter, niterations)
         self._save_state()
         self._write_exchange_statistics()

@@ -14,7 +14,7 @@ Every expected value in this suite comes from something other than fes-ml:
 | The specification in docstrings | graph, MTS, checkpoint and utility behaviour |
 
 All reference code lives in `tests/reference/oracle.py` and does not import fes-ml.
-`tests/unit/test_decoupling_toy.py` also checks the references against each other
+`tests/unit/alchemical/test_decoupling_toy.py` also checks the references against each other
 (e.g. the reference at λ = 1 must reproduce the unmodified system).
 
 ## Layout
@@ -23,6 +23,12 @@ All reference code lives in `tests/reference/oracle.py` and does not import fes-
 tests/
   reference/oracle.py      independent reference energies (no fes-ml imports)
   unit/                    fast; OpenMM only; toy systems on the Reference platform
+    alchemical/            modifications, strategies, the alchemist
+    torch_forces/          ML potentials and EMLE as torch forces, CUDA context
+    sampling/              shared Context, replica exchange, switching, MTS
+    analysis/              output files, MBAR, legs, switching estimators
+    io/                    provenance
+    protocol/              protocol files and the fes-ml command
   integration/             full benzene-in-water systems via the Sire strategy (GPU if available)
   test_alchemical_states.py  original tests (energies recorded with older Sire)
 ```

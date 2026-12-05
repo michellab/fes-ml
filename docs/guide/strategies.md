@@ -1,20 +1,76 @@
 # Creation strategies
 
-A creation strategy builds the unmodified OpenMM System from your input, then hands it to the
-modifications. Choose one with `strategy_name` in `create_alchemical_states`. Pass the options of
-the strategy as keyword arguments to the same call.
+A creation strategy builds the unmodified OpenMM System from your input. Then the modifications
+change it. To choose a strategy, give `strategy_name` to `create_alchemical_states`, and give
+the options of the strategy as keyword arguments to the same call. In a
+[protocol file](protocol.md), the strategy is `system.strategy`, and the `dynamics` section
+gives the common options for both strategies.
 
 | `strategy_name` | Input | Extra |
 |---|---|---|
 | `"openff"` (default) | SMILES or SDF files and a force field. Packmol builds the box. | `openff` |
-| `"sire"` | Amber (or any Sire-readable) topology and coordinates: `top_file`, `crd_file` | `sire` |
+| `"sire"` | Amber topology and coordinates, or other files that Sire reads: `top_file`, `crd_file` | `sire` |
 
-Before 0.3.0 the default was `"sire"`. If you pass `top_file` or `crd_file` without
-`strategy_name`, fes-ml stops with an error that tells you to pass `strategy_name="sire"`.
+Before 0.3.0, the default was `"sire"`. If you give `top_file` or `crd_file` without
+`strategy_name`, fes-ml stops with an error that tells you to give `strategy_name="sire"`.
+
+## OpenFF
+
+The OpenFF strategy builds the system with the OpenFF toolkit and Interchange:
+
+```python
+import openmm.unit as unit
+
+fes.create_alchemical_states(
+    lambda_schedule=schedule,
+    alchemical_atoms=list(range(12)),
+    strategy_name="openff",
+    smiles_ligand="c1ccccc1",
+    smiles_solvent="O",
+    packmol_kwargs={"number_of_copies": {"solvent": 1000}},
+    forcefields=["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"],
+    temperature=298.15 * unit.kelvin,
+    pressure=1.0 * unit.atmosphere,
+    timestep=2.0 * unit.femtosecond,
+)
+```
+
+Without `smiles_solvent` (or `sdf_file_solvent`), the ligand is in vacuum. The dynamics settings
+are those of the Interchange
+[`MDConfig`](https://docs.openforcefield.org/projects/interchange/en/stable/_autosummary/openff.interchange.components.mdconfig.MDConfig.html).
+These are the defaults:
+
+```python
+from openff.units import unit as offunit
+
+mdconfig_dict = {
+    "periodic": True,
+    "constraints": "h-bonds",
+    "vdw_method": "cutoff",
+    "vdw_cutoff": offunit.Quantity(12.0, "angstrom"),
+    "mixing_rule": "lorentz-berthelot",
+    "switching_function": True,
+    "switching_distance": offunit.Quantity(11.0, "angstrom"),
+    "coul_method": "pme",
+    "coul_cutoff": offunit.Quantity(12.0, "angstrom"),
+}
+```
+
+The solvation options go in `packmol_kwargs`, which fes-ml gives to the `pack_box` function of
+Interchange. For example, a ligand in a cubic box of cyclohexane:
+
+```python
+packmol_kwargs = {"mass_density": 0.779 * offunit.gram / offunit.milliliter}
+```
+
+The OpenFF strategy uses the fastest OpenMM platform. To choose the GPU, set
+`CUDA_VISIBLE_DEVICES`. For all the options, including `partial_charges_method`,
+`hydrogen_mass` and `integrator`, see the [strategy reference](../api/strategies.md).
 
 ## Sire
 
-Dynamics options follow [Sire's conventions](https://sire.openbiosim.org/cheatsheet/openmm.html#choosing-options):
+The dynamics options follow the
+[conventions of Sire](https://sire.openbiosim.org/cheatsheet/openmm.html#choosing-options):
 
 ```python
 dynamics_kwargs = {
@@ -39,47 +95,16 @@ fes.create_alchemical_states(
 )
 ```
 
-Results can depend on the Sire version that built the system, so record it with your results.
+The results can depend on the Sire version that built the system. The
+[provenance records](running.md#provenance) of each window give this version.
 
-### EMLE
+## EMLE
 
-`EMLEPotential` works with both strategies and does not need Sire; see [EMLE embedding](emle.md):
-
-```python
-modifications_kwargs = {"EMLEPotential": {"method": "electrostatic", "cutoff": "12A"}}
-```
-
-The old `emle_kwargs` argument still works but is deprecated.
-
-## OpenFF
-
-The OpenFF strategy builds the system with the OpenFF toolkit and Interchange. Dynamics settings
-are those of Interchange's
-[`MDConfig`](https://docs.openforcefield.org/projects/interchange/en/stable/_autosummary/openff.interchange.components.mdconfig.MDConfig.html);
-these are the defaults:
+`EMLEPotential` works with both strategies, and does not need Sire. See
+[EMLE embedding](emle.md):
 
 ```python
-from openff.units import unit as offunit
-
-mdconfig_dict = {
-    "periodic": True,
-    "constraints": "h-bonds",
-    "vdw_method": "cutoff",
-    "vdw_cutoff": offunit.Quantity(12.0, "angstrom"),
-    "mixing_rule": "lorentz-berthelot",
-    "switching_function": True,
-    "switching_distance": offunit.Quantity(11.0, "angstrom"),
-    "coul_method": "pme",
-    "coul_cutoff": offunit.Quantity(12.0, "angstrom"),
-}
+modifications_kwargs = {"EMLEPotential": {"method": "electrostatic"}}
 ```
 
-Solvation options go in `packmol_kwargs`, passed to Interchange's `pack_box`; for example a ligand
-in a cubic cyclohexane box:
-
-```python
-packmol_kwargs = {"mass_density": 0.779 * offunit.gram / offunit.milliliter}
-```
-
-See the [strategy reference](../api/strategies.md) for every option, including
-`partial_charges_method` and `hydrogen_mass`.
+The old `emle_kwargs` argument still works, but it is deprecated.

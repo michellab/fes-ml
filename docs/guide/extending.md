@@ -1,7 +1,7 @@
 # Writing a modification
 
-A modification is a subclass of `BaseModification` with a `NAME` and an `apply` method that changes
-an OpenMM System. This one scales the masses of the alchemical atoms:
+A modification is a subclass of `BaseModification`, with a `NAME` and an `apply` method that
+changes an OpenMM System. This modification scales the masses of the alchemical atoms:
 
 ```python
 from typing import List
@@ -24,13 +24,13 @@ class MassScalingModification(BaseModification):
         return system
 ```
 
-`apply` receives the System, the atoms of its group, its λ value, its options from
-`modifications_kwargs`, and the inputs it declares. It must accept `**kwargs`: the strategies pass
-extra keyword arguments.
+`apply` gets the System, the atoms of its group, its lambda value, its options from
+`modifications_kwargs`, and the inputs that it declares. It must accept `**kwargs`, because the
+strategies give extra keyword arguments.
 
 ## Registering it
 
-In a script, register the class before creating the states:
+In a script, register the class before you create the states:
 
 ```python
 from fes_ml.alchemical import Alchemist
@@ -38,33 +38,37 @@ from fes_ml.alchemical import Alchemist
 Alchemist.register_modification("MassScaling", MassScalingModification)
 ```
 
-In a package, use an entry point instead, so that fes-ml finds it on import:
+In a package, use an entry point. fes-ml then finds the modification when you import it:
 
 ```toml
 [project.entry-points."alchemical.modifications"]
 MassScaling = "my_package.mass_scaling:MassScalingModification"
 ```
 
-Then use it like any built-in: `{"MassScaling": [0.0, 0.5, 1.0]}`, `"MassScaling:ligand"`, and
-options in `modifications_kwargs["MassScaling"]`.
+Then use it as a built-in modification: `{"MassScaling": [0.0, 0.5, 1.0]}`,
+`"MassScaling:ligand"`, and options in `modifications_kwargs["MassScaling"]`. A modification
+from an entry point also works in [protocol files](protocol.md).
 
 ## Dependencies and inputs
 
-- List modifications that must run before or after yours in `pre_dependencies` and
-  `post_dependencies`, and ones that must not run with it in `excludes`; see
-  [groups and dependencies](groups.md).
+- Put the modifications that must run before or after yours in `pre_dependencies` and
+  `post_dependencies`. Put the modifications that must not run with yours in `excludes`. See
+  [groups and dependencies](groups.md#dependencies).
 - If `apply` needs data that only the creation strategy has, declare it:
-  `inputs = ("topology",)`. The strategy then passes it as a keyword argument, computed once per
-  group. Both strategies provide `topology` (OpenMM); the OpenFF strategy also provides
+  `inputs = ("topology",)`. The strategy then gives it as a keyword argument, computed one time
+  for each group. Both strategies give `topology` (OpenMM). The OpenFF strategy also gives
   `positions`, `topology_off` and `original_offxml`.
-- To let a Context change your λ without rebuilding the System, keep λ in an OpenMM global
-  parameter named by `self.lambda_parameter` and set the class attribute `LAMBDA_PARAMETER`
-  (for example `"lambda_mass"`); named groups get the suffix `_<group>` automatically.
-- In a group, `self.alchemical_group` is the group name and `self.alchemical_context` gives
-  access to the other groups' modifications (see `LJSoftCoreModification` for an example).
+- To let a Context change your lambda without a new System, keep lambda in an OpenMM global
+  parameter with the name `self.lambda_parameter`, and set the class attribute
+  `LAMBDA_PARAMETER` (for example `"lambda_mass"`). fes-ml adds the suffix `_<group>` for named
+  groups. Windows can then [share one Context](running.md#one-context-for-all-windows), and
+  [switches](running.md#non-equilibrium-switching) can change lambda.
+- In a group, `self.alchemical_group` is the group name, and `self.alchemical_context` gives
+  access to the modifications of the other groups (see `LJSoftCoreModification` for an example).
 
 ## Testing it
 
 Test against an independent reference, not against fes-ml itself: a closed-form energy, or plain
 OpenMM on the unmodified system with the parameters changed by hand. `tests/reference/oracle.py`
-has helpers for this. See [CONTRIBUTING](https://github.com/michellab/fes-ml/blob/main/CONTRIBUTING.md).
+has helpers for this. See
+[CONTRIBUTING](https://github.com/michellab/fes-ml/blob/main/CONTRIBUTING.md).

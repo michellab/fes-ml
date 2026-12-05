@@ -13,7 +13,7 @@ import sys
 from typing import List, Optional, Sequence
 
 from .. import protocol as _protocol
-from ..log import config_logger
+from ..io.log import config_logger
 from .analyse import main as analyse_files, print_result
 
 

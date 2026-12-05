@@ -1,0 +1,180 @@
+"""
+Non-equilibrium switches between the end states of a λ schedule, in one shared Context.
+
+A switch starts from a configuration of the equilibrium sampling of one end state, and moves the
+λ global parameters to the other end state over ``nsteps`` steps of dynamics. Each step first
+changes the parameters by one increment, which adds U(λ_new, x) - U(λ_old, x) to the work, and
+then moves the atoms by one step. The work is in units of kT. :mod:`fes_ml.analysis` turns the
+works of forward and reverse switches into free energies (Jarzynski, BAR).
+
+The path between the end states goes through the windows of the schedule: window i is at
+progress i / (windows - 1), and each global parameter changes linearly between neighbouring
+windows. Several λ parameters can so switch together, or one after the other.
+"""
+
+import logging
+from typing import Callable, Dict, List, Optional, Sequence
+
+import openmm.unit as _unit
+
+from ..alchemical import AlchemicalState
+
+logger = logging.getLogger(__name__)
+
+
+def switching_path(states: Sequence[AlchemicalState]) -> List[Dict[str, float]]:
+    """
+    Return the global parameters of each window, from the first window to the last.
+
+    Parameters
+    ----------
+    states : sequence of AlchemicalState
+        The windows of the schedule. They must share one Context.
+
+    Returns
+    -------
+    list of dict of str to float
+        The global-parameter values of each window.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer than two windows, or the windows do not share one Context.
+    """
+    if len(states) < 2:
+        raise ValueError("A switch needs at least two windows: the two end states.")
+    shared = states[0].shared
+    if shared is None or any(state.shared is not shared or state.parameters is None for state in states):
+        raise ValueError("Non-equilibrium switches need windows that share one Context: pass shared_context=True.")
+    return [dict(state.parameters or {}) for state in states]
+
+
+def interpolate(path: Sequence[Dict[str, float]], progress: float) -> Dict[str, float]:
+    """
+    Return the global parameters at ``progress`` along the path.
+
+    Parameters
+    ----------
+    path : sequence of dict of str to float
+        The global parameters of each window. Window i is at progress i / (len(path) - 1).
+    progress : float
+        The progress along the path, from 0 (first window) to 1 (last window).
+
+    Returns
+    -------
+    dict of str to float
+        The value of each global parameter, linear between neighbouring windows.
+    """
+    position = min(max(progress, 0.0), 1.0) * (len(path) - 1)
+    index = min(int(position), len(path) - 2)
+    fraction = position - index
+    before, after = path[index], path[index + 1]
+    return {name: (1.0 - fraction) * value + fraction * after[name] for name, value in before.items()}
+
+
+def _potential_energy(state: AlchemicalState) -> float:
+    """
+    Return the potential energy of the Context of ``state``, in kJ/mol.
+
+    Parameters
+    ----------
+    state : AlchemicalState
+        The state whose Context is evaluated, at its current parameters and positions.
+
+    Returns
+    -------
+    float
+        The potential energy in kJ/mol.
+    """
+    energy = state.context.getState(getEnergy=True).getPotentialEnergy()
+    return float(energy.value_in_unit(_unit.kilojoule_per_mole))
+
+
+def switch(state: AlchemicalState, path: Sequence[Dict[str, float]], nsteps: int, kT: _unit.Quantity) -> float:
+    """
+    Run one switch along ``path`` from the configuration of the Context, and return its work.
+
+    The Context is left at the end of the path: the caller restores the configuration and the
+    parameters it needs.
+
+    Parameters
+    ----------
+    state : AlchemicalState
+        A window of the shared Context. The switch starts at its current configuration.
+    path : sequence of dict of str to float
+        The global parameters of each window, from the start state of the switch to its end state.
+    nsteps : int
+        The number of steps of the switch: the parameters change by one increment before each step.
+    kT : openmm.unit.Quantity
+        The molar thermal energy.
+
+    Returns
+    -------
+    float
+        The work of the switch, in kT.
+    """
+    shared, integrator = state.shared, state.context.getIntegrator()
+    assert shared is not None
+    kT_kj_mol = float(kT.value_in_unit(_unit.kilojoule_per_mole))
+    work = 0.0
+    energy = _potential_energy(state)
+    for step in range(1, nsteps + 1):
+        shared.set_parameters(interpolate(path, step / nsteps))
+        work += _potential_energy(state) - energy
+        integrator.step(1)
+        if step < nsteps:
+            energy = _potential_energy(state)
+    return work / kT_kj_mol
+
+
+def run_switches(
+    state: AlchemicalState,
+    path: Sequence[Dict[str, float]],
+    nswitches: int,
+    nsteps: int,
+    steps_between: int,
+    kT: _unit.Quantity,
+    record: Optional[Callable[[float], None]] = None,
+) -> List[float]:
+    """
+    Run switches from the equilibrium sampling of ``state``, and return their works.
+
+    Before each switch, ``state`` runs ``steps_between`` steps of equilibrium dynamics. The switch
+    starts from the configuration reached. After the switch, the configuration, velocities and
+    parameters before it are restored, so the equilibrium sampling of ``state`` goes on.
+
+    Parameters
+    ----------
+    state : AlchemicalState
+        The start state of the switches. It must be the first window of ``path``.
+    path : sequence of dict of str to float
+        The global parameters of each window, from ``state`` to the end state of the switches.
+    nswitches : int
+        The number of switches.
+    nsteps : int
+        The number of steps of each switch.
+    steps_between : int
+        The number of steps of equilibrium dynamics before each switch.
+    kT : openmm.unit.Quantity
+        The molar thermal energy.
+    record : callable, optional
+        A function called with the work of each switch, in kT, as soon as it is known.
+
+    Returns
+    -------
+    list of float
+        The work of each switch, in kT.
+    """
+    state.activate()
+    context = state.context
+    works = []
+    for index in range(nswitches):
+        state.simulation.step(steps_between)
+        saved = context.getState(getPositions=True, getVelocities=True, getParameters=True)
+        work = switch(state, path, nsteps, kT)
+        context.setState(saved)
+        works.append(work)
+        if record is not None:
+            record(work)
+        logger.info(f"{state} switch {index + 1} / {nswitches}: work {work:.3f} kT")
+    return works

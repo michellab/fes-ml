@@ -1,0 +1,52 @@
+# Decoupling of benzene from water, with Hamiltonian replica exchange.
+#
+# All windows run together in one job. After each iteration, fes-ml tries to swap the
+# configurations of neighbour windows. The analysis is the same as without swaps: MBAR on the
+# samples of each window. The result is the free energy of the decoupled state minus that of
+# the coupled state. The solvation free energy is minus this value.
+#
+# Check:    fes-ml validate decoupling_replica_exchange.yaml
+# Run:      fes-ml run decoupling_replica_exchange.yaml
+# Analyse:  fes-ml analyse decoupling_replica_exchange.yaml
+#
+# The acceptance rates of the swaps are in
+# results/replica_exchange/benzene_rex_replica_exchange.json. A rate near 0 between two windows
+# means that they overlap too little: add a window between them.
+schema_version: 1
+name: benzene_rex
+description: Decouple benzene from water with replica exchange.
+
+system:
+  strategy: openff
+  ligand: {smiles: "c1ccccc1"}
+  solvent: {smiles: "O", count: 1000}
+  force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
+
+alchemical_groups:
+  ligand:
+    atoms: "0-11"
+
+modifications:
+  LJSoftCore:ligand: {include_attraction: true, include_repulsion: true}
+
+lambda_schedule:
+  windows: 11
+  ChargeScaling:ligand: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]
+  LJSoftCore:ligand:    [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 2 fs
+  nonbonded: {method: pme, cutoff: 10 A}
+  shared_context: true              # all windows in one Context: less GPU memory
+
+sampling:
+  minimisation: {max_iterations: 1000}
+  equilibration: {steps: 50_000}
+  # A swap is tried after each iteration: every 1 ps.
+  production: {method: replica-exchange, iterations: 1000, steps_per_iteration: 500}
+
+checkpoint: {every: 50}
+output: {directory: results/replica_exchange}
+analysis: {discard: 0, decorrelate: true}

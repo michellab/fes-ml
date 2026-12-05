@@ -2,14 +2,16 @@
 
 ::: fes_ml.fes.FES
 
-::: fes_ml.checkpoint
+::: fes_ml.io.checkpoint
 
-::: fes_ml.sampling
+::: fes_ml.sampling.shared_context
 
-::: fes_ml.switching
+::: fes_ml.sampling.replica_exchange
 
-::: fes_ml.mts.MTS
+::: fes_ml.sampling.switching
 
-::: fes_ml.log.config_logger
+::: fes_ml.sampling.mts.MTS
 
-::: fes_ml.provenance
+::: fes_ml.io.log.config_logger
+
+::: fes_ml.io.provenance

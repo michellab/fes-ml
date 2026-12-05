@@ -1,0 +1,58 @@
+"""
+MM to ML/MM correction of benzene in water, with a multiple time step integrator.
+
+    python mts.py
+
+MLCorrection adds lambda * (E_ML - E_MM) of benzene to the MM energy. The correction changes
+slowly in time, so the integrator evaluates it once per outer step of 2 fs. It evaluates the
+other forces twice per outer step, every 1 fs. ANI-2x is the most expensive force, so this
+halves its cost.
+
+Needs the ml extra, and a GPU. Protocol files do not support multiple time stepping yet.
+"""
+
+import glob
+import os
+
+import openmm.unit as unit
+
+from fes_ml import FES, MTS, analysis, config_logger
+
+OUTPUT = "mts"
+ITERATIONS = 1000  # samples in each window
+STEPS_PER_ITERATION = 500  # 1 ps at 2 fs
+
+LAMBDA_SCHEDULE = {"MLCorrection": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]}
+
+config_logger()
+os.makedirs(OUTPUT, exist_ok=True)
+
+# Force group 0 runs once per outer step of 2 fs, force group 1 twice.
+mts = MTS()
+integrator = mts.create_integrator(dt=2.0 * unit.femtosecond, groups=[(0, 1), (1, 2)], temperature=298.15 * unit.kelvin)
+
+fes = FES(output_prefix=os.path.join(OUTPUT, "benzene"), restart=False)
+fes.create_alchemical_states(
+    lambda_schedule=LAMBDA_SCHEDULE,
+    alchemical_atoms=list(range(12)),
+    modifications_kwargs={"MLPotential": {"name": "ani2x"}},
+    strategy_name="openff",
+    smiles_ligand="c1ccccc1",
+    smiles_solvent="O",
+    packmol_kwargs={"number_of_copies": {"solvent": 1000}},
+    forcefields=["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"],
+    temperature=298.15 * unit.kelvin,
+    pressure=1.0 * unit.atmosphere,
+    integrator=integrator,  # each state gets a copy
+)
+
+# The force named MLCorrection goes in group 0. The other forces go in the fastest group.
+mts.set_force_groups(alchemical_states=fes.alchemical_states, force_group_dict={"MLCorrection": 0})
+
+fes.minimize(max_iterations=1000)
+fes.equilibrate(50_000)
+fes.run_production_batch(ITERATIONS, STEPS_PER_ITERATION)
+
+windows = analysis.load_windows(glob.glob(os.path.join(OUTPUT, "benzene_window_*.h5")))
+result = analysis.mbar(windows, decorrelate=True)
+print(f"MM to ML/MM: {result.free_energy(unit='kcal/mol'):.2f} +- {result.uncertainty(unit='kcal/mol'):.2f} kcal/mol")
