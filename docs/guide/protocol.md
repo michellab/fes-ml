@@ -94,6 +94,7 @@ Quantities are text with a unit: `298.15 K`; `1 fs` or `0.002 ps`; `10 A` or `1 
 | `output.directory` | `.` | Where the run writes its files. |
 | `output.trajectory_every` | `0` | Steps between trajectory frames. `0` writes no trajectory. |
 | `analysis.discard`, `analysis.decorrelate` | `0`, `true` | Sample selection for MBAR (see [analysis](analysis.md)). |
+| `legs` | `{}` | Two legs, each with its changes to the protocol (see below). |
 
 Lambda schedule presets, random seeds, multiple time stepping, HREMD, non-equilibrium switching
 and atom selections are not supported in protocol files yet. fes-ml gives an error if a file uses
@@ -119,3 +120,24 @@ fes-ml run protocol.yaml --window $SLURM_ARRAY_TASK_ID
 
 Then run `fes-ml analyse protocol.yaml`. A rerun continues each window from its checkpoint, and
 skips the windows that are complete.
+
+## Two legs
+
+A transfer or binding free energy needs two runs, or legs: the solute decoupled in two
+environments. `legs` gives both in one file. Each leg is the protocol with the changes of the leg
+(sections are updated key by key), and runs in `<output.directory>/<leg>/`. The result is the free
+energy of the first leg minus that of the second, with their uncertainties added in quadrature,
+in `result.json` of the output directory. For a hydration free energy, decouple in vacuum first
+and in water second:
+
+```yaml
+legs:
+  vacuum:
+    system: {solvent: null}
+    dynamics: {pressure: null, nonbonded: {method: none}}
+  water: {}
+```
+
+For a binding free energy, put the solvent leg first and the complex second (see
+[binding](binding.md)); the standard-state correction of the restraint is added to the complex
+leg. `fes-ml run` and `--window k` run window k of both legs, so a Slurm array runs both legs.

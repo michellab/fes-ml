@@ -209,9 +209,6 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             alchemical_atoms=alchemical_atoms,
             work_dir=work_dir,
             created_work_dir=created_work_dir,
-            inputs={
-                "topology": lambda group, atoms: topology,
-            },
             platform=omm_platform,
             set_velocities=True,
             velocities_temperature=self._kelvin(dynamics_kwargs.get("temperature")),

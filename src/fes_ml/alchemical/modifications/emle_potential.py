@@ -285,6 +285,7 @@ class EMLEPotentialModification(BaseModification):
             emle = emle_models.EMLE(model=model, method=method, **common)
         elif ml_model == "ani2x":
             emle = emle_models.ANI2xEMLE(emle_model=model, emle_method=method, **common)
+            models.ANINetworks.install(emle, atomic_numbers)
         else:
             emle = emle_models.MACEEMLE(emle_model=model, emle_method=method, mace_model=ml_model, dense_graph=True, **common)
 

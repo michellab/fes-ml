@@ -18,6 +18,7 @@ nav:
       - Running simulations: guide/running.md
       - Output files and analysis: guide/analysis.md
       - EMLE embedding: guide/emle.md
+      - Binding free energies: guide/binding.md
       - Creation strategies: guide/strategies.md
       - Groups and dependencies: guide/groups.md
       - Writing a modification: guide/extending.md

@@ -1,15 +1,16 @@
 """
 The ``fes-ml-analyse`` command: free energies of window output files, with MBAR.
 
-``fes-ml analyse`` runs it too.
+``fes-ml analyse`` runs it too. With ``--leg NAME FILES`` twice, it analyses two legs and
+gives the free energy of the first minus that of the second (:func:`fes_ml.analysis.combine_legs`).
 """
 
 import argparse
 import json
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 if TYPE_CHECKING:
-    from ..analysis import MBARResult
+    from ..analysis import LegsResult, MBARResult
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -29,7 +30,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from .. import analysis
 
     parser = argparse.ArgumentParser(prog="fes-ml-analyse", description="Free energy of a fes-ml run with MBAR.")
-    parser.add_argument("files", nargs="+", help="window output files (.h5), or .npy files of fes-ml 0.3 in window order")
+    parser.add_argument("files", nargs="*", help="window output files (.h5), or .npy files of fes-ml 0.3 in window order")
+    parser.add_argument("--leg", nargs="+", action="append", metavar=("NAME", "FILES"), help="a leg and its window files; give two legs")
     parser.add_argument("--temperature", type=float, help="temperature in K (needed for .npy files)")
     parser.add_argument("--discard", type=int, default=0, help="samples to remove from the start of each window")
     parser.add_argument("--stride", type=int, default=1, help="keep every n-th sample")
@@ -37,8 +39,48 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--allow-mixed", action="store_true", help="use windows that ran with a different setup")
     parser.add_argument("--json", help="write the result to this JSON file")
     args = parser.parse_args(argv)
+    if bool(args.files) == bool(args.leg):
+        parser.error("give either window files or two --leg options")
+    if args.leg and (len(args.leg) != 2 or any(len(leg) < 2 for leg in args.leg)):
+        parser.error("give two --leg options, each with a name and window files")
 
-    windows = analysis.load_windows(args.files, temperature_K=args.temperature, strict=not args.allow_mixed)
+    summary: Any
+    if args.leg:
+        results = []
+        for name, *files in args.leg:
+            print(f"== {name}")
+            results.append(_analyse(files, args))
+        legs = analysis.combine_legs([leg[0] for leg in args.leg], results)
+        print(f"== {legs.names[0]} minus {legs.names[1]}")
+        print_result(legs)
+        summary = legs.summary()
+    else:
+        summary = _analyse(args.files, args).summary()
+    if args.json:
+        with open(args.json, "w") as handle:
+            json.dump(summary, handle, indent=1)
+    return 0
+
+
+def _analyse(files: Sequence[str], args: argparse.Namespace) -> "MBARResult":
+    """
+    Analyse the window files of one run, and print the result.
+
+    Parameters
+    ----------
+    files : sequence of str
+        The window files.
+    args : argparse.Namespace
+        The parsed arguments of the command.
+
+    Returns
+    -------
+    MBARResult
+        The MBAR result.
+    """
+    from .. import analysis
+
+    windows = analysis.load_windows(files, temperature_K=args.temperature, strict=not args.allow_mixed)
     result = analysis.mbar(windows, args.discard, args.stride, args.decorrelate)
     overlap = min(result.overlap[i, i + 1] for i in range(windows.n_states - 1)) if windows.n_states > 1 else 1.0
     print(f"{windows.n_states} states at {result.temperature_K:g} K, samples per window: {result.n_samples}")
@@ -46,23 +88,33 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"Smallest overlap between neighbouring states: {overlap:.3f}")
     if overlap < 0.03:
         print("The overlap is low: add states between the neighbours with low overlap.")
-    if args.json:
-        with open(args.json, "w") as handle:
-            json.dump(result.summary(), handle, indent=1)
-    return 0
+    return result
 
 
-def print_result(result: "MBARResult") -> None:
+def print_result(result: Union["MBARResult", "LegsResult"]) -> None:
     """
     Print the free energy of the last state relative to the first, in kJ/mol and kcal/mol.
 
+    For a two-leg result, print the free energy of the first leg minus that of the second.
+
     Parameters
     ----------
-    result : MBARResult
-        The MBAR result.
+    result : MBARResult or LegsResult
+        The result.
     """
+    from ..analysis import KJ_PER_KCAL, LegsResult
+
+    if isinstance(result, LegsResult):
+        value, error = result.free_energy_kj_mol, result.uncertainty_kj_mol
+        print(f"{result.names[0]} minus {result.names[1]} = {value:.3f} +- {error:.3f} kJ/mol")
+        print(f"{' ' * len(result.names[0] + result.names[1])}         = {value / KJ_PER_KCAL:.3f} +- {error / KJ_PER_KCAL:.3f} kcal/mol")
+        return
     print(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
     print(f"                               = {result.free_energy(unit='kcal/mol'):.3f} +- {result.uncertainty(unit='kcal/mol'):.3f} kcal/mol")
+    if result.standard_state_correction:
+        correction = result.standard_state_correction * result.kT_kj_mol
+        print(f"Standard-state correction of the Boresch restraint: {correction:.3f} kJ/mol")
+        print(f"Free energy of the leg, with the correction: {result.leg_free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
 
 
 if __name__ == "__main__":

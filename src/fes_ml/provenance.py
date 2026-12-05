@@ -288,7 +288,8 @@ def collect(alchemical_states: Optional[List[Any]] = None, settings: Optional[Di
     Returns
     -------
     dict
-        JSON data.
+        JSON data. With a Boresch restraint, ``boresch_restraints`` has its anchors, reference
+        values and force constants, for the standard-state correction of the analysis.
     """
     record: Dict[str, Any] = {
         "format": FORMAT,
@@ -303,6 +304,11 @@ def collect(alchemical_states: Optional[List[Any]] = None, settings: Optional[Di
     if settings is not None:
         record["settings"] = jsonable(settings)
     if alchemical_states:
+        from .alchemical.modifications.boresch_restraint import BoreschRestraintModification
+
+        restraints = BoreschRestraintModification.read_restraints(alchemical_states[0].system)
+        if restraints:
+            record["boresch_restraints"] = restraints
         record["states"] = [
             {
                 "label": str(state),

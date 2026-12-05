@@ -14,7 +14,7 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import openmm as _mm
@@ -74,6 +74,7 @@ SCHEMA: Dict[str, Any] = {
     "checkpoint": {"every": 10, "restart": True},
     "output": {"directory": ".", "trajectory_every": 0},
     "analysis": {"discard": 0, "decorrelate": True},
+    "legs": {},  # {name: {changes to the protocol}}: two legs, the result is the first minus the second
 }
 
 # Keys of the design draft that need features that do not exist yet
@@ -97,10 +98,16 @@ _CONSTRAINTS = ("none", "h-bonds")
 
 @dataclass
 class Protocol:
-    """A checked protocol, with every default filled in (``data``), and the file it came from."""
+    """
+    A checked protocol, with every default filled in (``data``), and the file it came from.
+
+    A protocol with ``legs`` has one protocol for each leg in ``legs``: the protocol file with the
+    changes of the leg, and the output in ``<output.directory>/<leg>``.
+    """
 
     data: Dict[str, Any]
     path: Optional[str] = None
+    legs: Dict[str, "Protocol"] = field(default_factory=dict)
 
     @property
     def base_dir(self) -> str:
@@ -520,7 +527,75 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
     if problems:
         source = f"{path}: " if path else ""
         raise ProtocolError(f"{source}{len(problems)} problem(s) in the protocol:\n" + "\n".join(f"  - {problem}" for problem in problems))
-    return Protocol(merged, path)
+    return Protocol(merged, path, _legs(data, merged, path))
+
+
+def _legs(data: Dict[str, Any], merged: Dict[str, Any], path: Optional[str]) -> Dict[str, Protocol]:
+    """
+    Return the protocol of each leg: the protocol file with the changes of the leg.
+
+    Parameters
+    ----------
+    data : dict of str to Any
+        The content of the protocol file.
+    merged : dict of str to Any
+        The checked protocol, with every default.
+    path : str or None
+        The path of the protocol file.
+
+    Returns
+    -------
+    dict of str to Protocol
+        The protocol of each leg, in the order of the file. Empty if the protocol has no legs.
+
+    Raises
+    ------
+    ProtocolError
+        If there are not two legs, or the protocol of a leg has problems.
+    """
+    legs = merged["legs"]
+    if not legs:
+        return {}
+    valid = isinstance(legs, dict) and len(legs) == 2 and all(isinstance(changes, (dict, type(None))) for changes in legs.values())
+    if not valid:
+        raise ProtocolError(f"{path or 'the protocol'}: legs: give two legs, each a mapping of changes to the protocol (or null).")
+    protocols = {}
+    for name, changes in legs.items():
+        if changes and "legs" in changes:
+            raise ProtocolError(f"{path or 'the protocol'}: legs.{name}: a leg cannot have legs.")
+        leg = _update(
+            {k: v for k, v in data.items() if k != "legs"}, {"output": {"directory": os.path.join(merged["output"]["directory"], str(name))}}
+        )
+        try:
+            protocols[str(name)] = check(_update(leg, changes or {}), path)
+        except ProtocolError as error:
+            raise ProtocolError(f"legs.{name}: {error}") from error
+    return protocols
+
+
+def _update(data: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Return a copy of ``data`` with ``changes``: mappings are updated key by key, other values replaced.
+
+    Parameters
+    ----------
+    data : dict of str to Any
+        The data to change.
+    changes : dict of str to Any
+        The changes.
+
+    Returns
+    -------
+    dict of str to Any
+        The changed copy.
+    """
+    result = copy.deepcopy(data)
+    for key, value in changes.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _update(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
 
 
 def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
@@ -784,11 +859,18 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
 
     Returns
     -------
-    MBARResult or None
-        The analysis, if it ran.
+    MBARResult, LegsResult or None
+        The analysis, if it ran. For a protocol with legs, a LegsResult, the first leg minus the
+        second, also written to ``result.json`` in the output directory.
     """
     from . import __version__
     from .fes import FES
+
+    if protocol.legs:
+        results = [run(leg, windows, analyse) for leg in protocol.legs.values()]
+        if all(result is not None for result in results):
+            return _combine_legs(protocol, results)
+        return None
 
     windows = protocol.windows() if windows is None else list(windows)
     bad = [w for w in windows if not 0 <= w < protocol.n_windows]
@@ -932,11 +1014,14 @@ def analyse_protocol(protocol: Protocol) -> Any:
 
     Returns
     -------
-    MBARResult
-        The result of the analysis.
+    MBARResult or LegsResult
+        The result of the analysis. For a protocol with legs, a LegsResult: the first leg minus
+        the second.
     """
     from . import analysis
 
+    if protocol.legs:
+        return _combine_legs(protocol, [analyse_protocol(leg) for leg in protocol.legs.values()])
     settings = protocol.data["analysis"]
     windows = analysis.load_windows(protocol.window_files())
     result = analysis.mbar(windows, discard=settings["discard"], decorrelate=settings["decorrelate"])
@@ -944,6 +1029,33 @@ def analyse_protocol(protocol: Protocol) -> Any:
         json.dump(result.summary(), handle, indent=1)
     logger.info(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
     return result
+
+
+def _combine_legs(protocol: Protocol, results: List[Any]) -> Any:
+    """
+    Combine the analyses of the legs of a protocol, and write ``result.json``.
+
+    Parameters
+    ----------
+    protocol : Protocol
+        The protocol with legs.
+    results : list of MBARResult
+        The analysis of each leg, in the order of the legs.
+
+    Returns
+    -------
+    LegsResult
+        The free energy of the first leg minus that of the second.
+    """
+    from . import analysis
+
+    combined = analysis.combine_legs(list(protocol.legs), results)
+    os.makedirs(protocol.output_dir, exist_ok=True)
+    with open(os.path.join(protocol.output_dir, "result.json"), "w") as handle:
+        json.dump(combined.summary(), handle, indent=1)
+    names = " minus ".join(combined.names)
+    logger.info(f"{names} = {combined.free_energy_kj_mol:.3f} +- {combined.uncertainty_kj_mol:.3f} kJ/mol")
+    return combined
 
 
 def describe(protocol: Protocol) -> List[Tuple[str, str]]:
@@ -961,6 +1073,11 @@ def describe(protocol: Protocol) -> List[Tuple[str, str]]:
         Pairs of (key, value) text: name, strategy, windows, groups, temperature, production and output.
     """
     data = protocol.data
+    if protocol.legs:
+        rows = [("legs", " minus ".join(protocol.legs))]
+        for name, leg in protocol.legs.items():
+            rows += [(f"{name}: {key}", value) for key, value in describe(leg) if key != "name"]
+        return [("name", data["name"]), *rows]
     return [
         ("name", data["name"]),
         ("strategy", data["system"]["strategy"]),

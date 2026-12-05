@@ -11,6 +11,20 @@ All notable changes to fes-ml are listed here.
   `MLPotential` now runs TorchANI itself, as a torch force. Free energies from ANI simulations
   change.
 
+### Added
+
+- `BoreschRestraint`: Boresch restraints for absolute binding free energies, with anchors
+  chosen from the structure or given, and the analytical standard-state correction
+  (`docs/guide/binding.md`).
+- ANI-2x runs each element's networks only for the atoms of that element, with the first layer
+  of the 8 ensemble members as one matrix product: about 1.5 times faster on a GPU, same result.
+- The analysis adds the standard-state correction of a Boresch restraint, which the window files
+  now record.
+- Two legs in one run: `legs` in protocol files, `fes-ml-analyse --leg NAME FILES` and
+  `analysis.combine_legs`. The result is the first leg minus the second.
+- `LJSoftCore` refuses a System with a CustomNonbondedForce on the alchemical atoms (non-LJ
+  vdW, NBFIX), which it would not decouple.
+
 ### Changed
 
 - With an `MLPotential` of ANI-2x or MACE-OFF23 and an `EMLEPotential` in the same group, one

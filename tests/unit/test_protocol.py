@@ -269,3 +269,63 @@ def test_command_reports_problems(tmp_path, capsys):
     path.write_text(yaml.safe_dump(_with(SIRE, "dynamics.temprature", "1 K")))
     assert cli.main(["validate", str(path)]) == 2
     assert "Did you mean 'temperature'?" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------------------------
+# Two legs
+# ------------------------------------------------------------------------------------------
+
+
+def test_legs_are_the_protocol_with_their_changes():
+    data = _with(SIRE, "legs", {"vacuum": {"dynamics": {"pressure": None}}, "water": None})
+    proto = protocol.check(data)
+    assert list(proto.legs) == ["vacuum", "water"]
+    vacuum, water = proto.legs["vacuum"].data, proto.legs["water"].data
+    assert vacuum["dynamics"]["pressure"] is None and water["dynamics"]["pressure"] == "1 atm"
+    assert vacuum["dynamics"]["timestep"] == water["dynamics"]["timestep"] == "2 fs"
+    assert proto.legs["vacuum"].output_dir.endswith(os.path.join(".", "vacuum")) or proto.legs["vacuum"].output_dir.endswith("vacuum")
+    assert not proto.legs["water"].legs
+
+
+@pytest.mark.parametrize(
+    "legs, message",
+    [
+        ({"only": None}, "give two legs"),
+        ({"a": None, "b": None, "c": None}, "give two legs"),
+        ({"a": None, "b": {"dynamics": {"temprature": "1 K"}}}, "legs.b:"),
+        ({"a": None, "b": {"legs": {"c": None, "d": None}}}, "a leg cannot have legs"),
+    ],
+)
+def test_bad_legs_are_reported(legs, message):
+    assert message in _problems(_with(SIRE, "legs", legs))
+
+
+def test_run_with_legs_gives_the_first_leg_minus_the_second(toy_run, capsys):
+    pytest.importorskip("pymbar")
+    proto, steps, _ = toy_run
+    data = yaml.safe_load(open(proto.path))
+    data["legs"] = {"first": None, "second": {"sampling": {"production": {"iterations": 3}}}}
+    path = os.path.join(os.path.dirname(proto.path), "legs.yaml")
+    with open(path, "w") as handle:
+        yaml.safe_dump(data, handle)
+    legs = protocol.load(path)
+
+    result = protocol.run(legs)
+    assert steps == {0: 4 * 3 + 3 * 3, 1: 21, 2: 21}  # both legs ran every window
+    first, second = (json.load(open(os.path.join(leg.output_dir, "result.json"))) for leg in legs.legs.values())
+    assert first["n_samples"] == [4, 4, 4] and second["n_samples"] == [3, 3, 3]
+    expected = first["leg_free_energy_kj_mol"] - second["leg_free_energy_kj_mol"]
+    assert result.free_energy_kj_mol == pytest.approx(expected)
+    assert result.uncertainty_kj_mol == pytest.approx(np.hypot(first["uncertainty_kj_mol"], second["uncertainty_kj_mol"]))
+    with open(os.path.join(legs.output_dir, "result.json")) as handle:
+        assert json.load(handle)["free_energy_kj_mol"] == pytest.approx(expected)
+
+    # The analyse command gives the same, from the window files of the legs
+    from fes_ml.cli import analyse
+
+    files = [leg.window_files() for leg in legs.legs.values()]
+    output = os.path.join(os.path.dirname(proto.path), "legs.json")
+    assert analyse.main(["--leg", "first", *files[0], "--leg", "second", *files[1], "--json", output]) == 0
+    assert "first minus second" in capsys.readouterr().out
+    with open(output) as handle:
+        assert json.load(handle)["free_energy_kj_mol"] == pytest.approx(expected, abs=1e-6)
