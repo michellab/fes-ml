@@ -1,4 +1,4 @@
-"""Strategy helpers that need no system: working directories (B19) and energy reports (B12)."""
+"""Strategy helpers that need no system: working directories and energy reports."""
 
 import os
 
@@ -9,7 +9,7 @@ from fes_ml.alchemical.strategies.base_strategy import AlchemicalStateCreationSt
 
 
 def test_each_state_gets_its_own_work_dir(tmp_path, monkeypatch):
-    """B19: all states shared one fixed directory, so parallel windows overwrote or deleted each other's files."""
+    """All states shared one fixed directory, so parallel windows overwrote or deleted each other's files."""
     monkeypatch.chdir(tmp_path)
     first, created_first = Strategy._make_work_dir(None, "tmp_fes_ml_test_")
     second, created_second = Strategy._make_work_dir(None, "tmp_fes_ml_test_")
@@ -35,7 +35,7 @@ def test_given_work_dir_is_used_and_never_removed(tmp_path):
 
 @pytest.mark.parametrize(("value", "reported"), [(None, False), ("0", False), ("1", True)])
 def test_energy_decomposition_only_with_log_devel(monkeypatch, value, reported):
-    """B12: the Sire strategy always computed the (expensive) energy decomposition."""
+    """The Sire strategy always computed the (expensive) energy decomposition."""
     calls = []
     monkeypatch.setattr(base_strategy, "energy_decomposition", lambda system, context: calls.append(1) or {})
     if value is None:
@@ -56,7 +56,7 @@ def test_energy_decomposition_only_with_log_devel(monkeypatch, value, reported):
 
 
 def test_planned_modifications_get_only_the_inputs_they_declare(monkeypatch):
-    """R1: strategies provide inputs by name; each modification takes what it declares, once per group."""
+    """Strategies provide inputs by name; each modification takes what it declares, once per group."""
     from fes_ml.alchemical.alchemist import Alchemist
     from fes_ml.alchemical.modifications.base_modification import BaseModification, Phase
 
@@ -73,7 +73,7 @@ def test_planned_modifications_get_only_the_inputs_they_declare(monkeypatch):
         inputs = ()
 
     monkeypatch.setattr(Alchemist, "_modification_factories", dict(Alchemist._modification_factories))
-    Alchemist.register_modification("Wants", Wants)  # R5: a class, no factory
+    Alchemist.register_modification("Wants", Wants)  # A class, no factory
     Alchemist.register_modification("Plain", Plain)
     calls = []
 

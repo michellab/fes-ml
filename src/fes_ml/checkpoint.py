@@ -1,5 +1,5 @@
 """
-Checkpoints of a free-energy run, as plain data (R4).
+Checkpoints of a free-energy run, as plain data.
 
 A checkpoint stores what is needed to resume: progress counters, the reduced potentials sampled
 so far, the last configuration (NumPy arrays in nm), and the arguments that created the
@@ -72,7 +72,7 @@ class Checkpoint:
             lambda_schedule=state.get("_lambda_schedule"),
             alchemical_atoms=state.get("_alchemical_atoms"),
             modifications_kwargs=state.get("_modifications_kwargs"),
-            strategy_name=state.get("_strategy_name", "sire"),  # older checkpoints: the old default (B5)
+            strategy_name=state.get("_strategy_name", "sire"),  # older checkpoints: the old default
             create_args=tuple(state.get("_create_alchemical_states_args") or ()),
             create_kwargs=state.get("_create_alchemical_states_kwargs"),
             output_prefix=state.get("output_prefix"),

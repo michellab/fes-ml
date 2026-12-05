@@ -3,8 +3,8 @@ OpenFF strategy against references built with OpenFF Interchange alone.
 
 - decoupling: ``oracle.decoupling_reference_pme`` on a base system that the test builds from
   the PDB fes-ml wrote, with the same force fields, charges and MDConfig;
-- charges (B36): ``partial_charges_method`` must reach the system;
-- hydrogen masses (B4): ``None`` leaves masses alone; a float repartitions as Interchange does.
+- charges: ``partial_charges_method`` must reach the system;
+- hydrogen masses: ``None`` leaves masses alone; a float repartitions as Interchange does.
 """
 
 import os
@@ -106,13 +106,13 @@ def test_openff_decoupling_matches_reference(in_tmp_path, energy_platform, lambd
 
 
 def test_partial_charges_method_is_used(in_tmp_path):
-    """B36: the force field used to assign its own AM1-BCC charges whatever the method."""
+    """The force field used to assign its own AM1-BCC charges whatever the method."""
     state = _openff_state({"ChargeScaling": 1.0})
     np.testing.assert_allclose(_nonbonded_charges(state.system)[ETHANOL], np.asarray(_ethanol().partial_charges.m), atol=1e-6)
 
 
 def test_hydrogen_mass_none_leaves_masses_unchanged(in_tmp_path):
-    """B4: ``hydrogen_mass=None`` raised although the docstring says it leaves masses unchanged."""
+    """``hydrogen_mass=None`` raised although the docstring says it leaves masses unchanged."""
     state = _openff_state({"ChargeScaling": 1.0}, hydrogen_mass=None)
     masses = [state.system.getParticleMass(i).value_in_unit(unit.dalton) for i in ETHANOL]
     expected = [atom.mass.m for atom in _ethanol().atoms]
@@ -131,15 +131,6 @@ def test_hydrogen_mass_float_matches_interchange(in_tmp_path):
     assert masses[3] == pytest.approx(3.0)
 
 
-def test_no_nonbonded_force_gives_no_charges():
-    """B20: ``_get_openmm_charges`` returned the System itself."""
-    from fes_ml.alchemical.strategies.openff_strategy import OpenFFCreationStrategy
-
-    system = mm.System()
-    system.addParticle(1.0)
-    assert OpenFFCreationStrategy._get_openmm_charges(system) is None
-
-
 CT_OFFXML = """<?xml version="1.0" encoding="utf-8"?>
 <SMIRNOFF version="0.3" aromaticity_model="OEAroModel_MDL">
   <vdW version="0.4" potential="Lennard-Jones-12-6" combining_rules="Lorentz-Berthelot" scale12="0.0" scale13="0.0" scale14="0.5" scale15="1.0"
@@ -153,7 +144,7 @@ CT_OFFXML = """<?xml version="1.0" encoding="utf-8"?>
 
 def test_charge_transfer_in_vacuum_matches_pair_sum(tmp_path, reference_platform):
     """
-    B23: ChargeTransfer hard-coded a periodic cutoff, so it failed in vacuum.
+    ChargeTransfer hard-coded a periodic cutoff, so it failed in vacuum.
 
     Reference: -lambda * sum over ligand-water pairs of eps_i*eps_j*exp(-r/sqrt(sigma_i*sigma_j)),
     with OpenMM's switch from 0.5 to 0.6 nm.

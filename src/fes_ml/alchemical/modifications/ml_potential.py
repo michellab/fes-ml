@@ -82,7 +82,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         """
         from openmmml import MLPotential
 
-        kwargs_copy = dict(kwargs)  # shallow: topologies and Sire objects must not be copied (B18)
+        kwargs_copy = dict(kwargs)  # shallow: topologies and Sire objects must not be copied
         kwargs_copy.pop("lambda_value", None)
 
         mlp = MLPotential(name=name, modelPath=modelPath)

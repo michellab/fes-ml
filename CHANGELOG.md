@@ -2,6 +2,34 @@
 
 All notable changes to fes-ml are listed here.
 
+## Unreleased
+
+### Changed
+
+- `EMLEPotential` no longer uses Sire. It is one openmm-torch `TorchForce` (TorchScript), replayed
+  from a CUDA graph on CUDA devices, so no Python runs at each step. The ML charges are scaled by
+  1 - lambda in the NonbondedForce, and the force adds lambda * E_EMLE. lambda = 0 is now the MM
+  System with PME. See the new guide page, "EMLE embedding".
+- With periodic boundary conditions, EMLE sums the ML-MM electrostatics over all periodic images
+  with PME by default (`electrostatics="pme"`).
+- `EMLEPotential` keeps lambda in the global parameter `lambda_emle` (or `lambda_interpolate`
+  when it takes lambda from `MLInterpolation`). Windows with EMLE can share one Context.
+- EMLE energies change, because the scheme is new.
+
+### Upgrading
+
+- The `emle` extra no longer needs Sire. PME needs an emle-engine with `electrostatics="pme"`.
+- The `EMLEPotential` options `backend`, `torch_model`, `neighbour_list_frequency`,
+  `lambda_interpolate`, `interpolate_steps` and `dispersion_mode` raise an error. New options:
+  `electrostatics`, `pme_cutoff`, `pme_tolerance`, `switch_width`, `cuda_graph` and `dense_aev`.
+- `EMLEPotential` and `ChargeScaling` on the same atoms raise an error.
+- The OpenFF strategy no longer takes `emle_plus`.
+
+### Removed
+
+- The strategy inputs `mols`, `parm7`, `mm_charges`, `openmm_charges`, `top_file` and `crd_file`,
+  which only EMLE used, and the lambda "levers" of `AlchemicalState` and `SharedContext`.
+
 ## 0.4.0 (2026-12-04)
 
 This release adds protocol files, one output file per window, MBAR analysis and provenance

@@ -79,7 +79,7 @@ def test_reference_resolves_small_lambda_changes(in_tmp_path, benzene_water_file
 
 
 def test_shared_context_windows_match_reference(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme):
-    """R3: one System for every window; each window's parameters give that window's reference energy."""
+    """One System for every window; each window's parameters give that window's reference energy."""
     from copy import deepcopy
 
     from fes_ml import FES

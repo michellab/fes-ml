@@ -143,7 +143,7 @@ class ChargeTransferModification(BaseModification):
         charge_transfer_force = _mm.CustomNonbondedForce(energy_function)
         charge_transfer_force.setName(self.modification_name)
         charge_transfer_force.addGlobalParameter(parameter, float(lambda_value))  # type: ignore[arg-type]
-        # Short-ranged: keep the cutoff, periodic only if the system is (B23: vacuum failed)
+        # Short-ranged: keep the cutoff, periodic only if the system is (vacuum failed)
         if system.usesPeriodicBoundaryConditions():
             charge_transfer_force.setNonbondedMethod(_mm.CustomNonbondedForce.CutoffPeriodic)
         else:
@@ -157,7 +157,7 @@ class ChargeTransferModification(BaseModification):
         charge_transfer_force.addPerParticleParameter("sigma")
         charge_transfer_force.addPerParticleParameter("epsilon")
 
-        # Donor/acceptor flags (get_is_donor_acceptor) are not used: the energy has donor_acceptor = 1 (B23)
+        # Donor/acceptor flags (get_is_donor_acceptor) are not used: the energy has donor_acceptor = 1
 
         # CT force field
         ct_force_field = _ForceField(ct_offxml)

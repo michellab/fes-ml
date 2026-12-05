@@ -1,5 +1,5 @@
 """
-Long-range dispersion correction with the Sire strategy (B33).
+Long-range dispersion correction with the Sire strategy.
 
 Recent Sire releases move the dispersion correction out of the NonbondedForce into a
 ``BackgroundLRCForce`` (``lrc_background / v``) whose value lives in a *context* parameter.
@@ -76,7 +76,7 @@ def test_dispersion_correction_follows_lambda(in_tmp_path, benzene_water_files, 
 
 
 def test_context_keeps_dispersion_correction(in_tmp_path, benzene_water_files, energy_platform, dynamics_lrc):
-    """The state's own context (not just its System) must include the correction: this is what B33 lost."""
+    """The state's own context (not just its System) must include the correction: an earlier version lost it."""
     top, crd, ligand = benzene_water_files
     state = alchemical_state(top, crd, ligand, {"ChargeScaling": [1.0], "LJSoftCore": [1.0]}, dynamics_lrc)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)

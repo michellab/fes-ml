@@ -161,7 +161,7 @@ class LJSoftCoreModification(BaseModification):
 
     @staticmethod
     def _energy_expression(lambda_value, include_repulsion: bool, include_attraction: bool) -> str:
-        """Softcore LJ energy expression; ``lambda_value`` is a global parameter name or a product of them (R3)."""
+        """Softcore LJ energy expression; ``lambda_value`` is a global parameter name or a product of them."""
         # Standard LJ: 4*epsilon*(x^2 - x) where x = (sigma/r)^6
         # Softcore LJ: 4*epsilon*(x_soft^2 - x_soft) where x_soft = (sigma/reff)^6
         terms = []

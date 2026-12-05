@@ -1,7 +1,7 @@
 # Test/development environment used to validate fes-ml against independent references.
 # Create with:  micromamba create -f dev-tools/conda-envs/test_env.yaml
 # then:         pip install --no-deps -e .
-#               pip install "git+https://github.com/chemle/emle-engine.git@85bb26207bff651fda4c765b16516a11ae1625db"
+#               pip install "git+https://github.com/JMorado/emle-engine.git@17af21f2263672551c4e59be21a04651cca5e0ca"
 # Resolved on 2026-12-03 to: python 3.12.15, openmm 8.5.2, sire 2026.1.0, openmm-ml 1.7,
 # openmm-torch 1.5.1 (CUDA 12.9), pytorch 2.10.0 (CUDA 12.9), torchani 2.2,
 # openff-toolkit 0.19.0, openff-interchange 0.5.5, ambertools 24.8.

@@ -14,7 +14,7 @@ _OPTIONAL_MARKERS = {
     "requires_sire": ["sire"],
     "requires_openff": ["openff.toolkit", "openff.interchange"],
     "requires_ml": ["openmmml", "openmmtorch", "torchani"],
-    "requires_emle": ["emle", "sire"],
+    "requires_emle": ["emle", "openmmtorch"],
 }
 
 
@@ -64,7 +64,7 @@ def energy_platform():
     Platform used to evaluate energies of full systems, as ``(platform, properties)``.
 
     CUDA in double precision when available, else Reference. The CPU platform is
-    avoided because it rejects fes-ml softcore systems (B31).
+    avoided because it rejects fes-ml softcore systems.
     """
     import openmm as mm
 
@@ -75,13 +75,13 @@ def energy_platform():
 
 @pytest.fixture(scope="session")
 def sire_platform():
-    """Platform name for Sire-built contexts: CUDA when available (CPU hits B31), else Reference."""
+    """Platform name for Sire-built contexts: CUDA when available (the CPU platform rejects softcore systems), else Reference."""
     return "CUDA" if "CUDA" in _platform_names() else "Reference"
 
 
 @pytest.fixture(autouse=True)
 def in_tmp_path(tmp_path, monkeypatch):
-    """Run every test inside its own temporary directory: the strategies write tmp files to the CWD (B19)."""
+    """Run every test inside its own temporary directory: the strategies write tmp files to the CWD."""
     monkeypatch.chdir(tmp_path)
     return tmp_path
 

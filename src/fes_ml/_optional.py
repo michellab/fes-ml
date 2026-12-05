@@ -9,7 +9,7 @@ FEATURES: Dict[str, Tuple[Tuple[str, ...], str]] = {
     "sire": (("sire",), "sire"),
     "openff": (("openff.toolkit", "openff.interchange"), "openff"),
     "ml": (("openmmml", "openmmtorch", "torch"), "ml"),
-    "emle": (("emle", "sire"), "emle"),
+    "emle": (("emle", "emle.models", "openmmtorch"), "emle"),
     "viz": (("matplotlib",), "viz"),
     "analysis": (("pymbar", "pymbar.timeseries"), "analysis"),
     "protocol": (("yaml",), "protocol"),

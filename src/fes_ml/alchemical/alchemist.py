@@ -405,7 +405,7 @@ class Alchemist:
             The modified system.
         """
         if args:
-            # They would fill apply()'s alchemical_atoms and lambda_value slots ("multiple values", B28)
+            # They would fill apply()'s alchemical_atoms and lambda_value slots ("multiple values")
             raise TypeError("apply_modifications takes no extra positional arguments: pass them as keyword arguments.")
         modifications_kwargs = modifications_kwargs or {}
         order = self.application_order()
@@ -433,7 +433,7 @@ class Alchemist:
             modification = node["modification"]
             lambda_value = node["lambda_value"]
             mod_kwargs = dict(modifications_kwargs.get(name, modifications_kwargs.get(modification.NAME, {})))
-            mod_kwargs.pop("alchemical_atoms", None)  # resolved into the node when the graph was built (B34)
+            mod_kwargs.pop("alchemical_atoms", None)  # resolved into the node when the graph was built
             atoms = alchemical_atoms if node["alchemical_atoms"] is None else node["alchemical_atoms"]
 
             modification.alchemical_context = context

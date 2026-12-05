@@ -390,36 +390,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             return _mm.MonteCarloBarostat(pressure, temperature, frequency)
         return None
 
-    @staticmethod
-    def _get_openmm_charges(system) -> List[float]:
-        """
-        Get the original charges of the OpenMM system.
-
-        Parameters
-        ----------
-        system : openmm.System
-            The OpenMM System.
-
-        Returns
-        -------
-        list : float
-            The charges of the system.
-        """
-        nb_forces = [force for force in system.getForces() if isinstance(force, _mm.NonbondedForce)]
-        if len(nb_forces) > 1:
-            raise ValueError("The system must not contain more than one NonbondedForce.")
-        elif len(nb_forces) == 0:
-            logger.warning("The system does not contain a NonbondedForce and therefore no charge scaling will be applied.")
-            return None
-        else:
-            force = nb_forces[0]
-            charges = []
-            for index in range(system.getNumParticles()):
-                charge, _, _ = force.getParticleParameters(index)
-                charges.append(charge.value_in_unit(_unit.elementary_charge))
-
-        return charges
-
     def create_alchemical_state(
         self,
         alchemical_atoms: Optional[AlchemicalAtoms],
@@ -444,7 +414,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         partial_charges_method: str = "am1bcc",
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
-        emle_plus: bool = False,
         work_dir: Optional[str] = None,
         *args,
         **kwargs,
@@ -506,8 +475,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             See: https://docs.openforcefield.org/projects/toolkit/en/latest/api/generated/openff.toolkit.topology.Molecule.html#openff.toolkit.topology.Molecule.assign_partial_charges
         keep_tmp_files : bool, optional, default=True
             Whether to keep the files written by the strategy. A ``work_dir`` given by the caller is never deleted.
-        emle_plus : bool, optional, default=False
-            Whether to use EMLE+ instead of EMLE. If True, the EMLE+ modifications will be applied to the system.
         modifications_kwargs : dict
             A dictionary of keyword arguments for the modifications.
         work_dir : str, optional, default=None
@@ -534,7 +501,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Report the creation settings
         self._report_dict(passed_args, dict_name="OpenFF creation settings")
 
-        # Directory for the files written here, unique to this state unless given (B19)
+        # Directory for the files written here, unique to this state unless given
         work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
 
         # Create local variables
@@ -578,7 +545,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         # Create the Interchange object
         ffs = forcefields or self._DEFAULT_FORCEFIELDS
-        # Use the ligand charges assigned above; without this the force field assigns its own (B36)
+        # Use the ligand charges assigned above; without this the force field assigns its own
         charged = [molecules["ligand"]] if molecules["ligand"] is not None and molecules["ligand"].partial_charges is not None else None
         interchange = _ForceField(*ffs).create_interchange(topology_off, charge_from_molecules=charged)
 
@@ -594,7 +561,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         )
 
         if hydrogen_mass is None:
-            hmr = None  # leave the masses unchanged (B4)
+            hmr = None  # leave the masses unchanged
         elif isinstance(hydrogen_mass, _unit.Quantity):
             hmr = hydrogen_mass.value_in_unit(_unit.amu)
         elif is_number(hydrogen_mass):
@@ -611,7 +578,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             logger.warning(f"OpenFF error: {e}")
 
             system = interchange.to_openmm_system(**export_kwargs)
-            # Apply HMR (B4: pass the converted mass, as a Quantity)
+            # Apply HMR (pass the converted mass, as a Quantity)
             if hmr is not None:
                 system = self._apply_hmr(interchange, system, hmr * _unit.amu)
 
@@ -634,43 +601,14 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Report the energy decomposition before applying the alchemical modifications
         positions = _to_openmm_positions(interchange, include_virtual_sites=True)
         if self._energy_report_enabled():
-            # Only build this Context when reporting: it may allocate a GPU (B13)
+            # Only build this Context when reporting: it may allocate a GPU
             tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
             tmp_context.setPositions(positions)
             self._report_energy_decomposition(tmp_context, system)
 
-        # Inputs for EMLE: Sire molecules and files written from the Interchange, made once and only if needed
-        emle_files: Dict[str, Any] = {}
-
-        def emle_input(name: str) -> Any:
-            if not emle_files:
-                import numpy as _np
-
-                from ..._optional import require
-
-                _sr = require("EMLEPotential", "sire")
-                files_prefix = _os.path.join(work_dir, "interchange")
-                interchange.to_gro(files_prefix + ".gro")
-                interchange.to_top(files_prefix + ".top")
-                sr_mols = _sr.load(files_prefix + ".top", files_prefix + ".gro", show_warnings=True)
-                emle_files.update(
-                    mols=sr_mols,
-                    parm7=_sr.save(sr_mols.atoms(alchemical_atoms), directory=work_dir, filename="alchemical_subsystem.prm7", format=["prm7"])[
-                        0
-                    ],
-                    mm_charges=_np.asarray([atom.charge().value() for atom in sr_mols.atoms(alchemical_atoms)]),
-                    top_file=files_prefix + ".top",
-                    crd_file=files_prefix + ".gro",
-                )
-            return emle_files[name]
-
-        # The same EMLE inputs for every group (the union of the alchemical atoms), as before
-        inputs: Dict[str, Any] = {name: (lambda group, atoms, name=name: emle_input(name)) for name in ("mols", "parm7", "mm_charges")}
-        if emle_plus:
-            inputs.update({name: (lambda group, atoms, name=name: emle_input(name)) for name in ("top_file", "crd_file")})
+        inputs: Dict[str, Any] = {}
         inputs.update(
             {
-                "openmm_charges": lambda group, atoms: self._get_openmm_charges(system),  # before the modifications
                 "topology": lambda group, atoms: topology,
                 "original_offxml": lambda group, atoms: ffs,
                 "topology_off": lambda group, atoms: topology_off,
