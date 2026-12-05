@@ -16,7 +16,14 @@ class MTS:
     """Class with various utility functions for the Multiple Timestep (MTS) integrator."""
 
     def __init__(self, alchemical_states: Optional[List[AlchemicalState]] = None) -> None:
-        """Initialize the MTS object."""
+        """
+        Initialize the MTS object.
+
+        Parameters
+        ----------
+        alchemical_states : list of AlchemicalState, optional, default=None
+            The alchemical states whose force groups are set by ``set_force_groups``.
+        """
         self.alchemical_states = alchemical_states
         self._groups: Optional[List[Tuple[int, int]]] = None
 
@@ -102,6 +109,11 @@ class MTS:
             Dictionary with the force group for each force.
         set_reciprocal_space_force_groups: int, Optional, default=None
             Which group to set the reciprocal space force group to. By default, this is not set seperately.
+
+        Returns
+        -------
+        dict of str to int
+            The force group of each force, by force name, for the last alchemical state.
 
         Notes
         -----

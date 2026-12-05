@@ -42,8 +42,20 @@ def log_banner() -> None:
 class BlockFilter(logging.Filter):
     """Filter to block loggers not starting with fes_ml."""
 
-    def filter(self, record):
-        """Filter loggers not starting with fes_ml."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        """
+        Filter loggers not starting with fes_ml.
+
+        Parameters
+        ----------
+        record : logging.LogRecord
+            The log record to check.
+
+        Returns
+        -------
+        bool
+            True if the record comes from a ``fes_ml`` logger, so it is kept.
+        """
         return record.name.startswith("fes_ml")
 
 

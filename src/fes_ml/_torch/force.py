@@ -91,7 +91,19 @@ def make_torch_force(
 
 
 def _device(module: Any) -> Any:
-    """Return the device of the first tensor of ``module``, or the CPU if it has none."""
+    """
+    Return the device of the first tensor of ``module``, or the CPU if it has none.
+
+    Parameters
+    ----------
+    module : torch.nn.Module
+        The module.
+
+    Returns
+    -------
+    torch.device
+        The device of its first buffer or parameter, or the CPU.
+    """
     import torch
 
     # The first tensor only: listing all the tensors of a large model (ANI-2x is 8 networks) is slow
@@ -127,6 +139,7 @@ class PythonComputation:
     """
 
     def __init__(self, module: Any, periodic: bool, parameters: List[str], cuda_graph: bool, warmup: int = 3) -> None:
+        """Store the module and its settings (see the class docstring for the parameters)."""
         self.module = module
         self.periodic = periodic
         self.parameters = list(parameters)
@@ -137,6 +150,7 @@ class PythonComputation:
         self._reset()
 
     def _reset(self) -> None:
+        """Forget the call count, the compiled module, the CUDA graph and its buffers."""
         self._calls = 0
         self._graph: Any = None
         self._compiled: Any = None
@@ -146,18 +160,35 @@ class PythonComputation:
         self._outputs: Tuple[Any, Any] = (None, None)
 
     def __getstate__(self) -> Dict[str, Any]:
+        """Return the attributes to pickle, without the graph, the compiled module and the buffers."""
         state = dict(self.__dict__)
         for key in ("_calls", "_graph", "_compiled", "_host", "_copied", "_inputs", "_outputs"):
             state.pop(key, None)
         return state
 
     def __setstate__(self, state: Dict[str, Any]) -> None:
+        """Restore the attributes, and build the graph kernel if the CUDA graph is used."""
         self.__dict__.update(state)
         if self.cuda_graph:
             cuda.graph_kernel()
         self._reset()
 
     def _energy_and_forces(self, inputs: List[Any], module: Any = None) -> Tuple[Any, Any]:
+        """
+        Compute the energy and the forces (minus the gradient of the energy with respect to the positions).
+
+        Parameters
+        ----------
+        inputs : list of torch.Tensor
+            The positions, then the box vectors if periodic, then one tensor per global parameter.
+        module : torch.nn.Module or callable, optional, default=None
+            The module to run, such as the compiled one. None runs ``self.module``.
+
+        Returns
+        -------
+        tuple of (torch.Tensor, torch.Tensor)
+            The energy, detached, and the forces.
+        """
         import torch
 
         positions = inputs[0].detach().requires_grad_(True)
@@ -166,7 +197,21 @@ class PythonComputation:
         return energy.detach(), -gradient
 
     def _scalars(self, state: _mm.State, positions: Any) -> Any:
-        """The box vectors and parameters, on the device of the positions, in one tensor."""
+        """
+        Return the box vectors and parameters, on the device of the positions, in one tensor.
+
+        Parameters
+        ----------
+        state : openmm.State
+            The OpenMM State, with the box vectors and the global parameters.
+        positions : torch.Tensor
+            The positions. The tensor has their device and dtype.
+
+        Returns
+        -------
+        torch.Tensor
+            The 9 box vector components in nm (if periodic), then the global parameters, in order.
+        """
         import torch
 
         size = (9 if self.periodic else 0) + len(self.parameters)
@@ -189,6 +234,21 @@ class PythonComputation:
         return scalars
 
     def _split(self, positions: Any, scalars: Any) -> List[Any]:
+        """
+        Return the inputs of the module from the positions and the tensor of :meth:`_scalars`.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            The positions in nm.
+        scalars : torch.Tensor
+            The box vectors (if periodic) and the global parameters, in one tensor.
+
+        Returns
+        -------
+        list of torch.Tensor
+            The positions, then the 3 x 3 box vectors if periodic, then one tensor per global parameter.
+        """
         inputs = [positions]
         start = 0
         if self.periodic:
@@ -198,6 +258,21 @@ class PythonComputation:
         return inputs
 
     def __call__(self, state: _mm.State, positions: Any) -> Tuple[Any, Any]:
+        """
+        Compute the energy and forces for OpenMM.
+
+        Parameters
+        ----------
+        state : openmm.State
+            The OpenMM State, with the box vectors and the global parameters.
+        positions : torch.Tensor
+            The positions in nm.
+
+        Returns
+        -------
+        tuple of (torch.Tensor, torch.Tensor)
+            The energy in kJ/mol and the forces in kJ/mol/nm.
+        """
         import torch
 
         scalars = self._scalars(state, positions)
@@ -252,6 +327,18 @@ class PythonComputation:
         )
 
     def _capture(self, positions: Any, scalars: Any) -> None:
+        """
+        Capture the energy and forces in a CUDA graph, and replay it once.
+
+        If the capture fails, the CUDA graph is turned off and the outputs are computed without it.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            The positions in nm. They are copied to the static input buffers of the graph.
+        scalars : torch.Tensor
+            The box vectors and global parameters, in one tensor. They are copied too.
+        """
         import torch
 
         self._inputs = [positions.detach().clone(), scalars.clone()]
@@ -281,6 +368,11 @@ def _allow_recompiles(limit: int = 256) -> None:
     Each Context (each window, unless they share one) has its own copy of the module, and
     torch.compile compiles each one. Past its recompile limit (8 by default), it would run the
     rest without compiling them, with no error.
+
+    Parameters
+    ----------
+    limit : int, optional, default=256
+        The smallest value for the recompile and cache size limits of ``torch._dynamo``.
     """
     import torch._dynamo
 
@@ -292,10 +384,20 @@ def _allow_recompiles(limit: int = 256) -> None:
 
 def fused_ops_available(device: Any) -> bool:
     """
-    Whether emle-engine's fused CUDA operators load on ``device``.
+    Return whether emle-engine's fused CUDA operators load on ``device``.
 
     They are compiled the first time (cached by PyTorch), which needs a C++ compiler and a CUDA
     toolkit that matches PyTorch's (``CUDA_HOME``). A CUDA graph can capture them.
+
+    Parameters
+    ----------
+    device : torch.device or str
+        The device.
+
+    Returns
+    -------
+    bool
+        True if the device is a CUDA device and the operators load.
     """
     if getattr(device, "type", str(device)) != "cuda":
         return False

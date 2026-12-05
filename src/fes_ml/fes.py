@@ -34,12 +34,22 @@ class _NoWindowFile:
     """Stands in for a WindowWriter when no window file is written."""
 
     def add_sample(self, reduced_potentials: Any) -> None:
+        """
+        Do nothing with a sample.
+
+        Parameters
+        ----------
+        reduced_potentials : Any
+            The reduced potentials of the sample. They are not used.
+        """
         pass
 
     def __enter__(self) -> "_NoWindowFile":
+        """Return the object."""
         return self
 
     def __exit__(self, *exc: Any) -> None:
+        """Do nothing."""
         pass
 
 
@@ -173,7 +183,14 @@ class FES:
                 alc.context.setPeriodicBoxVectors(*self._pbc)
 
     def _checkpoint(self) -> Checkpoint:
-        """The state of the run as plain data."""
+        """
+        Return the state of the run as plain data.
+
+        Returns
+        -------
+        Checkpoint
+            The progress, samples, last configuration and creation arguments of the run.
+        """
         return Checkpoint(
             iteration=self._iter,
             window=self._alc_id,
@@ -193,7 +210,14 @@ class FES:
         )
 
     def _apply_checkpoint(self, checkpoint: Checkpoint) -> None:
-        """Restore the state of the run from a checkpoint."""
+        """
+        Restore the state of the run from a checkpoint.
+
+        Parameters
+        ----------
+        checkpoint : Checkpoint
+            The checkpoint to restore.
+        """
         self._iter = checkpoint.iteration
         self._alc_id = checkpoint.window
         self._U_kl = checkpoint.u_kl
@@ -213,7 +237,14 @@ class FES:
         self._provenance = list(checkpoint.provenance or [])
 
     def _load_state(self, recreate_alchemical_states: bool) -> None:
-        """Reload the state of the run from the checkpoint file."""
+        """
+        Reload the state of the run from the checkpoint file.
+
+        Parameters
+        ----------
+        recreate_alchemical_states : bool
+            Create the alchemical states again from the arguments in the checkpoint.
+        """
         logger.info(f"Simulation will restart from {self.checkpoint_file}")
         self._apply_checkpoint(Checkpoint.load(self.checkpoint_file))
         if recreate_alchemical_states:
@@ -230,7 +261,20 @@ class FES:
         return getattr(self, "_provenance", [])
 
     def _record_provenance(self, alchemical_state: AlchemicalState, window: Optional[int], **run: Any) -> None:
-        """Add a provenance record for a window that starts, and warn if the setup changed."""
+        """
+        Add a provenance record for a window that starts, and warn if the setup changed.
+
+        The records are written to :attr:`provenance_file`.
+
+        Parameters
+        ----------
+        alchemical_state : AlchemicalState
+            The state of the window.
+        window : int or None
+            The index of the window.
+        **run : Any
+            The settings of the run, such as the number of iterations, stored in the record.
+        """
         settings = {
             "window": window,
             "run": run,
@@ -249,7 +293,23 @@ class FES:
         provenance.write(self._provenance, self.provenance_file)
 
     def _window_writer(self, window: Optional[int], kT: _unit.Quantity) -> Any:
-        """The writer of the output file of ``window``, or one that writes nothing."""
+        """
+        Return the writer of the output file of ``window``, or one that writes nothing.
+
+        On a restart, the file continues after the samples in the checkpoint.
+
+        Parameters
+        ----------
+        window : int or None
+            The index of the window. None writes nothing.
+        kT : openmm.unit.Quantity
+            The molar thermal energy of the window, for the temperature in the file.
+
+        Returns
+        -------
+        Any
+            A WindowWriter, or a ``_NoWindowFile`` if no window file is written.
+        """
         if not getattr(self, "write_window_files", True) or window is None:
             return _NoWindowFile()
         path = output.window_file(self.output_prefix, window)
@@ -274,7 +334,26 @@ class FES:
 
     @contextmanager
     def _reporters_attached(self, alchemical_state: AlchemicalState, reporters: Reporters) -> Iterator[None]:
-        """Attach the reporters of a window to its Simulation, and remove them afterwards."""
+        """
+        Attach the reporters of a window to its Simulation, and remove them afterwards.
+
+        Parameters
+        ----------
+        alchemical_state : AlchemicalState
+            The state of the window.
+        reporters : list or callable or None
+            The reporters, or a function of the window index that gives them.
+
+        Yields
+        ------
+        None
+            While the reporters are attached.
+
+        Raises
+        ------
+        ValueError
+            If ``reporters`` is a function and the state is not in ``alchemical_states``.
+        """
         if callable(reporters):
             window = next((i for i, alc in enumerate(self.alchemical_states or []) if alc is alchemical_state), None)
             if window is None:
@@ -306,6 +385,33 @@ class FES:
 
         Every λ that changes between windows must live in a global parameter: ChargeScaling is
         switched to its parameter form, and modifications that build λ into the System (CustomLJ) must keep the same λ in every window.
+
+        Parameters
+        ----------
+        lambda_schedule : dict of str to list of float
+            The lambda values of each modification, one per window.
+        nstates : int
+            The number of windows.
+        alchemical_atoms : Any
+            The alchemical atoms, or the atoms of each alchemical group.
+        modifications_kwargs : dict of str to dict, optional
+            The keyword arguments of the modifications. It is not changed.
+        strategy_name : str
+            The name of the creation strategy.
+        kwargs : dict of str to Any
+            Other keyword arguments of the strategy.
+
+        Returns
+        -------
+        list of AlchemicalState
+            One state per window, all with the same System and Context.
+
+        Raises
+        ------
+        ValueError
+            If a window has a None value, a lambda that changes between windows is not a global
+            parameter, two modifications set one parameter to different values, or the System
+            lacks a global parameter.
         """
         windows = [{key: values[i] for key, values in lambda_schedule.items()} for i in range(nstates)]
         if any(value is None for window in windows for value in window.values()):
@@ -394,6 +500,21 @@ class FES:
 
         Raises ``ValueError`` if it is empty, if the rows differ in length, if a value is not a
         finite number or ``None``, or if a window has no value at all. Warns about values outside [0, 1].
+
+        Parameters
+        ----------
+        lambda_schedule : dict of str to list of float
+            The lambda values of each modification, one per window. None means no value.
+
+        Returns
+        -------
+        int
+            The number of windows.
+
+        Raises
+        ------
+        ValueError
+            If the schedule is not valid.
         """
         if not lambda_schedule:
             raise ValueError("The λ schedule is empty.")
@@ -422,8 +543,8 @@ class FES:
         alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         strategy_name: Optional[str] = None,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> List[AlchemicalState]:
         """
         Create a batch of alchemical states for the given λ values.
@@ -449,6 +570,11 @@ class FES:
         strategy_name : str, optional, default='openff'
             The name of the strategy that builds the System: "openff" (SMILES or SDF input)
             or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
+        *args : Any
+            Not allowed: a TypeError is raised if given.
+        **kwargs : Any
+            Keyword arguments for the ``create_alchemical_state`` method of the strategy.
+            ``shared_context=True`` makes all windows share one System and Context.
 
         Returns
         -------
@@ -531,6 +657,11 @@ class FES:
             Window index.
         alchemical_state : AlchemicalState
             Alchemical state to set the velocities.
+
+        Returns
+        -------
+        list of AlchemicalState
+            The alchemical states.
         """
         if isinstance(temperature, _unit.Quantity):
             temperature = temperature.value_in_unit(_unit.kelvin)
@@ -569,6 +700,8 @@ class FES:
             The maximum number of iterations to run the minimization.
         alchemical_state : AlchemicalState
             Alchemical state to minimize.
+        window : int, optional, default=None
+            Window index, used if ``alchemical_state`` is None.
         reporter: OpenMM Minimization Report, optional, default=None
             A reporter object to report the minimization progress.
             See http://docs.openmm.org/latest/api-python/generated/openmm.openmm.MinimizationReporter.html
@@ -604,7 +737,7 @@ class FES:
         alchemical_state: AlchemicalState = None,
     ) -> List[AlchemicalState]:
         """
-        Minimize
+        Minimize the energy of the alchemical states.
 
         Parameters
         ----------

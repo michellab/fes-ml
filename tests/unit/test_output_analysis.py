@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from fes_ml import FES, analysis, output
+from fes_ml.cli import analyse as analyse_command
 
 from .toy_systems import harmonic_pair, pair_positions, toy_alchemical_state
 
@@ -175,7 +176,7 @@ def test_windows_from_another_setup_need_allow_mixed(tmp_path, states):
 def test_command_prints_and_writes_the_result(tmp_path, capsys):
     pytest.importorskip("pymbar")
     paths = _harmonic_windows(tmp_path, n_samples=500)
-    assert analysis.main([*paths, "--json", str(tmp_path / "result.json")]) == 0
+    assert analyse_command.main([*paths, "--json", str(tmp_path / "result.json")]) == 0
     printed = capsys.readouterr().out
     assert "kJ/mol" in printed and "kcal/mol" in printed
     with open(tmp_path / "result.json") as handle:

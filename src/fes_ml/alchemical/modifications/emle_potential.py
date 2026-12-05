@@ -50,10 +50,22 @@ COMBINED_MODELS = ("ani2x", "mace-off23-small", "mace-off23-medium", "mace-off23
 
 def combined_model(context: Optional[AlchemicalContext], group: str) -> Optional[str]:
     """
-    The MLPotential name of ``group`` if its EMLEPotential computes the ML energy too, else None.
+    Return the MLPotential name of ``group`` if its EMLEPotential computes the ML energy too, else None.
 
     That is when the group has an EMLEPotential (without ``combine_ml=False``) and an MLPotential
     on the same atoms, with a model in :data:`COMBINED_MODELS`, and no MLCorrection.
+
+    Parameters
+    ----------
+    context : AlchemicalContext or None
+        The modifications being applied, or None for a modification applied on its own.
+    group : str
+        The alchemical group.
+
+    Returns
+    -------
+    str or None
+        The name of the ML model, or None if the EMLE force does not compute the ML energy.
     """
     if context is None:
         return None
@@ -180,6 +192,16 @@ class EMLEPotentialModification(BaseModification):
         forceGroup : int, optional
             The force group of the EMLE force. None puts it in group 1, with the other torch forces
             of fes-ml, so that windows that share a Context can reuse its energy.
+        *args : Any
+            Not used.
+        **kwargs : Any
+            Other options. Removed options raise an error if set, the inputs of the old Sire EMLE
+            path are ignored, and other names give a warning.
+
+        Returns
+        -------
+        openmm.System
+            The modified System, with the EMLE force added.
         """
         import emle.models as emle_models
         import torch
@@ -304,6 +326,19 @@ class EMLEPotentialModification(BaseModification):
 
     @staticmethod
     def _check_options(kwargs: dict) -> None:
+        """
+        Check the extra keyword arguments of :meth:`apply`.
+
+        Parameters
+        ----------
+        kwargs : dict
+            The extra keyword arguments.
+
+        Raises
+        ------
+        ValueError
+            If a removed option is set to a value other than None, False or 0.
+        """
         removed = sorted(set(kwargs) & set(_REMOVED_OPTIONS))
         for name in removed:
             if kwargs[name] not in (None, False, 0):
@@ -314,7 +349,24 @@ class EMLEPotentialModification(BaseModification):
 
 
 def _angstrom(cutoff: Union[str, float]) -> float:
-    """A cutoff in Angstrom, from a number or text such as "12A" or "1.2nm"."""
+    """
+    Return a cutoff in Angstrom, from a number or text such as "12A" or "1.2nm".
+
+    Parameters
+    ----------
+    cutoff : str or float
+        A number in Angstrom, or text with the unit "A", "angstrom" or "nm".
+
+    Returns
+    -------
+    float
+        The cutoff in Angstrom.
+
+    Raises
+    ------
+    ValueError
+        If the text has no known unit.
+    """
     if isinstance(cutoff, (int, float)) and not isinstance(cutoff, bool):
         return float(cutoff)
     text = str(cutoff).strip().replace(" ", "")

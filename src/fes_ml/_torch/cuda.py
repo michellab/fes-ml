@@ -50,6 +50,7 @@ class _State:
     """What the hooks need. It lives as long as the process: the plugin points into it."""
 
     def __init__(self) -> None:
+        """Start with no hooks installed."""
         self.lock = threading.Lock()
         self.installed = False
         self.created = 0
@@ -67,12 +68,26 @@ _state = _State()
 
 
 def enabled_by_environment() -> bool:
-    """Whether ``FES_ML_SHARED_CUDA_CONTEXT`` asks for a shared context."""
+    """
+    Return whether ``FES_ML_SHARED_CUDA_CONTEXT`` asks for a shared context.
+
+    Returns
+    -------
+    bool
+        True if the variable is "1", "true", "yes" or "on" (in any case).
+    """
     return os.environ.get(ENVIRONMENT_VARIABLE, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def num_shared_contexts() -> int:
-    """How many OpenMM CUDA contexts the primary context has replaced in this process."""
+    """
+    Return how many OpenMM CUDA contexts the primary context has replaced in this process.
+
+    Returns
+    -------
+    int
+        The number of calls of cuCtxCreate that gave the primary context.
+    """
     return _state.created
 
 
@@ -100,10 +115,20 @@ def share_primary_context() -> bool:
 
 
 class _Unsupported(Exception):
+    """The CUDA context cannot be shared here."""
+
     pass
 
 
 def _install() -> None:
+    """
+    Point the GOT entries of cuCtxCreate and cuCtxDestroy in OpenMM's CUDA plugin to the hooks.
+
+    Raises
+    ------
+    _Unsupported
+        If this is not Linux x86-64, there is no CUDA platform, or the plugin is not as expected.
+    """
     if sys.platform != "linux" or _platform.machine() != "x86_64":
         raise _Unsupported("a shared CUDA context needs Linux on x86-64")
     import openmm
@@ -139,8 +164,26 @@ def _install() -> None:
         _write_pointer(bias + offset, int(replacements[name] or 0))
 
 
-def _retain_primary(pctx, flags: int, device: int) -> int:
-    """cuCtxCreate: the primary context of ``device``, made current as cuCtxCreate does."""
+def _retain_primary(pctx: Any, flags: int, device: int) -> int:
+    """
+    Replace cuCtxCreate: give the primary context of ``device``, made current as cuCtxCreate does.
+
+    Parameters
+    ----------
+    pctx : Any
+        The ctypes pointer where the context handle is written.
+    flags : int
+        The context flags given to cuCtxCreate. They are set on the primary context, without
+        CU_CTX_MAP_HOST.
+    device : int
+        The CUDA device.
+
+    Returns
+    -------
+    int
+        A CUDA result code: 0 (CUDA_SUCCESS) on success, else the error of the CUDA call, or 999
+        (CUDA_ERROR_UNKNOWN) if Python raised an exception.
+    """
     try:
         cuda = _state.cuda
         assert cuda is not None
@@ -184,6 +227,19 @@ def _write_destroy_stub() -> None:
 
 
 def _executable_page() -> int:
+    """
+    Map one private, anonymous page of memory for the cuCtxDestroy stub.
+
+    Returns
+    -------
+    int
+        The address of the page.
+
+    Raises
+    ------
+    _Unsupported
+        If mmap fails.
+    """
     assert _state.libc is not None
     address = _state.libc.mmap(None, 4096, _PROT_READ | _PROT_WRITE, _MAP_PRIVATE | _MAP_ANONYMOUS, -1, 0)
     if address in (None, ctypes.c_void_p(-1).value):
@@ -192,6 +248,23 @@ def _executable_page() -> int:
 
 
 def _protect(address: int, size: int, protection: int) -> None:
+    """
+    Set the protection of the pages that hold ``size`` bytes from ``address``.
+
+    Parameters
+    ----------
+    address : int
+        The first address.
+    size : int
+        The number of bytes.
+    protection : int
+        The protection flags for mprotect (``_PROT_READ``, ``_PROT_WRITE``, ``_PROT_EXEC``).
+
+    Raises
+    ------
+    _Unsupported
+        If mprotect fails.
+    """
     assert _state.libc is not None
     page = address & ~4095
     if _state.libc.mprotect(page, (address + size - page + 4095) & ~4095, protection) != 0:
@@ -199,14 +272,40 @@ def _protect(address: int, size: int, protection: int) -> None:
 
 
 def _write_pointer(address: int, value: int) -> None:
-    """Write a pointer into the plugin's GOT, which the loader made read-only (RELRO)."""
+    """
+    Write a pointer into the plugin's GOT, which the loader made read-only (RELRO).
+
+    Parameters
+    ----------
+    address : int
+        The address of the GOT entry.
+    value : int
+        The pointer to write.
+    """
     _protect(address, 8, _PROT_READ | _PROT_WRITE)
     ctypes.c_void_p.from_address(address).value = value
     _protect(address, 8, _PROT_READ)
 
 
 def _loaded_library(name: str) -> Tuple[str, int]:
-    """The path of a loaded library and the address where its first page is mapped."""
+    """
+    Return the path of a loaded library and the address where its first page is mapped.
+
+    Parameters
+    ----------
+    name : str
+        The file name of the library, such as ``"libOpenMMCUDA.so"``.
+
+    Returns
+    -------
+    tuple of (str, int)
+        The path of the library, and the address of its mapping at file offset 0.
+
+    Raises
+    ------
+    _Unsupported
+        If the library is not loaded.
+    """
     with open("/proc/self/maps") as maps:
         for line in maps:
             fields = line.split()
@@ -216,6 +315,24 @@ def _loaded_library(name: str) -> Tuple[str, int]:
 
 
 def _read_elf(path: str) -> Tuple[bytes, Tuple[int, ...]]:
+    """
+    Read an ELF file and its header.
+
+    Parameters
+    ----------
+    path : str
+        The path of the file.
+
+    Returns
+    -------
+    tuple of (bytes, tuple)
+        The content of the file, and the fields of the ELF64 header.
+
+    Raises
+    ------
+    _Unsupported
+        If the file is not a 64-bit little-endian ELF file.
+    """
     with open(path, "rb") as file:
         data = file.read()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
@@ -224,6 +341,24 @@ def _read_elf(path: str) -> Tuple[bytes, Tuple[int, ...]]:
 
 
 def _first_load_address(path: str) -> int:
+    """
+    Return the virtual address of the loadable segment at file offset 0 of an ELF file.
+
+    Parameters
+    ----------
+    path : str
+        The path of the ELF file.
+
+    Returns
+    -------
+    int
+        The virtual address of the segment.
+
+    Raises
+    ------
+    _Unsupported
+        If the file has no loadable segment at offset 0.
+    """
     data, header = _read_elf(path)
     phoff, phentsize, phnum = header[5], header[9], header[10]
     for index in range(phnum):
@@ -234,7 +369,21 @@ def _first_load_address(path: str) -> int:
 
 
 def _got_slots(path: str, names: Tuple[str, ...]) -> Dict[str, int]:
-    """The offsets of the GOT entries of the dynamic symbols ``names`` (GLOB_DAT or JUMP_SLOT)."""
+    """
+    Return the offsets of the GOT entries of the dynamic symbols ``names`` (GLOB_DAT or JUMP_SLOT).
+
+    Parameters
+    ----------
+    path : str
+        The path of the ELF file.
+    names : tuple of str
+        The names of the symbols.
+
+    Returns
+    -------
+    dict of str to int
+        The offset of the GOT entry of each symbol found, by name.
+    """
     data, header = _read_elf(path)
     shoff, shentsize, shnum = header[6], header[11], header[12]
     sections = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + index * shentsize) for index in range(shnum)]
@@ -279,6 +428,19 @@ def graph_kernel() -> Optional[Any]:
 
 
 def _build_kernel() -> Any:
+    """
+    Compile ``graph_kernel.cu`` against OpenMM and openmm-torch, and load it.
+
+    Returns
+    -------
+    Any
+        The compiled extension module.
+
+    Raises
+    ------
+    FileNotFoundError
+        If a header of OpenMM or openmm-torch is missing.
+    """
     import openmm
     from torch.utils import cpp_extension
 

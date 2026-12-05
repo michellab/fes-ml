@@ -1,7 +1,7 @@
 """Module for the MLCorrectionModification class."""
 
 import logging
-from typing import List, Tuple
+from typing import Any, List, Tuple
 
 import openmm as _mm
 
@@ -29,8 +29,8 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
         system: _mm.System,
         alchemical_atoms: List[int],
         lambda_value: float,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Apply the ML interpolation modification to the system.

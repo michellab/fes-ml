@@ -1,7 +1,7 @@
 """Module that contains the MLModificationBase from which ML modifications can inherit."""
 
 from copy import deepcopy as _deepcopy
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -25,6 +25,19 @@ class MLBaseModification:
 
     @staticmethod
     def _is_default_group(group: str) -> bool:
+        """
+        Return True if ``group`` is the default alchemical group.
+
+        Parameters
+        ----------
+        group : str
+            The alchemical group.
+
+        Returns
+        -------
+        bool
+            True for ``""`` and ``"default"``.
+        """
         return group in ("", "default")
 
     LAMBDA_PARAMETER: Optional[str] = "lambda_interpolate"
@@ -47,11 +60,11 @@ class MLBaseModification:
         alchemical_atoms: List[int],
         lambda_value: float,
         lambda_paramter_name: str = "lambda_interpolate",
-        *args,
+        *args: Any,
         ml_force_names: Sequence[str] = ML_FORCE_NAMES,
         require_ml: bool = True,
-        **kwargs,
-    ) -> Tuple[_mm.CustomCVForce, List[str], List[str], List[_mm.Force], List[_mm.Force]]:
+        **kwargs: Any,
+    ) -> Tuple[_mm.CustomCVForce, List[str], List[str], List[_mm.Force], List[Tuple[int, _mm.Force]]]:
         """
         Create a CustomCVForce that will contain the ML and bonded MM forces.
 
@@ -65,23 +78,32 @@ class MLBaseModification:
             The value of the lambda parameter.
         lambda_paramter_name : str
             The name of the lambda parameter.
+        *args : Any
+            Not used.
         ml_force_names : sequence of str
             Names of the ML forces to put in the CV (those of one alchemical group).
         require_ml : bool
             Raise an error if there are no ML forces.
+        **kwargs : Any
+            Not used.
 
         Returns
         -------
         CustomCVForce
             The CustomCVForce containing the ML and MM forces.
         list of str
-            The names of the MM forces.
+            The names of the collective variables of the MM forces.
         list of str
-            The names of the ML forces.
+            The names of the collective variables of the ML forces.
         list of openmm.Force
             The bonded MM forces.
-        list of openmm.Force
-            The ML forces.
+        list of tuple of (int, openmm.Force)
+            The index in the system and the force of each ML force.
+
+        Raises
+        ------
+        ValueError
+            If there are no ML forces and ``require_ml`` is True.
         """
         cv = _mm.CustomCVForce("")
         cv.addGlobalParameter(lambda_paramter_name, lambda_value)

@@ -108,44 +108,109 @@ class Protocol:
         return os.path.dirname(os.path.abspath(self.path)) if self.path else os.getcwd()
 
     def resolve_path(self, path: Optional[str]) -> Optional[str]:
+        """
+        Return ``path`` relative to the directory of the protocol file.
+
+        Parameters
+        ----------
+        path : str or None
+            A path. An absolute path is returned as it is.
+
+        Returns
+        -------
+        str or None
+            The path, or None if ``path`` is None.
+        """
         if path is None:
             return None
         return path if os.path.isabs(path) else os.path.normpath(os.path.join(self.base_dir, path))
 
     @property
     def output_dir(self) -> str:
+        """The output directory of the protocol."""
         return str(self.resolve_path(self.data["output"]["directory"]))
 
     @property
     def n_windows(self) -> int:
+        """The number of windows in the lambda schedule."""
         return len(next(iter(self.lambda_schedule.values())))
 
     @property
     def lambda_schedule(self) -> Dict[str, List[Optional[float]]]:
+        """The lambda values of each modification, without the ``windows`` entry."""
         return {key: value for key, value in self.data["lambda_schedule"].items() if key != "windows"}
 
     @property
     def alchemical_atoms(self) -> Union[List[int], Dict[str, List[int]]]:
+        """The atoms of each alchemical group, or a list of atoms if there is only the ``default`` group."""
         groups = {name: _atoms(group["atoms"], f"alchemical_groups.{name}.atoms") for name, group in self.data["alchemical_groups"].items()}
         return groups["default"] if list(groups) == ["default"] else groups
 
     def window_dir(self, window: int) -> str:
+        """
+        Return the output directory of a window.
+
+        Parameters
+        ----------
+        window : int
+            The index of the window.
+
+        Returns
+        -------
+        str
+            The directory ``window_<window>`` in the output directory.
+        """
         return os.path.join(self.output_dir, f"window_{window}")
 
     def window_prefix(self, window: int) -> str:
+        """
+        Return the output prefix of a window.
+
+        Parameters
+        ----------
+        window : int
+            The index of the window.
+
+        Returns
+        -------
+        str
+            The protocol name in the output directory of the window.
+        """
         return os.path.join(self.window_dir(window), self.data["name"])
 
     def window_files(self) -> List[str]:
-        """The output files of the windows that exist."""
+        """
+        Return the output files of the windows that exist.
+
+        Returns
+        -------
+        list of str
+            The sorted paths of the window output files in the output directory.
+        """
         pattern = os.path.join(self.output_dir, "window_*", f"{self.data['name']}_window_*.h5")
         return sorted(glob.glob(pattern))
 
     def windows(self) -> List[int]:
-        """The windows that ``execution.windows`` selects."""
+        """
+        Return the windows that ``execution.windows`` selects.
+
+        Returns
+        -------
+        list of int
+            The indices of the selected windows: all windows for ``"all"``.
+        """
         selected = self.data["execution"]["windows"]
         return list(range(self.n_windows)) if selected == "all" else list(selected)
 
     def to_yaml(self) -> str:
+        """
+        Return the protocol data as YAML text.
+
+        Returns
+        -------
+        str
+            The YAML text of the protocol, with every default.
+        """
         import yaml
 
         return str(yaml.safe_dump(self.data, sort_keys=False, default_flow_style=None, width=110))
@@ -155,6 +220,14 @@ class Protocol:
     # ----------------------------------------------------------------------------------------
 
     def integrator(self) -> _mm.Integrator:
+        """
+        Return a LangevinMiddleIntegrator with the temperature, friction and time step of ``dynamics``.
+
+        Returns
+        -------
+        openmm.Integrator
+            A new LangevinMiddleIntegrator.
+        """
         dynamics = self.data["dynamics"]
         return _mm.LangevinMiddleIntegrator(
             quantity(dynamics["temperature"], "temperature"),
@@ -163,7 +236,15 @@ class Protocol:
         )
 
     def create_kwargs(self) -> Dict[str, Any]:
-        """The arguments of ``FES.create_alchemical_states`` for this protocol."""
+        """
+        Return the arguments of ``FES.create_alchemical_states`` for this protocol.
+
+        Returns
+        -------
+        dict of str to Any
+            The keyword arguments: the strategy, schedule, groups, modification options, integrator,
+            the arguments of the strategy, and ``system.options``.
+        """
         system, dynamics = self.data["system"], self.data["dynamics"]
         kwargs: Dict[str, Any] = {
             "strategy_name": system["strategy"],
@@ -179,6 +260,14 @@ class Protocol:
         return kwargs
 
     def _sire_kwargs(self) -> Dict[str, Any]:
+        """
+        Return the arguments of the sire strategy for this protocol.
+
+        Returns
+        -------
+        dict of str to Any
+            The topology and coordinate files, and the Sire ``dynamics_kwargs``.
+        """
         system, dynamics = self.data["system"], self.data["dynamics"]
         nonbonded = dynamics["nonbonded"]
         temperature = quantity(dynamics["temperature"], "temperature").value_in_unit(_unit.kelvin)
@@ -204,6 +293,15 @@ class Protocol:
         }
 
     def _openff_kwargs(self) -> Dict[str, Any]:
+        """
+        Return the arguments of the openff strategy for this protocol.
+
+        Returns
+        -------
+        dict of str to Any
+            The temperature, pressure, time step and friction, the ligand and solvent, the force
+            fields, and the ``mdconfig_dict``.
+        """
         from openff.units import unit as offunit
 
         system, dynamics = self.data["system"], self.data["dynamics"]
@@ -247,7 +345,26 @@ class Protocol:
 
 
 def quantity(text: Any, kind: str) -> _unit.Quantity:
-    """An OpenMM quantity from text such as ``"298.15 K"``, ``"1 fs"``, ``"10 A"`` or ``"1 /ps"``."""
+    """
+    Return an OpenMM quantity from text such as ``"298.15 K"``, ``"1 fs"``, ``"10 A"`` or ``"1 /ps"``.
+
+    Parameters
+    ----------
+    text : Any
+        The value and its unit. It is converted to str first.
+    kind : str
+        The kind of quantity: "temperature", "time", "length", "pressure" or "rate".
+
+    Returns
+    -------
+    openmm.unit.Quantity
+        The quantity.
+
+    Raises
+    ------
+    ValueError
+        If the text is not a number with a unit, or the unit is not known for ``kind``.
+    """
     match = re.fullmatch(r"\s*([-+]?[0-9][0-9_]*\.?[0-9_]*(?:[eE][-+]?[0-9]+)?)\s*(\S.*?)?\s*", str(text))
     units = _UNITS[kind]
     if not match or not match.group(2):
@@ -259,11 +376,43 @@ def quantity(text: Any, kind: str) -> _unit.Quantity:
 
 
 def _example(kind: str) -> str:
+    """
+    Return an example of a quantity of ``kind``, for error messages.
+
+    Parameters
+    ----------
+    kind : str
+        The kind of quantity: "temperature", "time", "length", "pressure" or "rate".
+
+    Returns
+    -------
+    str
+        An example value with its unit.
+    """
     return {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps"}[kind]
 
 
 def _atoms(value: Any, where: str) -> List[int]:
-    """Atom indices from a list of integers, or text with ranges such as ``"0-11, 20"``."""
+    """
+    Return atom indices from a list of integers, or text with ranges such as ``"0-11, 20"``.
+
+    Parameters
+    ----------
+    value : Any
+        A list of int, or text with indices and ranges separated by commas.
+    where : str
+        The place of the value in the protocol, for error messages.
+
+    Returns
+    -------
+    list of int
+        The atom indices.
+
+    Raises
+    ------
+    ProtocolError
+        If the value is not valid, a range goes down, or an atom is given more than once.
+    """
     if isinstance(value, list) and all(isinstance(i, int) and not isinstance(i, bool) for i in value):
         atoms = list(value)
     elif isinstance(value, str):
@@ -288,7 +437,25 @@ def _atoms(value: Any, where: str) -> List[int]:
 
 
 def _merge(defaults: Dict[str, Any], given: Any, where: str, problems: List[str]) -> Dict[str, Any]:
-    """Fill the defaults of one section, and note unknown, missing and misplaced keys."""
+    """
+    Fill the defaults of one section, and note unknown, missing and misplaced keys.
+
+    Parameters
+    ----------
+    defaults : dict of str to Any
+        The default values of the section. Nested non-empty dicts are sections too.
+    given : Any
+        The section as given in the file, or None.
+    where : str
+        The path of the section in the protocol, such as ``"dynamics.nonbonded"``. Empty for the top.
+    problems : list of str
+        The list of problems. A problem found here is appended to it.
+
+    Returns
+    -------
+    dict of str to Any
+        The section with the given values and the defaults.
+    """
     if given is None:
         given = {}
     if not isinstance(given, dict):
@@ -321,7 +488,26 @@ def _merge(defaults: Dict[str, Any], given: Any, where: str, problems: List[str]
 
 
 def check(data: Any, path: Optional[str] = None) -> Protocol:
-    """Check the content of a protocol file, fill in the defaults, and return the protocol."""
+    """
+    Check the content of a protocol file, fill in the defaults, and return the protocol.
+
+    Parameters
+    ----------
+    data : Any
+        The content of the protocol file, as read from YAML.
+    path : str, optional, default=None
+        The path of the protocol file, for error messages and relative paths.
+
+    Returns
+    -------
+    Protocol
+        The checked protocol, with every default.
+
+    Raises
+    ------
+    ProtocolError
+        If the schema version is not supported, or the protocol has problems.
+    """
     problems: List[str] = []
     if isinstance(data, dict) and data.get("schema_version", SCHEMA_VERSION) != SCHEMA_VERSION:
         raise ProtocolError(f"schema_version: this fes-ml reads version {SCHEMA_VERSION}, not {data.get('schema_version')}.")
@@ -338,6 +524,16 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
 
 
 def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
+    """
+    Check the values of a merged protocol, and note the problems.
+
+    Parameters
+    ----------
+    data : dict of str to Any
+        The protocol data, with the defaults filled in.
+    problems : list of str
+        The list of problems. A problem found here is appended to it.
+    """
     system, dynamics, sampling = data["system"], data["dynamics"], data["sampling"]
 
     # System
@@ -453,10 +649,37 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
 
 
 def _group_of(key: str) -> str:
+    """
+    Return the alchemical group of a ``"Name:group"`` key.
+
+    Parameters
+    ----------
+    key : str
+        A key of the lambda schedule or of the modifications.
+
+    Returns
+    -------
+    str
+        The part after the first colon, or ``"default"`` if there is no colon.
+    """
     return key.split(":", 1)[1] if ":" in key else "default"
 
 
 def _check_molecule(value: Any, where: str, problems: List[str], required: bool) -> None:
+    """
+    Check a molecule of the openff strategy (``{smiles: ...}`` or ``{sdf: ...}``, with an optional count).
+
+    Parameters
+    ----------
+    value : Any
+        The molecule as given, or None.
+    where : str
+        The place of the value in the protocol, for error messages.
+    problems : list of str
+        The list of problems. A problem found here is appended to it.
+    required : bool
+        Note a problem if ``value`` is None.
+    """
     if value is None:
         if required:
             problems.append(f"{where}: required by the openff strategy, for example {{smiles: 'c1ccccc1'}}.")
@@ -468,6 +691,20 @@ def _check_molecule(value: Any, where: str, problems: List[str], required: bool)
 
 
 def _check_quantity(value: Any, kind: str, where: str, problems: List[str]) -> None:
+    """
+    Check that a value is a quantity of ``kind`` with a known unit.
+
+    Parameters
+    ----------
+    value : Any
+        The value as given.
+    kind : str
+        The kind of quantity, as for :func:`quantity`.
+    where : str
+        The place of the value in the protocol, for error messages.
+    problems : list of str
+        The list of problems. A problem found here is appended to it.
+    """
     try:
         quantity(value, kind)
     except ValueError as error:
@@ -475,12 +712,43 @@ def _check_quantity(value: Any, kind: str, where: str, problems: List[str]) -> N
 
 
 def _check_int(value: Any, where: str, problems: List[str], minimum: int) -> None:
+    """
+    Check that a value is an integer (not a bool) of ``minimum`` or more.
+
+    Parameters
+    ----------
+    value : Any
+        The value as given.
+    where : str
+        The place of the value in the protocol, for error messages.
+    problems : list of str
+        The list of problems. A problem found here is appended to it.
+    minimum : int
+        The smallest allowed value.
+    """
     if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
         problems.append(f"{where}: expected an integer of {minimum} or more.")
 
 
 def load(path: str) -> Protocol:
-    """Read and check a protocol file."""
+    """
+    Read and check a protocol file.
+
+    Parameters
+    ----------
+    path : str
+        The path of the YAML protocol file.
+
+    Returns
+    -------
+    Protocol
+        The checked protocol, with every default.
+
+    Raises
+    ------
+    ProtocolError
+        If the file is not valid YAML, or the protocol has problems.
+    """
     import yaml
 
     with open(path) as handle:
@@ -560,7 +828,21 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
 
 
 def _window_complete(protocol: Protocol, window: int) -> bool:
-    """True if the output file of ``window`` has all the samples of the production."""
+    """
+    Return True if the output file of ``window`` has all the samples of the production.
+
+    Parameters
+    ----------
+    protocol : Protocol
+        The protocol.
+    window : int
+        The index of the window.
+
+    Returns
+    -------
+    bool
+        True if the window file exists and has at least ``sampling.production.iterations`` samples.
+    """
     from .output import read_window, window_file
 
     path = window_file(protocol.window_prefix(window), window)
@@ -570,7 +852,23 @@ def _window_complete(protocol: Protocol, window: int) -> bool:
 
 
 def _select_window(fes: Any, prefix: str, restart: bool) -> bool:
-    """Point ``fes`` at the files of one window, and load its checkpoint. True if it restarts."""
+    """
+    Point ``fes`` at the files of one window, and load its checkpoint.
+
+    Parameters
+    ----------
+    fes : FES
+        The FES object that runs the windows.
+    prefix : str
+        The output prefix of the window.
+    restart : bool
+        Load the checkpoint of the window if it exists.
+
+    Returns
+    -------
+    bool
+        True if the window restarts from a checkpoint with samples.
+    """
     fes.output_prefix = prefix
     fes.checkpoint_file = f"{prefix}.pickle"
     fes._U_kl, fes._iter, fes._provenance = None, 0, []
@@ -583,11 +881,40 @@ def _select_window(fes: Any, prefix: str, restart: bool) -> bool:
 
 
 def _trajectory_reporters(protocol: Protocol, append: bool) -> Any:
+    """
+    Return a function that makes the trajectory reporters of a window.
+
+    Parameters
+    ----------
+    protocol : Protocol
+        The protocol.
+    append : bool
+        Append to an existing trajectory file (for a restart).
+
+    Returns
+    -------
+    Any
+        A function that takes a window index and returns a list with one DCDReporter, or None if
+        ``output.trajectory_every`` is 0.
+    """
     every = protocol.data["output"]["trajectory_every"]
     if not every:
         return None
 
     def reporters(window: int) -> List[Any]:
+        """
+        Return the trajectory reporters of one window.
+
+        Parameters
+        ----------
+        window : int
+            The index of the window.
+
+        Returns
+        -------
+        list of Any
+            One DCDReporter that writes ``trajectory.dcd`` in the window directory.
+        """
         path = os.path.join(protocol.window_dir(window), "trajectory.dcd")
         return [_mm.app.DCDReporter(path, every, append=append and os.path.exists(path))]
 
@@ -595,7 +922,19 @@ def _trajectory_reporters(protocol: Protocol, append: bool) -> Any:
 
 
 def analyse_protocol(protocol: Protocol) -> Any:
-    """Compute the free energies of a protocol run with MBAR, and write ``result.json``."""
+    """
+    Compute the free energies of a protocol run with MBAR, and write ``result.json``.
+
+    Parameters
+    ----------
+    protocol : Protocol
+        The protocol whose windows have run.
+
+    Returns
+    -------
+    MBARResult
+        The result of the analysis.
+    """
     from . import analysis
 
     settings = protocol.data["analysis"]
@@ -608,7 +947,19 @@ def analyse_protocol(protocol: Protocol) -> Any:
 
 
 def describe(protocol: Protocol) -> List[Tuple[str, str]]:
-    """A short summary of a protocol, for ``fes-ml validate``."""
+    """
+    Return a short summary of a protocol, for ``fes-ml validate``.
+
+    Parameters
+    ----------
+    protocol : Protocol
+        The protocol.
+
+    Returns
+    -------
+    list of tuple of (str, str)
+        Pairs of (key, value) text: name, strategy, windows, groups, temperature, production and output.
+    """
     data = protocol.data
     return [
         ("name", data["name"]),

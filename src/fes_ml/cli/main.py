@@ -12,11 +12,25 @@ import argparse
 import sys
 from typing import List, Optional, Sequence
 
-from . import protocol as _protocol
-from .log import config_logger
+from .. import protocol as _protocol
+from ..log import config_logger
+from .analyse import main as analyse_files, print_result
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """
+    Run the ``fes-ml`` command.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        The command-line arguments. If None, the arguments of the process are used.
+
+    Returns
+    -------
+    int
+        The exit status: 0 on success, 2 for a protocol error.
+    """
     parser = argparse.ArgumentParser(prog="fes-ml", description="Alchemical free-energy simulations with ML/MM potentials.")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -52,7 +66,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             protocol = _protocol.load(args.protocol)
             result = _protocol.run(protocol, windows=args.window, analyse=not args.no_analysis)
             if result is not None:
-                _print_result(result)
+                print_result(result)
             return 0
 
         return _analyse(list(args.inputs) + extra)
@@ -62,18 +76,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 def _analyse(inputs: List[str]) -> int:
-    from . import analysis
+    """
+    Analyse a protocol file, or window files.
 
+    Parameters
+    ----------
+    inputs : list of str
+        One protocol file (``.yaml`` or ``.yml``), or the arguments for ``fes-ml-analyse``.
+
+    Returns
+    -------
+    int
+        The exit status: 0 on success.
+    """
     if len(inputs) == 1 and inputs[0].endswith((".yaml", ".yml")):
         protocol = _protocol.load(inputs[0])
-        _print_result(_protocol.analyse_protocol(protocol))
+        print_result(_protocol.analyse_protocol(protocol))
         return 0
-    return analysis.main(inputs)
-
-
-def _print_result(result) -> None:
-    print(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
-    print(f"                               = {result.free_energy(unit='kcal/mol'):.3f} +- {result.uncertainty(unit='kcal/mol'):.3f} kcal/mol")
+    return analyse_files(inputs)
 
 
 if __name__ == "__main__":

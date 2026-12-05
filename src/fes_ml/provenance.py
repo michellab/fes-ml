@@ -15,7 +15,7 @@ import socket
 import subprocess
 import sys
 from importlib import metadata
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 import openmm as _mm
 
@@ -42,8 +42,20 @@ PACKAGES = (
 FORMAT = 1
 
 
-def package_versions(packages=PACKAGES) -> Dict[str, str]:
-    """The installed version of each package in ``packages``."""
+def package_versions(packages: Iterable[str] = PACKAGES) -> Dict[str, str]:
+    """
+    Return the installed version of each package in ``packages``.
+
+    Parameters
+    ----------
+    packages : iterable of str, optional, default=PACKAGES
+        The distribution names. Packages that are not installed are left out.
+
+    Returns
+    -------
+    dict of str to str
+        The version of each installed package, by distribution name.
+    """
     versions = {}
     for name in packages:
         try:
@@ -66,7 +78,19 @@ def package_versions(packages=PACKAGES) -> Dict[str, str]:
 
 
 def git_commit(path: Optional[str] = None) -> Optional[str]:
-    """The commit of the git checkout that holds ``path`` (fes-ml by default), with ``+dirty`` for local changes."""
+    """
+    Return the commit of the git checkout that holds ``path`` (fes-ml by default), with ``+dirty`` for local changes.
+
+    Parameters
+    ----------
+    path : str, optional, default=None
+        A directory in the checkout. If None, the directory of fes-ml is used.
+
+    Returns
+    -------
+    str or None
+        The commit hash, or None if ``path`` is not in a git checkout or git is not installed.
+    """
     path = path or os.path.dirname(os.path.abspath(__file__))
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True, timeout=10, check=True).stdout.strip()
@@ -79,14 +103,41 @@ def git_commit(path: Optional[str] = None) -> Optional[str]:
 
 
 def _quantity(value: Any, unit: Any) -> Any:
-    """``value`` in ``unit`` as a float, or None."""
+    """
+    Return ``value`` in ``unit`` as a float, or None.
+
+    Parameters
+    ----------
+    value : Any
+        A quantity, a plain number (taken as already in ``unit``), or None.
+    unit : Any
+        The OpenMM unit.
+
+    Returns
+    -------
+    Any
+        The value in ``unit`` as a float, or None if ``value`` is None.
+    """
     if value is None:
         return None
     return float(value.value_in_unit(unit)) if hasattr(value, "value_in_unit") else float(value)
 
 
 def force_summary(force: _mm.Force) -> Dict[str, Any]:
-    """The settings of a force that change its energy."""
+    """
+    Return the settings of a force that change its energy.
+
+    Parameters
+    ----------
+    force : openmm.Force
+        The force.
+
+    Returns
+    -------
+    dict of str to Any
+        The type, name and force group, the settings that depend on the type of force, and the
+        default values of the global parameters.
+    """
     summary: Dict[str, Any] = {"type": type(force).__name__, "name": force.getName(), "group": force.getForceGroup()}
     if isinstance(force, _mm.NonbondedForce):
         summary.update(
@@ -116,7 +167,20 @@ def force_summary(force: _mm.Force) -> Dict[str, Any]:
 
 
 def system_summary(system: _mm.System) -> Dict[str, Any]:
-    """The size of a System and the settings of its forces."""
+    """
+    Return the size of a System and the settings of its forces.
+
+    Parameters
+    ----------
+    system : openmm.System
+        The System.
+
+    Returns
+    -------
+    dict of str to Any
+        The numbers of particles, constraints and virtual sites, whether the System is periodic,
+        and the :func:`force_summary` of each force.
+    """
     return {
         "particles": system.getNumParticles(),
         "constraints": system.getNumConstraints(),
@@ -127,7 +191,20 @@ def system_summary(system: _mm.System) -> Dict[str, Any]:
 
 
 def integrator_summary(integrator: _mm.Integrator) -> Dict[str, Any]:
-    """The type, step size, temperature, friction and seed of an integrator."""
+    """
+    Return the type, step size, temperature, friction and seed of an integrator.
+
+    Parameters
+    ----------
+    integrator : openmm.Integrator
+        The integrator.
+
+    Returns
+    -------
+    dict of str to Any
+        The type and step size, and the temperature, friction and random seed if the integrator
+        has them.
+    """
     summary: Dict[str, Any] = {"type": type(integrator).__name__, "step_size_ps": _quantity(integrator.getStepSize(), _mm.unit.picosecond)}
     for key, getter, unit in (
         ("temperature_K", "getTemperature", _mm.unit.kelvin),
@@ -141,7 +218,19 @@ def integrator_summary(integrator: _mm.Integrator) -> Dict[str, Any]:
 
 
 def platform_summary(context: _mm.Context) -> Dict[str, Any]:
-    """The platform of a Context and the values of its properties, such as the precision and the device."""
+    """
+    Return the platform of a Context and the values of its properties, such as the precision and the device.
+
+    Parameters
+    ----------
+    context : openmm.Context
+        The Context.
+
+    Returns
+    -------
+    dict of str to Any
+        The name of the platform, and the value of each property that has one for this Context.
+    """
     platform = context.getPlatform()
     properties = {}
     for name in platform.getPropertyNames():
@@ -153,7 +242,19 @@ def platform_summary(context: _mm.Context) -> Dict[str, Any]:
 
 
 def jsonable(value: Any) -> Any:
-    """``value`` as JSON data. Quantities keep their unit, and other objects become their repr."""
+    """
+    Convert ``value`` to JSON data. Quantities keep their unit, and other objects become their repr.
+
+    Parameters
+    ----------
+    value : Any
+        The value to convert.
+
+    Returns
+    -------
+    Any
+        The value as JSON data: None, a bool, number, str, list or dict.
+    """
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, dict):
@@ -216,9 +317,22 @@ def collect(alchemical_states: Optional[List[Any]] = None, settings: Optional[Di
 
 def differences(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
     """
-    The differences between two records that can change energies: package versions, the fes-ml
-    commit, and the platform and integrator of each state. Hosts, dates and run lengths are not
-    compared.
+    Return the differences between two records that can change energies.
+
+    These are the package versions, the fes-ml commit, and the platform and integrator of each
+    state. Hosts, dates and run lengths are not compared.
+
+    Parameters
+    ----------
+    old : dict of str to Any
+        The first provenance record.
+    new : dict of str to Any
+        The second provenance record.
+
+    Returns
+    -------
+    dict of str to Any
+        For each value that differs, the pair ``[old value, new value]``. Empty if the records agree.
     """
     changed: Dict[str, Any] = {}
     for name in sorted(set(old.get("packages", {})) | set(new.get("packages", {}))):
@@ -236,7 +350,19 @@ def differences(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _without_seed(summary: Any) -> Any:
-    """A platform or integrator summary without the values that change between runs of one setup."""
+    """
+    Return a platform or integrator summary without the values that change between runs of one setup.
+
+    Parameters
+    ----------
+    summary : Any
+        A platform or integrator summary, or another value, which is returned as it is.
+
+    Returns
+    -------
+    Any
+        The summary without the random seed and the device index properties.
+    """
     if not isinstance(summary, dict):
         return summary
     summary = {key: value for key, value in summary.items() if key != "random_seed"}
@@ -248,7 +374,16 @@ def _without_seed(summary: Any) -> Any:
 
 
 def write(records: Any, path: str) -> None:
-    """Write provenance records as JSON. The file is replaced in one step, so a crash does not leave half a file."""
+    """
+    Write provenance records as JSON. The file is replaced in one step, so a crash does not leave half a file.
+
+    Parameters
+    ----------
+    records : Any
+        The provenance records, as JSON data.
+    path : str
+        The path of the JSON file.
+    """
     tmp = f"{path}.tmp"
     with open(tmp, "w") as handle:
         json.dump(records, handle, indent=1, sort_keys=True)

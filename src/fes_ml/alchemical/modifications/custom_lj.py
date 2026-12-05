@@ -6,7 +6,7 @@ At lambda = 0 the original parameters are used; at lambda = 1 those from another
 """
 
 import logging
-from typing import TYPE_CHECKING, List, Union
+from typing import TYPE_CHECKING, Any, List, Union
 
 import openmm as _mm
 import openmm.unit as _unit
@@ -41,8 +41,8 @@ class CustomLJModification(BaseModification):
         topology_off: "_Topology",
         alchemical_atoms_only: bool = True,
         non_alchemical_atoms_only: bool = False,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Interpolate the Lennard-Jones parameters of the alchemical atoms (CustomLJ).
