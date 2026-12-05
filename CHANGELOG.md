@@ -2,7 +2,7 @@
 
 All notable changes to fes-ml are listed here.
 
-## Unreleased
+## 1.0.0 (not released yet)
 
 ### Fixed
 
