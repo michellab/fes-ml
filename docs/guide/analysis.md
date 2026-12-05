@@ -87,3 +87,50 @@ so give it:
 fes-ml-analyse U_kln.npy --temperature 298.15            # shape (windows, states, samples)
 fes-ml-analyse window_0.npy window_1.npy ... --temperature 298.15   # shape (states, samples), in window order
 ```
+
+## Free energies from switches
+
+[Non-equilibrium switches](running.md#non-equilibrium-switching) write
+`<output_prefix>_switching.h5`:
+
+| Name | Content |
+|---|---|
+| `forward_work` | The work (in kT) of each switch from the first state to the last. |
+| `reverse_work` | The work (in kT) of each switch from the last state to the first. |
+| `provenance` | The [provenance records](running.md#provenance) of the run, as JSON text. |
+| attribute `temperature_K`, `nsteps` | The temperature, and the number of steps of each switch. |
+| attribute `state_labels`, `lambda_schedule` | The states and the lambda schedule, as JSON text. |
+| attribute `format` | The version of the file format. |
+
+`fes-ml-analyse` takes this file too:
+
+```bash
+fes-ml-analyse neq_switching.h5 --json result.json
+```
+
+It gives three estimates of the free energy of the last state minus that of the first:
+
+- `jarzynski_forward`: Jarzynski's equality on the forward works, dF = -ln <exp(-W_F)>;
+- `jarzynski_reverse`: the same on the reverse works, dF = ln <exp(-W_R)>;
+- `bar`: BAR on both (pymbar), the maximum-likelihood estimate from Crooks' fluctuation theorem
+  P_F(W) / P_R(-W) = exp(W - dF). Use this one when there are switches in both directions.
+
+The exponential averages are computed with a shift by the smallest work, so that large works do
+not overflow. The uncertainty of a Jarzynski estimate is the first-order estimate
+std(exp(-W)) / (sqrt(N) <exp(-W)>); it is too small when a few switches dominate the average, that
+is, when the works spread over more than a few kT. Then make the switches longer. When the
+forward and the reverse Jarzynski estimates disagree, they are not converged.
+
+From Python:
+
+```python
+from fes_ml import analysis
+from fes_ml.output import read_switching
+
+data = read_switching("neq_switching.h5")
+result = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K)
+result.free_energy(), result.uncertainty()             # BAR, in kJ/mol
+result.free_energy("jarzynski_forward", unit="kT")
+result.estimates                                       # every estimate, in kT
+analysis.jarzynski(works), analysis.bar(forward, reverse)
+```

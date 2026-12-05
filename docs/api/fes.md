@@ -6,6 +6,8 @@
 
 ::: fes_ml.sampling
 
+::: fes_ml.switching
+
 ::: fes_ml.mts.MTS
 
 ::: fes_ml.log.config_logger

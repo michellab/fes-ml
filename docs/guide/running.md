@@ -81,6 +81,50 @@ accepted swap exchanges the positions, velocities and box of the two windows.
 
 In a [protocol file](protocol.md), set `sampling.production.method: replica-exchange`.
 
+## Non-equilibrium switching
+
+Non-equilibrium (NEQ) switches give the free energy between the two end states of the schedule,
+for example MM and ML/MM, without equilibrium sampling of the states between them. A switch starts
+from a configuration of the equilibrium sampling of one end state, and moves λ to the other end
+state over `nsteps` steps of dynamics. Its work W is the sum of the energy changes that the λ
+changes make, W = Σ [U(λ_{i+1}, x_i) - U(λ_i, x_i)], in kT. Switches from the first state to the
+last are *forward*, and switches back are *reverse*.
+
+The windows must share one Context, because a λ change is a change of the global parameters:
+
+```python
+fes = FES(output_prefix="neq")
+fes.create_alchemical_states(lambda_schedule={"MLInterpolation": [0.0, 1.0]}, alchemical_atoms=ligand,
+                             strategy_name="sire", top_file="system.prm7", crd_file="system.rst7",
+                             shared_context=True)
+fes.minimize(window=0)
+fes.equilibrate(100_000, window=0)
+fes.minimize(window=1)
+fes.equilibrate(100_000, window=1)
+works = fes.run_switching(nswitches=100, nsteps=5_000, steps_between=2_000)
+works["forward"], works["reverse"]   # the work of each switch, in kT
+```
+
+- `run_switching(nswitches, nsteps, steps_between, directions=("forward", "reverse"))` runs
+  `nswitches` switches in each direction. Before each switch, the start state runs
+  `steps_between` steps of equilibrium dynamics; after it, the start state goes on from where it
+  was before the switch. Choose `steps_between` long enough that the start configurations are not
+  correlated.
+- Each step first changes λ by one increment, then moves the atoms by one step, so a switch of
+  `nsteps` steps has `nsteps` λ increments. With `nsteps=1`, the switch is one free energy
+  perturbation.
+- The path goes through the windows of the schedule: window *i* is at the fraction *i* / (windows - 1)
+  of the switch, and each global parameter changes linearly between neighbouring windows. With
+  two windows, all λ change together and linearly. With more windows, they can change one after
+  the other, for example the electrostatics first and the sterics next.
+- The works go to `<output_prefix>_switching.h5` as the run goes (see
+  [Output files and analysis](analysis.md#free-energies-from-switches)).
+- There are no checkpoints: a run that stops keeps the works it wrote, but does not continue.
+
+Each step of a switch evaluates the energy twice, before and after the λ increment, as well as
+the forces of the step. With ML potentials, a switch step so costs about three steps of
+equilibrium dynamics.
+
 ## Checkpoints and restarts
 
 Every `checkpoint_frequency` iterations, `FES` writes `<output_prefix>.pickle` and the OpenMM state

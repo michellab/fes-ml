@@ -10,6 +10,16 @@ Each window of a run writes one HDF5 file, ``<output_prefix>_window_<k>.h5``. It
 - attributes: ``format``, ``window``, ``temperature_K``, ``state_labels`` and ``lambda_schedule``
   (JSON text).
 
+A run of non-equilibrium switches (:meth:`fes_ml.FES.run_switching`) writes one HDF5 file,
+``<output_prefix>_switching.h5``. It holds:
+
+- ``forward_work`` and ``reverse_work``: the reduced work W / kT of each switch from the first
+  state to the last, and from the last state to the first. A value is added and written to disk
+  after each switch.
+- ``provenance``: as in a window file.
+- attributes: ``format``, ``temperature_K``, ``state_labels``, ``lambda_schedule`` (JSON text) and
+  ``nsteps``, the number of steps of each switch.
+
 :mod:`fes_ml.analysis` reads these files.
 """
 
@@ -154,6 +164,157 @@ class WindowWriter:
     def __exit__(self, *exc: Any) -> None:
         """Close the file."""
         self.close()
+
+
+def switching_file(output_prefix: str) -> str:
+    """
+    Return the path of the switching output file of a run.
+
+    Parameters
+    ----------
+    output_prefix : str
+        The output prefix of the run.
+
+    Returns
+    -------
+    str
+        The path ``<output_prefix>_switching.h5``.
+    """
+    return f"{output_prefix}_switching.h5"
+
+
+@dataclass
+class SwitchingData:
+    """The content of a switching output file."""
+
+    temperature_K: float
+    forward_work: np.ndarray  # reduced work of each switch from the first state to the last
+    reverse_work: np.ndarray  # reduced work of each switch from the last state to the first
+    nsteps: int
+    state_labels: List[str] = field(default_factory=list)
+    lambda_schedule: Optional[Dict[str, Any]] = None
+    provenance: List[Dict[str, Any]] = field(default_factory=list)
+    path: Optional[str] = None
+
+
+class SwitchingWriter:
+    """
+    Write the output file of a run of non-equilibrium switches, one work value at a time.
+
+    Parameters
+    ----------
+    path : str
+        The file to write.
+    temperature_K : float
+        The temperature of the run, in kelvin.
+    state_labels : list of str
+        The labels of the states of the schedule, from the first to the last.
+    nsteps : int
+        The number of steps of each switch.
+    lambda_schedule : dict, optional
+        The lambda schedule of the run.
+    """
+
+    def __init__(
+        self,
+        path: str,
+        temperature_K: float,
+        state_labels: Sequence[str],
+        nsteps: int,
+        lambda_schedule: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Create the file (see the class docstring for the parameters)."""
+        self.path = path
+        self._file = h5py.File(path, "w")
+        self._file.attrs.update(
+            format=FORMAT,
+            temperature_K=float(temperature_K),
+            state_labels=json.dumps(list(state_labels)),
+            lambda_schedule=json.dumps(lambda_schedule),
+            nsteps=int(nsteps),
+        )
+        for name in ("forward_work", "reverse_work"):
+            self._file.create_dataset(name, shape=(0,), maxshape=(None,), dtype="f8", chunks=(64,))
+        self._file.create_dataset("provenance", shape=(0,), maxshape=(None,), dtype=h5py.string_dtype())
+        self._file.flush()
+
+    def add_work(self, direction: str, work: float) -> None:
+        """
+        Add the reduced work of one switch.
+
+        Parameters
+        ----------
+        direction : str
+            "forward" (from the first state to the last) or "reverse".
+        work : float
+            The reduced work W / kT of the switch.
+        """
+        works = self._file[f"{direction}_work"]
+        works.resize(works.shape[0] + 1, axis=0)
+        works[-1] = float(work)
+        self._file.flush()
+
+    def add_provenance(self, record: Dict[str, Any]) -> None:
+        """
+        Add a provenance record.
+
+        Parameters
+        ----------
+        record : dict of str to Any
+            The provenance record. It is stored as JSON text.
+        """
+        records = self._file["provenance"]
+        records.resize(records.shape[0] + 1, axis=0)
+        records[-1] = json.dumps(record, sort_keys=True)
+        self._file.flush()
+
+    def close(self) -> None:
+        """Close the file."""
+        if self._file.id.valid:
+            self._file.close()
+
+    def __enter__(self) -> "SwitchingWriter":
+        """Return the writer."""
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        """Close the file."""
+        self.close()
+
+
+def read_switching(path: str) -> SwitchingData:
+    """
+    Read a switching output file.
+
+    Parameters
+    ----------
+    path : str
+        The path of the switching file.
+
+    Returns
+    -------
+    SwitchingData
+        The content of the file.
+
+    Raises
+    ------
+    ValueError
+        If the file has a newer format than this fes-ml can read.
+    """
+    with h5py.File(path, "r") as handle:
+        version = int(handle.attrs.get("format", 0))
+        if version > FORMAT:
+            raise ValueError(f"{path} has format {version}. This fes-ml reads format {FORMAT} or older: update fes-ml.")
+        return SwitchingData(
+            temperature_K=float(handle.attrs["temperature_K"]),
+            forward_work=np.array(handle["forward_work"], dtype=float),
+            reverse_work=np.array(handle["reverse_work"], dtype=float),
+            nsteps=int(handle.attrs["nsteps"]),
+            state_labels=json.loads(handle.attrs["state_labels"]),
+            lambda_schedule=json.loads(handle.attrs["lambda_schedule"]),
+            provenance=[json.loads(text) for text in handle["provenance"].asstr()[()]],
+            path=path,
+        )
 
 
 def read_window(path: str) -> WindowData:

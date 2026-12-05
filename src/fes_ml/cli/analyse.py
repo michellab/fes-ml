@@ -3,6 +3,8 @@ The ``fes-ml-analyse`` command: free energies of window output files, with MBAR.
 
 ``fes-ml analyse`` runs it too. With ``--leg NAME FILES`` twice, it analyses two legs and
 gives the free energy of the first minus that of the second (:func:`fes_ml.analysis.combine_legs`).
+Given a switching output file (``<prefix>_switching.h5``), it gives the free energies from the
+works of the switches instead (Jarzynski and BAR).
 """
 
 import argparse
@@ -10,7 +12,7 @@ import json
 from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 if TYPE_CHECKING:
-    from ..analysis import LegsResult, MBARResult
+    from ..analysis import LegsResult, MBARResult, NEQResult
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -30,7 +32,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from .. import analysis
 
     parser = argparse.ArgumentParser(prog="fes-ml-analyse", description="Free energy of a fes-ml run with MBAR.")
-    parser.add_argument("files", nargs="*", help="window output files (.h5), or .npy files of fes-ml 0.3 in window order")
+    parser.add_argument("files", nargs="*", help="window output files (.h5), .npy files of fes-ml 0.3 in window order, or one switching file")
     parser.add_argument("--leg", nargs="+", action="append", metavar=("NAME", "FILES"), help="a leg and its window files; give two legs")
     parser.add_argument("--temperature", type=float, help="temperature in K (needed for .npy files)")
     parser.add_argument("--discard", type=int, default=0, help="samples to remove from the start of each window")
@@ -54,6 +56,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"== {legs.names[0]} minus {legs.names[1]}")
         print_result(legs)
         summary = legs.summary()
+    elif len(args.files) == 1 and args.files[0].endswith("_switching.h5"):
+        summary = _analyse_switching(args.files[0]).summary()
     else:
         summary = _analyse(args.files, args).summary()
     if args.json:
@@ -91,18 +95,45 @@ def _analyse(files: Sequence[str], args: argparse.Namespace) -> "MBARResult":
     return result
 
 
-def print_result(result: Union["MBARResult", "LegsResult"]) -> None:
+def _analyse_switching(path: str) -> "NEQResult":
     """
-    Print the free energy of the last state relative to the first, in kJ/mol and kcal/mol.
-
-    For a two-leg result, print the free energy of the first leg minus that of the second.
+    Analyse the works of a switching output file, and print the result.
 
     Parameters
     ----------
-    result : MBARResult or LegsResult
+    path : str
+        The switching output file.
+
+    Returns
+    -------
+    NEQResult
+        The estimates from the works.
+    """
+    from .. import analysis
+    from ..output import read_switching
+
+    data = read_switching(path)
+    result = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K)
+    print(f"{data.forward_work.size} forward and {data.reverse_work.size} reverse switches of {data.nsteps} steps at {data.temperature_K:g} K")
+    for name in result.estimates:
+        print(f"  {name:18s} {result.free_energy(name):.3f} +- {result.uncertainty(name):.3f} kJ/mol")
+    print_result(result)
+    return result
+
+
+def print_result(result: Union["MBARResult", "LegsResult", "NEQResult"]) -> None:
+    """
+    Print the free energy of the last state relative to the first, in kJ/mol and kcal/mol.
+
+    For a two-leg result, print the free energy of the first leg minus that of the second. For
+    the result of switches, print the estimate of its default estimator.
+
+    Parameters
+    ----------
+    result : MBARResult or LegsResult or NEQResult
         The result.
     """
-    from ..analysis import KJ_PER_KCAL, LegsResult
+    from ..analysis import KJ_PER_KCAL, LegsResult, MBARResult
 
     if isinstance(result, LegsResult):
         value, error = result.free_energy_kj_mol, result.uncertainty_kj_mol
@@ -111,7 +142,7 @@ def print_result(result: Union["MBARResult", "LegsResult"]) -> None:
         return
     print(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
     print(f"                               = {result.free_energy(unit='kcal/mol'):.3f} +- {result.uncertainty(unit='kcal/mol'):.3f} kcal/mol")
-    if result.standard_state_correction:
+    if isinstance(result, MBARResult) and result.standard_state_correction:
         correction = result.standard_state_correction * result.kT_kj_mol
         print(f"Standard-state correction of the Boresch restraint: {correction:.3f} kJ/mol")
         print(f"Free energy of the leg, with the correction: {result.leg_free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
