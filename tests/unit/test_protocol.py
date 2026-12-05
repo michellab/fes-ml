@@ -150,6 +150,12 @@ def test_all_problems_are_reported_at_once():
     assert "3 problem(s)" in _problems(data)
 
 
+def test_replica_exchange_runs_all_windows():
+    data = _with(SIRE, "sampling.production.method", "replica-exchange")
+    assert protocol.check(data).replica_exchange
+    assert "replica exchange runs all windows together" in _problems(_with(data, "execution.windows", [0, 1]))
+
+
 def test_atom_ranges():
     assert protocol._atoms("0-3, 7, 10-11", "x") == [0, 1, 2, 3, 7, 10, 11]
     with pytest.raises(protocol.ProtocolError, match="more than once"):
@@ -252,6 +258,27 @@ def test_run_restarts_a_window_from_its_checkpoint(toy_run):
     assert steps[1] == 12 + 6  # two more iterations, no minimisation again
     np.testing.assert_array_equal(again[:, :2], first[:, :2])
     assert again.shape == (3, 4)
+
+
+def test_run_with_replica_exchange(toy_run):
+    pytest.importorskip("pymbar")
+    proto, steps, created = toy_run
+    proto = protocol.check(_with(proto.data, "sampling.production.method", "replica-exchange"), proto.path)
+    result = protocol.run(proto)
+
+    assert len(created) == 1
+    assert steps == {0: 12, 1: 12, 2: 12}  # every window runs 4 iterations of 3 steps
+    assert proto.window_files() == [os.path.join(proto.output_dir, f"benzene_window_{k}.h5") for k in range(3)]
+    with open(os.path.join(proto.output_dir, "benzene_replica_exchange.json")) as handle:
+        assert json.load(handle)["attempts"] == [2, 2]
+    with open(os.path.join(proto.output_dir, "result.json")) as handle:
+        assert json.load(handle)["free_energy_kj_mol"] == pytest.approx(result.free_energy())
+    with pytest.raises(protocol.ProtocolError, match="do not select windows"):
+        protocol.run(proto, windows=[1])
+
+    # A rerun continues from the checkpoint, which is complete
+    protocol.run(proto, analyse=False)
+    assert steps == {0: 12, 1: 12, 2: 12}
 
 
 def test_command_validates_and_runs(toy_run, capsys):

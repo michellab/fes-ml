@@ -1,5 +1,6 @@
 """Energy evaluation shared by the samplers, and λ windows that share one OpenMM Context."""
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -298,3 +299,30 @@ def reduced_potentials(states: Sequence[AlchemicalState], positions: Any, box_ve
         if group.active is not None:
             group.set_parameters(group.active.parameters or {})
     return [float(energy) for energy in energies if energy is not None]
+
+
+def exchange_probability(u_kl: Sequence[Sequence[float]], first: int, second: int) -> float:
+    """
+    Return the Metropolis probability to swap the configurations of two windows.
+
+    The probability is min(1, exp(-Δ)), with Δ = u_ij + u_ji - u_ii - u_jj, which keeps the joint
+    distribution of all windows (detailed balance).
+
+    Parameters
+    ----------
+    u_kl : sequence of sequence of float
+        ``u_kl[k][l]`` is the reduced potential of the configuration of window k in state l.
+    first : int
+        The index i of one window.
+    second : int
+        The index j of the other window.
+
+    Returns
+    -------
+    float
+        The probability to accept the swap, in [0, 1]. It is 0 if Δ is not a number.
+    """
+    delta = u_kl[first][second] + u_kl[second][first] - u_kl[first][first] - u_kl[second][second]
+    if math.isnan(delta):
+        return 0.0
+    return 1.0 if delta <= 0.0 else math.exp(-delta)

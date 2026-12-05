@@ -86,6 +86,7 @@ Quantities are text with a unit: `298.15 K`; `1 fs` or `0.002 ps`; `10 A` or `1 
 | `dynamics.shared_context` | `false` | Run all windows in one Context (see [running](running.md)). |
 | `sampling.minimisation.max_iterations` | `1000` | `0` minimises until it converges. |
 | `sampling.equilibration.steps` | `0` | Steps of equilibration of each window. |
+| `sampling.production.method` | `independent` | `independent`: each window runs on its own. `replica-exchange`: all windows run together, with swaps (see [replica exchange](running.md#replica-exchange)). |
 | `sampling.production.iterations` | required | Samples per window. |
 | `sampling.production.steps_per_iteration` | required | Steps between samples. |
 | `execution.windows` | `all` | The windows that `fes-ml run` runs: `all`, or a list. |
@@ -96,8 +97,8 @@ Quantities are text with a unit: `298.15 K`; `1 fs` or `0.002 ps`; `10 A` or `1 
 | `analysis.discard`, `analysis.decorrelate` | `0`, `true` | Sample selection for MBAR (see [analysis](analysis.md)). |
 | `legs` | `{}` | Two legs, each with its changes to the protocol (see below). |
 
-Lambda schedule presets, random seeds, multiple time stepping, HREMD, non-equilibrium switching
-and atom selections are not supported in protocol files yet. fes-ml gives an error if a file uses
+Lambda schedule presets, random seeds, multiple time stepping, non-equilibrium switching and
+atom selections are not supported in protocol files yet. fes-ml gives an error if a file uses
 them.
 
 ## Output
@@ -120,6 +121,12 @@ fes-ml run protocol.yaml --window $SLURM_ARRAY_TASK_ID
 
 Then run `fes-ml analyse protocol.yaml`. A rerun continues each window from its checkpoint, and
 skips the windows that are complete.
+
+With `sampling.production.method: replica-exchange`, all windows run in one job, and `--window`
+and `execution.windows` cannot select windows. The checkpoint (`<name>.pickle`), the window output
+files (`<name>_window_<k>.h5`), the provenance and the swap statistics
+(`<name>_replica_exchange.json`) are in the output directory itself; the trajectories are in the
+window directories. A rerun continues from the checkpoint.
 
 ## Two legs
 

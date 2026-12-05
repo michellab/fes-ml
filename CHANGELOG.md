@@ -13,6 +13,11 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- Hamiltonian replica exchange: `FES.run_replica_exchange` runs all windows together and swaps
+  configurations between neighbour windows, with Metropolis acceptance on the reduced potentials
+  computed for MBAR. Window files and analysis are unchanged; the acceptance rates are in
+  `<output_prefix>_replica_exchange.json`, and runs restart from their checkpoints. In protocol
+  files: `sampling.production.method: replica-exchange` (`docs/guide/running.md`).
 - `BoreschRestraint`: Boresch restraints for absolute binding free energies, with anchors
   chosen from the structure or given, and the analytical standard-state correction
   (`docs/guide/binding.md`).
