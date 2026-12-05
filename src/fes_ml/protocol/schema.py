@@ -333,7 +333,7 @@ class Protocol:
         Put the forces of the slow modifications of ``dynamics.mts`` in force group 0.
 
         The other forces go in force group 1, which the integrator runs ``inner_steps`` times per
-        time step. ``MLPotential`` and ``MLInterpolation`` also cover the forces of the ML model
+        time step. ``MLPotential``, ``MLInterpolation`` and ``MLCorrection`` also cover the forces of the ML model
         that they add (named ``TorchForce`` or ``PythonForce``). Without ``dynamics.mts`` nothing
         changes.
 
@@ -345,12 +345,11 @@ class Protocol:
         mts = self.data["dynamics"]["mts"]
         if mts is None:
             return
-        from ..alchemical.modifications.ml_base_modification import MLBaseModification
-        from ..sampling.mts import MTS
+        from ..sampling.mts import _ML_MODIFICATIONS, MTS
 
         slow = set(mts["slow"])
-        if slow & {"MLPotential", "MLInterpolation"}:
-            slow.update(MLBaseModification.ML_FORCE_NAMES)
+        if slow & set(_ML_MODIFICATIONS):  # with the ML forces of their groups
+            slow.update(("TorchForce", "PythonForce"))
         # Each force by its own name, so that kinds no state has are not reported as missing
         names = {force.getName() for state in alchemical_states for force in state.system.getForces()}
         force_group_dict = {name: 0 for name in names if ModificationName.parse(name)[0] in slow}

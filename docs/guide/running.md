@@ -192,8 +192,26 @@ modification. The forces of other modifications and of the force field go in the
 To give one alchemical group its own force group, use the name of its force instead, for example
 `MLCorrection:ligand`. The name of a force wins over the name of a modification.
 
+`MLPotential`, `MLInterpolation` or `MLCorrection` in `force_group_dict` also gives its group to
+the force of the ML model of the same alchemical group (`TorchForce:<group>`).
+
 In a protocol file, `dynamics.mts` does not work with `dynamics.shared_context` yet. See the
 [API reference](../api/fes.md#fes_ml.sampling.mts.MTS).
+
+### Time step with an ML region
+
+fes-ml removes the constraints between alchemical atoms (`remove_constraints=True`), so the bonds
+to hydrogen of an ML region move freely, and 2 fs steps blow up. With alanine dipeptide in 1000
+waters on an RTX 4090, all stable over 10 ps:
+
+| Dynamics | AceFF 2.0 | ANI-2x |
+|---|---|---|
+| 1 fs | 44 ns/day | 113 ns/day |
+| MTS: `MLCorrection` every 2 fs, the MM forces every 1 fs | 76 ns/day | 171 ns/day |
+| 2 fs, with `hydrogen_mass` 3 amu | 90 ns/day | 230 ns/day |
+
+Hydrogen mass repartitioning is the faster choice here. The benchmark is
+`dev-tools/benchmarks/ml_speed.py`.
 
 ## Checkpoints and restarts
 

@@ -127,6 +127,55 @@ class EMLEVacuumEnergy(torch.nn.Module):
         return result
 
 
+class TorchMDNetEnergy(torch.nn.Module):
+    """
+    A TorchMD-Net model, such as AceFF, as openmm-ml loads it (with ``static_shapes``).
+
+    The ML region is evaluated without periodic images. Its images are further away than the
+    cutoffs of the model in any box that the model accepts (at least twice the cutoff wide).
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The TorchMD-Net model, loaded with ``derivative=False``.
+    atomic_numbers : torch.Tensor
+        The atomic numbers of the ML atoms.
+    charge : torch.Tensor
+        The total charge of the ML region, shape (1,).
+    length_scale : float
+        The length unit of the model in nm (0.1 for Angstrom).
+    energy_scale : float
+        The energy unit of the model in kJ/mol (96.4916 for eV).
+    """
+
+    atomic_numbers: torch.Tensor
+    charge: torch.Tensor
+    batch: torch.Tensor
+
+    # torch.compile (Inductor) of PyTorch 2.10 to 2.12 adds a constant 0.2037 eV to AceFF 2.0's energy;
+    # that of PyTorch 2.13 and later does not. With an older PyTorch the model runs uncompiled, in a CUDA graph.
+    compile_safe = tuple(int(part) for part in torch.__version__.split("+")[0].split(".")[:2]) >= (2, 13)
+
+    def __init__(
+        self, model: torch.nn.Module, atomic_numbers: torch.Tensor, charge: torch.Tensor, length_scale: float, energy_scale: float
+    ) -> None:
+        """Register the model and its buffers (see the class docstring for the parameters)."""
+        super().__init__()
+        self.model = model
+        self.register_buffer("atomic_numbers", atomic_numbers.detach().clone().to(torch.long))
+        self.register_buffer("charge", charge.detach().clone().to(torch.float32).reshape(1))
+        self.register_buffer("batch", torch.zeros_like(self.atomic_numbers))
+        self.angstrom_to_model = 0.1 / length_scale
+        self.energy_scale = energy_scale
+
+    def forward(self, xyz: torch.Tensor) -> torch.Tensor:
+        """Return the energy in kJ/mol of the ML atoms at ``xyz`` (Angstrom)."""
+        position = xyz.to(torch.float32) * self.angstrom_to_model
+        energy = self.model(self.atomic_numbers, position, self.batch, None, self.charge)[0].sum()
+        result: torch.Tensor = energy.to(torch.float64) * self.energy_scale
+        return result
+
+
 class _MemberLayer(torch.nn.Module):
     """
     One linear layer of the networks of one element, for every ensemble member at once.

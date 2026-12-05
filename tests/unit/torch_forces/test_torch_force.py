@@ -115,3 +115,81 @@ def test_dense_features_on_a_large_ml_region_warn(caplog):
         assert not caplog.records
         check_dense_aev(True, 300)
     assert "300 atoms" in caplog.text
+
+
+class _NoParameters:
+    """What PythonComputation reads from an OpenMM State, for a non-periodic module without parameters."""
+
+    def getParameters(self):
+        return {}
+
+
+class FromHost(torch.nn.Module):
+    """scale * sum(x^2), times a number read back from the GPU: a CUDA graph cannot capture it, compiled or not."""
+
+    scale: torch.Tensor
+
+    def __init__(self, device: str = "cpu") -> None:
+        super().__init__()
+        self.register_buffer("scale", torch.ones((), device=device))  # the module's device, as a model's weights
+
+    def forward(self, positions: torch.Tensor) -> torch.Tensor:
+        waits = 1.0 + 0.0 * float(positions.sum())  # the CPU waits for the GPU
+        return self.scale * (positions**2).sum() * waits
+
+
+class Unsafe(torch.nn.Module):
+    compile_safe = False
+
+    def forward(self, positions: torch.Tensor) -> torch.Tensor:
+        return (positions**2).sum()
+
+
+def test_modules_that_compile_wrongly_are_not_compiled():
+    from fes_ml._torch.force import PythonComputation, compile_safe
+
+    wrapper = torch.nn.Sequential(Unsafe())
+    assert not compile_safe(wrapper) and compile_safe(torch.nn.Sequential(FromHost()))
+    assert not PythonComputation(wrapper, False, [], cuda_graph=True).compile
+    assert PythonComputation(FromHost(), False, [], cuda_graph=True).compile
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_a_model_that_a_cuda_graph_cannot_capture_warns_and_stays_compiled(caplog):
+    from fes_ml._torch.force import PythonComputation
+
+    computation = PythonComputation(FromHost("cuda"), False, [], cuda_graph=True)
+    positions = torch.tensor(POSITIONS, device="cuda", dtype=torch.float32)
+    with caplog.at_level("WARNING", logger="fes_ml._torch.force"):
+        results = [computation(_NoParameters(), positions) for _ in range(computation.warmup + 3)]
+    assert "cannot run in a CUDA graph" in caplog.text and not computation.cuda_graph
+    assert computation._compiled is not None  # the calls after the failed capture still run compiled
+    for energy, forces in results:
+        assert float(energy) == pytest.approx((POSITIONS**2).sum(), rel=1e-6)
+        assert np.allclose(forces.cpu().numpy(), -2.0 * POSITIONS, atol=1e-6)
+
+
+class Gathered(torch.nn.Module):
+    """sum(x^2) of the atoms in ``ml``, as the ML forces of fes-ml take them."""
+
+    ml: torch.Tensor
+
+    def __init__(self, inner: torch.nn.Module, device: str) -> None:
+        super().__init__()
+        self.inner = inner
+        self.register_buffer("ml", torch.tensor([0, 1], device=device))
+
+    def forward(self, positions: torch.Tensor) -> torch.Tensor:
+        return self.inner(positions[self.ml])
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_torchscript_runs_without_a_cuda_graph_that_cannot_be_captured(caplog):
+    from fes_ml._torch.force import _capturable
+
+    with caplog.at_level("WARNING", logger="fes_ml._torch.force"):
+        assert _capturable(Gathered(Unsafe(), "cuda").cuda(), False, 0)
+        assert not caplog.records
+        assert not _capturable(Gathered(FromHost("cuda"), "cuda"), False, 0)
+    assert "cannot run in a CUDA graph" in caplog.text
+    assert _capturable(Harmonic(), True, 1)  # no ML atoms: not checked

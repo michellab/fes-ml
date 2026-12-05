@@ -23,24 +23,36 @@ logger = logging.getLogger(__name__)
 MACE_OFF_MODELS = ("mace-off23-small", "mace-off23-medium", "mace-off23-large")
 
 
+# Options of MLPotential that fes-ml reads; the others go to openmm-ml
+FES_ML_OPTIONS = ("device", "modelIndex", "modelPath", "torch_force", "cuda_graph", "fused_ops", "precision")
+
+# openmm-ml implementations whose models fes-ml runs itself, as a torch force on the GPU, in place
+# of openmm-ml's PythonForce (which copies all positions and forces through the CPU at each step)
+OPENMM_ML_IMPLEMENTATIONS = {"TorchMDNetPotentialImpl": "torchmdnet"}
+
+
 def torch_implementation(name: str, options: dict) -> Optional[str]:
     """
-    Return how fes-ml runs the ML potential ``name`` itself: "emle", "torchani", or None (openmm-ml).
+    Return how fes-ml runs the ML potential ``name`` itself: "emle", "torchani", "torchmdnet", or None (openmm-ml).
 
-    emle-engine's models (with no MM atoms) run in a CUDA graph; TorchANI's do not.
+    emle-engine's models (with no MM atoms) and TorchMD-Net's (such as AceFF) run in a CUDA graph;
+    TorchANI's do not.
 
     Parameters
     ----------
     name : str
         The name of the ML potential, as in openmm-ml.
     options : dict
-        The options of the MLPotential. With a ``modelPath``, openmm-ml runs the model.
+        The options of the MLPotential. With a ``modelPath``, openmm-ml runs the model, except for TorchMD-Net.
 
     Returns
     -------
     str or None
-        "emle", "torchani", or None if openmm-ml runs the model.
+        "emle", "torchani", "torchmdnet", or None if openmm-ml runs the model.
     """
+    implementation = _openmm_ml_implementation(name, options.get("modelPath"))
+    if implementation is not None:
+        return implementation
     if options.get("modelPath") is not None:
         return None
     if name == "ani2x":
@@ -52,12 +64,90 @@ def torch_implementation(name: str, options: dict) -> Optional[str]:
     return None
 
 
+def _openmm_ml_implementation(name: str, model_path: Optional[str]) -> Optional[str]:
+    """
+    Return how fes-ml runs a model that openmm-ml loads, from the class of openmm-ml's implementation.
+
+    Parameters
+    ----------
+    name : str
+        The name of the ML potential, as in openmm-ml.
+    model_path : str or None
+        The path to the model file, for the names that need one.
+
+    Returns
+    -------
+    str or None
+        A value of :data:`OPENMM_ML_IMPLEMENTATIONS`, or None.
+    """
+    if not _has_module("openmmml"):
+        return None
+    from openmmml import MLPotential
+
+    try:
+        impl = MLPotential(name=name, modelPath=model_path)._impl
+    except Exception:  # an unknown name: openmm-ml reports it when the force is added
+        return None
+    return OPENMM_ML_IMPLEMENTATIONS.get(type(impl).__name__)
+
+
+def openmm_ml_computation(
+    name: str, model_path: Optional[str], topology: _app.Topology, system: _mm.System, atoms: List[int], options: dict
+) -> Any:
+    """
+    Return the computation that openmm-ml gives its PythonForce, without adding the force.
+
+    openmm-ml loads the model with the options as it always does; fes-ml then runs the model itself.
+
+    Parameters
+    ----------
+    name : str
+        The name of the ML potential.
+    model_path : str or None
+        The path to the model file, for the names that need one.
+    topology : openmm.app.Topology
+        The Topology of the System.
+    system : openmm.System
+        The System. It is left as it was.
+    atoms : list of int
+        The ML atoms.
+    options : dict
+        The options of openmm-ml's ``addForces``.
+
+    Returns
+    -------
+    object
+        The computation, which holds the model and its settings.
+    """
+    from openmmml import MLPotential
+
+    recorded: List[Any] = []
+    python_force = _mm.PythonForce
+
+    def recording(computation: Any, *args: Any) -> Any:
+        """Note the computation, and make the force as openmm.PythonForce does."""
+        recorded.append(computation)
+        return python_force(computation, *args)
+
+    n_forces = system.getNumForces()
+    _mm.PythonForce = recording
+    try:
+        MLPotential(name=name, modelPath=model_path)._impl.addForces(topology, system, atoms, 0, **options)
+    finally:
+        _mm.PythonForce = python_force
+        for index in reversed(range(n_forces, system.getNumForces())):
+            system.removeForce(index)
+    if len(recorded) != 1:
+        raise RuntimeError(f"openmm-ml added {len(recorded)} PythonForces for '{name}', where fes-ml expects one.")
+    return recorded[0]
+
+
 def scales_itself(context: Optional[AlchemicalContext], group: str) -> bool:
     """
-    Return whether the ML force of ``group`` multiplies its energy by the MLInterpolation lambda.
+    Return whether the ML force of ``group`` multiplies its energy by its lambda.
 
-    That is when fes-ml runs the ML potential itself, the group has an MLInterpolation, and no
-    MLCorrection (whose CustomCVForce scales the ML force).
+    That is when fes-ml runs the ML potential itself, and the group has an MLInterpolation or an
+    MLCorrection (not both), whose lambda the force takes.
 
     Parameters
     ----------
@@ -74,7 +164,7 @@ def scales_itself(context: Optional[AlchemicalContext], group: str) -> bool:
     if context is None:
         return False
     potential = context.of_kind("MLPotential").get(group)
-    if potential is None or group not in context.of_kind("MLInterpolation") or group in context.of_kind("MLCorrection"):
+    if potential is None or (group in context.of_kind("MLInterpolation")) == (group in context.of_kind("MLCorrection")):
         return False
     return torch_implementation(potential.options.get("name", "ani2x"), dict(potential.options)) is not None
 
@@ -167,8 +257,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             For ANI-2x and ANI-1ccx, which fes-ml runs itself: ``device`` (default CUDA if
             available), ``modelIndex`` (one model of the ensemble), ``torch_force`` ("auto",
             "torchscript" or "compile"), ``cuda_graph`` (default True), ``fused_ops``
-            (emle-engine's fused CUDA operators; default: if they load) and ``precision`` ("single"
-            or "double", for MACE). ANI-2x runs with emle-engine's
+            (emle-engine's fused CUDA operators; default: if they load) and ``precision`` ("single",
+            the default, or "double", for MACE). ANI-2x runs with emle-engine's
             implementation if emle-engine is installed, which a CUDA graph can capture; otherwise
             with TorchANI, without a CUDA graph. For other models, the
             options of openmm-ml.
@@ -188,7 +278,7 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         options = kwargs_without_lambda(kwargs)
         implementation = torch_implementation(name, {**options, "modelPath": modelPath})
         if implementation is not None:
-            self._add_torch_model(system, alchemical_atoms, topology, name, implementation, forceGroup, options)
+            self._add_torch_model(system, alchemical_atoms, topology, name, implementation, forceGroup, {**options, "modelPath": modelPath})
             return system
 
         from openmmml import MLPotential
@@ -260,10 +350,24 @@ class MLPotentialModification(MLBaseModification, BaseModification):
                 model = emle.models.ANI2xEMLE(model_index=model_index, device=device, **features)
                 models.ANINetworks.install(model, atomic_numbers)
             else:
-                # As openmm-ml: the precision of the model (double for MACE-OFF23), unless given
-                dtype = torch.float32 if options.get("precision") == "single" else torch.float64
+                # Single precision unless "double" is given (openmm-ml runs MACE-OFF23 in double): on
+                # GPUs with slow float64, such as an RTX 4090, it is about 3 times faster
+                dtype = torch.float64 if options.get("precision") == "double" else torch.float32
                 model = emle.models.MACEEMLE(mace_model=name, dense_graph=True, device=device, dtype=dtype, **features)
             energy = models.EMLEVacuumEnergy(model, atomic_numbers)
+            cuda_graph = options.get("cuda_graph", True)
+        elif implementation == "torchmdnet":
+            openmm_ml_options = {key: value for key, value in options.items() if key not in FES_ML_OPTIONS}
+            # fes-ml evaluates the ML region without periodic images, so its Coulomb energy needs no
+            # cutoff (which openmm-ml uses for periodic Systems, with a reaction field). Without it,
+            # the energy is exact, and the model builds no long padded pair list (about 6 times faster)
+            openmm_ml_options.setdefault("useCoulombCutoff", False)
+            computation = openmm_ml_computation(
+                name, options.get("modelPath"), topology, system, list(alchemical_atoms), {**openmm_ml_options, "device": str(device)}
+            )
+            energy = models.TorchMDNetEnergy(
+                computation.model, computation.numbers, computation.charge, computation.lengthScale, computation.energyScale
+            )
             cuda_graph = options.get("cuda_graph", True)
         else:
             import torchani
@@ -281,8 +385,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         wrapper: type
         if scales_itself(context, group):
             assert context is not None
-            interpolation = context.of_kind("MLInterpolation")[group]
-            parameters = [(str(MLInterpolationModification.lambda_parameter_for(group)), float(interpolation.lambda_value or 0.0))]
+            scaling = context.of_kind("MLInterpolation").get(group) or context.of_kind("MLCorrection")[group]
+            parameters = [(str(MLInterpolationModification.lambda_parameter_for(group)), float(scaling.lambda_value or 0.0))]
             wrapper = models.PeriodicScaled if periodic else models.VacuumScaled
         else:
             wrapper = models.Periodic if periodic else models.Vacuum

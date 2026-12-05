@@ -132,3 +132,23 @@ def test_a_modification_name_gives_the_group_of_its_forces_in_every_group(refere
 
     groups = _groups(state)
     assert (groups["MLCorrection:ligand"], groups["MLCorrection:site"], groups["Restraint"]) == (0, 1, 2)
+
+
+def test_an_ml_modification_takes_the_ml_force_of_its_group(reference_platform, caplog):
+    system = _system_with_nonbonded_not_last()
+    for name in ("TorchForce:ligand", "TorchForce:site", "MLCorrection:ligand: HarmonicBondForce (scaled by lambda)"):
+        force = mm.CustomBondForce("0")
+        force.addBond(0, 1, [])
+        force.setName(name)
+        system.addForce(force)
+    state = toy_alchemical_state(system, reference_platform, pair_positions(0.2))
+    mts = MTS([state])
+    mts.create_integrator(0.004 * unit.picoseconds, [(0, 1), (1, 2), (2, 4)])
+
+    with caplog.at_level("WARNING", logger="fes_ml.sampling.mts"):
+        mts.set_force_groups(force_group_dict={"MLCorrection": 0, "MLCorrection:site": 1})
+
+    groups = _groups(state)
+    assert groups["TorchForce:ligand"] == groups["MLCorrection:ligand: HarmonicBondForce (scaled by lambda)"] == 0
+    assert groups["TorchForce:site"] == 1 and groups["Restraint"] == 2
+    assert "PythonForce" not in caplog.text  # no warning for the ML forces it added and did not find

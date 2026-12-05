@@ -13,6 +13,38 @@ from ..utils import is_number
 logger = logging.getLogger(__name__)
 
 
+# Modifications whose group also gets the ML forces (TorchForce, PythonForce) of their alchemical group
+_ML_MODIFICATIONS = ("MLPotential", "MLInterpolation", "MLCorrection")
+
+
+def _with_ml_forces(force_group_dict: Dict[Any, int]) -> Dict[Any, int]:
+    """
+    Add the ML forces to ``force_group_dict``, in the group of the ML modification given for them.
+
+    The ML force of a group is a force of its own (``TorchForce:<group>``), which the ML
+    modifications use. Names given in ``force_group_dict`` keep their group.
+
+    Parameters
+    ----------
+    force_group_dict : dict
+        The force group of each modification or force name.
+
+    Returns
+    -------
+    dict
+        A copy, with the names of the ML forces added.
+    """
+    from ..alchemical.modifications.ml_base_modification import MLBaseModification
+
+    result = dict(force_group_dict)
+    for key, group in force_group_dict.items():
+        base, alchemical_group = ModificationName.parse(str(key))
+        if base in _ML_MODIFICATIONS and (alchemical_group is None or ":" not in alchemical_group):  # not a force of one
+            for name in MLBaseModification.ML_FORCE_NAMES:
+                result.setdefault(name if alchemical_group is None else f"{name}:{alchemical_group}", group)
+    return result
+
+
 class MTS:
     """Class with various utility functions for the Multiple Timestep (MTS) integrator."""
 
@@ -138,7 +170,8 @@ class MTS:
                 raise RuntimeError("alchemical_states must be provided to set the force groups.")
         if self._groups is None:
             raise RuntimeError("Call create_integrator before set_force_groups: the fastest force group comes from its groups.")
-        force_group_dict = force_group_dict or {}
+        given = set(force_group_dict or {})
+        force_group_dict = _with_ml_forces(force_group_dict or {})
 
         # Forces not in force_group_dict go to the fastest force group
         fastest_group = max(self._groups, key=lambda fg_dt: fg_dt[1])[0]
@@ -161,7 +194,7 @@ class MTS:
                 if set_reciprocal_space_force_groups is not None and isinstance(force, _mm.NonbondedForce):
                     force.setReciprocalSpaceForceGroup(set_reciprocal_space_force_groups)
 
-            unassigned_dict_forces = [name for name in force_group_dict if name not in assigned_names]
+            unassigned_dict_forces = [name for name in force_group_dict if name not in assigned_names and name in given]
             if unassigned_dict_forces:
                 logger.warning(f"Warning: the following forces {unassigned_dict_forces} were not found in {state}.")
 

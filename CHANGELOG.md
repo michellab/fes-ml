@@ -6,6 +6,9 @@ All notable changes to fes-ml are listed here.
 
 ### Fixed
 
+- With `torch_force="torchscript"`, a model that a CUDA graph cannot capture (MACE-OFF through
+  emle-engine) stopped the run with a CUDA error or a segmentation fault. fes-ml now tries one
+  capture first, and runs such a model without a CUDA graph, with a warning.
 - The `openff` strategy added a barostat to a non-periodic system when the topology had a box
   (solvent packed by packmol with a non-periodic `mdconfig_dict`), so OpenMM refused the system.
 - ANI-2x and ANI-1ccx forces were a tenth of the true forces with openmm-ml 1.6 to 1.8
@@ -70,6 +73,19 @@ All notable changes to fes-ml are listed here.
 - `BoreschRestraint`: Boresch restraints for absolute binding free energies, with anchors
   chosen from the structure or given, and the analytical standard-state correction
   (`docs/guide/binding.md`).
+- AceFF (`aceff-1.1`, `aceff-2.0`) runs as a torch force in a CUDA graph, with its Coulomb
+  energy computed without a cutoff (`useCoulombCutoff=True` keeps openmm-ml's cutoff). With
+  alanine dipeptide in 1000 waters on an RTX 4090, a step takes 1.9 ms in place of 10.9 ms.
+  It is also compiled with `torch.compile` from PyTorch 2.13, which halves the time of the model;
+  the Inductor of PyTorch 2.10 to 2.12 adds 0.2 eV to its energy.
+- `MLCorrection` runs the ML model as `MLInterpolation` does, without a CustomCVForce: the
+  torch force scales itself by lambda, and copies of the MM bonded forces scaled by -lambda take
+  off the MM terms. ANI-2x on alanine dipeptide in water: 0.77 ms per step in place of 0.98 ms.
+- Multiple time stepping: `MLCorrection` (in `dynamics.mts.slow`, or in the `force_group_dict`
+  of `MTS.set_force_groups`) also moves the ML force of its group, as `MLPotential` and
+  `MLInterpolation` do.
+- A warning when an ML force cannot run in a CUDA graph. It then still runs compiled, where it
+  ran without `torch.compile` before.
 - ANI-2x runs each element's networks only for the atoms of that element, with the first layer
   of the 8 ensemble members as one matrix product: about 1.5 times faster on a GPU, same result.
 - The analysis adds the standard-state correction of a Boresch restraint, which the window files
@@ -87,6 +103,8 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- MACE-OFF runs in single precision by default (`precision="double"` for double, as openmm-ml).
+  It is about 3 times faster on GPUs with slow double precision, such as an RTX 4090.
 - The license is MIT. It was GPL-3.0.
 - PyYAML and pydantic are required: protocol files work without an extra.
 - The TorchScript fallback (openmm-torch 1.5.1) hides PyTorch's deprecation warnings, says once
