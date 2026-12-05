@@ -126,7 +126,7 @@ def test_options_go_to_the_strategy():
         ("lambda_schedule.LJSoftCore:protein", [1.0, 0.5, 0.0], "the group 'protein' is not in alchemical_groups"),
         ("lambda_schedule.preset", "decouple-freesolv", "lambda schedule presets are not supported yet"),
         ("sampling.production.method", "hremd", "'hremd' is not supported yet"),
-        ("sampling.seed", 1, "random seeds are not supported yet"),
+        ("sampling.seed", 0, "sampling.seed"),
         ("alchemical_groups.ligand", {"selection": "resname LIG"}, "selections are not supported yet"),
         ("alchemical_groups.ligand", {"atoms": "11-0"}, "the range '11-0' goes down"),
         ("system.ligand", {"smiles": "C"}, "system.ligand: used only by the openff strategy."),
@@ -356,3 +356,10 @@ def test_run_with_legs_gives_the_first_leg_minus_the_second(toy_run, capsys):
     assert "first minus second" in capsys.readouterr().out
     with open(output) as handle:
         assert json.load(handle)["free_energy_kj_mol"] == pytest.approx(expected, abs=1e-6)
+
+
+def test_seed_sets_the_integrator_seed():
+    assert protocol.check(SIRE).integrator().getRandomNumberSeed() == 0
+    assert protocol.check(_with(SIRE, "sampling.seed", 42)).integrator().getRandomNumberSeed() == 42
+    with pytest.raises(protocol.ProtocolError, match="sampling.seed"):
+        protocol.check(_with(SIRE, "sampling.seed", 0))

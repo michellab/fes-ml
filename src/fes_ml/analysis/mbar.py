@@ -68,6 +68,8 @@ class MBARResult:
     temperature_K: float
     n_samples: List[int]
     standard_state_correction: float = 0.0
+    # Fraction of accepted swaps between windows k and k + 1, for a replica exchange run
+    acceptance_rates: Optional[List[Optional[float]]] = None
 
     @property
     def kT_kj_mol(self) -> float:
@@ -171,9 +173,10 @@ class MBARResult:
             The temperature, the number of samples, the free energy and its uncertainty from the
             first to the last state (in kJ/mol and kcal/mol), the ``delta_f``, ``d_delta_f`` and
             ``overlap`` matrices as lists, the standard-state correction, and the free energy of
-            the leg (:meth:`MBARResult.leg_free_energy`).
+            the leg (:meth:`MBARResult.leg_free_energy`). For a replica exchange run, also the
+            acceptance rates of the swaps between neighbour windows.
         """
-        return {
+        summary = {
             "temperature_K": self.temperature_K,
             "n_samples": self.n_samples,
             "free_energy_kj_mol": self.free_energy(),
@@ -187,6 +190,9 @@ class MBARResult:
             "leg_free_energy_kj_mol": self.leg_free_energy(),
             "leg_free_energy_kcal_mol": self.leg_free_energy(unit="kcal/mol"),
         }
+        if self.acceptance_rates is not None:
+            summary["acceptance_rates"] = self.acceptance_rates
+        return summary
 
 
 def _scale(kT_kj_mol: float, unit: str) -> float:

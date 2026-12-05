@@ -67,7 +67,9 @@ SCHEMA: Dict[str, Any] = {
         "equilibration": {"steps": 0},
         "production": {"method": "independent", "iterations": _REQUIRED, "steps_per_iteration": _REQUIRED},
         # production.method "switching": non-equilibrium switches between the end states
-        "switching": {"steps": None, "directions": "both"},
+        "switching": {"steps": None, "directions": "both", "lambda_interval": 1},
+        # An integer makes the run reproducible: the integrator, the velocities and the swaps
+        "seed": None,
     },
     "execution": {"windows": "all"},
     "checkpoint": {"every": 10, "restart": True},
@@ -79,7 +81,6 @@ SCHEMA: Dict[str, Any] = {
 # Keys of the design draft that need features that do not exist yet
 _NOT_YET = {
     "lambda_schedule.preset": "lambda schedule presets",
-    "sampling.seed": "random seeds",
     "dynamics.mts": "multiple time stepping in protocol files (use fes_ml.MTS from Python)",
 }
 
@@ -243,17 +244,23 @@ class Protocol:
         """
         Return a LangevinMiddleIntegrator with the temperature, friction and time step of ``dynamics``.
 
+        With ``sampling.seed``, the integrator has that random number seed. Window k of a run
+        with one Context per window uses the seed plus k.
+
         Returns
         -------
         openmm.Integrator
             A new LangevinMiddleIntegrator.
         """
         dynamics = self.data["dynamics"]
-        return _mm.LangevinMiddleIntegrator(
+        integrator = _mm.LangevinMiddleIntegrator(
             quantity(dynamics["temperature"], "temperature"),
             quantity(dynamics["friction"], "rate"),
             quantity(dynamics["timestep"], "time"),
         )
+        if self.data["sampling"]["seed"] is not None:
+            integrator.setRandomNumberSeed(self.data["sampling"]["seed"])
+        return integrator
 
     def create_kwargs(self) -> Dict[str, Any]:
         """
@@ -734,11 +741,13 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
             problems.append("dynamics.shared_context: the switching method needs true: a switch changes the parameters of one Context.")
         if data["execution"]["windows"] != "all":
             problems.append("execution.windows: the switching method runs all windows in one job. Use 'all'.")
-        if data.get("legs"):
-            problems.append("legs: the switching method does not combine legs yet. Run each leg as its own protocol.")
+        _check_int(switching["lambda_interval"], "sampling.switching.lambda_interval", problems, minimum=1)
     elif switching["steps"] is not None:
         problems.append("sampling.switching.steps: used only by the switching method (sampling.production.method: switching).")
     _check_int(sampling["minimisation"]["max_iterations"], "sampling.minimisation.max_iterations", problems, minimum=0)
+    if sampling["seed"] is not None:
+        # OpenMM takes a seed of 0 as "choose a random seed"
+        _check_int(sampling["seed"], "sampling.seed", problems, minimum=1)
     _check_int(sampling["equilibration"]["steps"], "sampling.equilibration.steps", problems, minimum=0)
     _check_int(data["checkpoint"]["every"], "checkpoint.every", problems, minimum=0)
     _check_int(data["output"]["trajectory_every"], "output.trajectory_every", problems, minimum=0)

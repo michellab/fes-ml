@@ -77,6 +77,11 @@ few. emle-engine compiles them the first time that it uses them. This needs nvcc
 `CUDA_HOME`. By default, fes-ml uses them if they load, and the dense implementation of
 emle-engine if not.
 
+The dense implementation is as fast as the fused operators for a small ML region, such as
+alanine dipeptide (22 atoms). Its cost grows with the cube of the number of ML atoms. On an RTX
+4090 it is 3 times slower at 100 atoms and 20 times slower at 300 atoms. fes-ml writes a warning
+when a region of more than 50 atoms uses it.
+
 ## Shared CUDA context
 
 OpenMM creates a CUDA context of its own, and PyTorch uses another. So each torch force

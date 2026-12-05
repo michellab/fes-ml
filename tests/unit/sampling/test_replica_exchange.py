@@ -193,7 +193,7 @@ def test_separate_contexts_swap_configurations(tmp_path, reference_platform):
         )
 
 
-def test_acceptance_rates_are_written(tmp_path, reference_platform):
+def test_acceptance_rates_are_written(tmp_path, reference_platform, capsys):
     fes = _new_fes(tmp_path, _shared_states(reference_platform, _langevin()), checkpoint_frequency=4)
     fes.run_replica_exchange(niterations=10, nsteps=5, seed=1)
 
@@ -210,6 +210,17 @@ def test_acceptance_rates_are_written(tmp_path, reference_platform):
         assert output.read_window(path).u_kn.shape == (5, 10)
     checkpoint = Checkpoint.load(fes.checkpoint_file)
     assert checkpoint.exchange_attempts == [5, 5, 5, 5] and checkpoint.replica_positions_nm.shape == (5, N_PARTICLES, 3)
+
+    # The analysis finds the statistics next to the window files
+    files = _window_files(tmp_path)
+    assert output.read_exchange_statistics(files) == statistics
+    assert output.read_exchange_statistics(files[:1] + [str(tmp_path / "other_window_1.h5")]) is None
+    pytest.importorskip("pymbar")
+    from fes_ml.cli.analyse import main
+
+    main(files)
+    rates = " ".join(f"{rate:.2f}" for rate in statistics["acceptance_rates"])
+    assert f"Accepted swaps between neighbouring windows: {rates}" in capsys.readouterr().out
 
 
 def test_restart_continues_identically(tmp_path, reference_platform):

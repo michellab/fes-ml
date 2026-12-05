@@ -13,6 +13,15 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- A warning when an ML region of more than 50 atoms uses the dense features, which are much
+  slower than the fused operators there.
+- `sampling.seed` in protocol files. With a seed, window k uses the seed plus k.
+- The acceptance rates of replica exchange are in `result.json` and in the `fes-ml-analyse`
+  output.
+- Switching evaluates only the force groups that use a lambda that changes, and
+  `lambda_interval` changes lambda every m steps.
+- A switching run continues from its works file (`resume=True`, or a protocol rerun).
+- Protocol files with `legs` can use the switching method.
 - Hamiltonian replica exchange: `FES.run_replica_exchange` runs all windows together and swaps
   configurations between neighbour windows, with Metropolis acceptance on the reduced potentials
   computed for MBAR. Window files and analysis are unchanged; the acceptance rates are in

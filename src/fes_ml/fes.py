@@ -1,5 +1,6 @@
 """Free Energy Simulation (FES) module."""
 
+import functools
 import json
 import logging
 import math
@@ -144,20 +145,20 @@ class FES:
             Whether to recreate the alchemical states upon deserialization.
         write_window_files : bool, optional, default=True
             Write the reduced potentials, the temperature and the provenance of each window to
-            ``<output_prefix>_window_<k>.h5`` (see :mod:`fes_ml.output`), for
+            ``<output_prefix>_window_<k>.h5`` (see :mod:`fes_ml.io.output`), for
             :mod:`fes_ml.analysis`.
         """
-        self.alchemical_states: List[AlchemicalState] = None
+        self.alchemical_states: List[AlchemicalState] = []
         self.output_prefix = output_prefix
         self.write_window_files = write_window_files
         self.checkpoint_frequency = checkpoint_frequency
         self.checkpoint_file = checkpoint_file or f"{output_prefix}.pickle"
 
         # Checkpoint variables
-        self._iter: Optional[int] = None
-        self._alc_id: Optional[int] = None
+        self._iter = 0
+        self._alc_id = 0
         self._positions: Optional[Any] = None
-        self._pbc: Optional[Any] = None
+        self._pbc: Any = None
         self._U_kl: Optional[List[List[float]]] = None
         self._U_kln: Optional[List[List[List[float]]]] = None
         self._configurations: Optional[List[Tuple[np.ndarray, np.ndarray, np.ndarray]]] = None
@@ -167,13 +168,13 @@ class FES:
         self._exchange_rng: Optional[np.random.Generator] = None
 
         # Variables to recreate the alchemical states
-        self._lambda_schedule: Dict[str, List[Union[float, None]]] = None
-        self._alchemical_atoms: List[int] = None
+        self._lambda_schedule: Optional[Dict[str, List[Union[float, None]]]] = None
+        self._alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]] = None
         self._modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None
         self._strategy_name: str = DEFAULT_STRATEGY
         self._create_alchemical_states_args: Optional[Tuple[Any, ...]] = None
         self._create_alchemical_states_kwargs: Optional[Dict[str, Any]] = None
-        # One record for each start or restart of a window (see fes_ml.provenance)
+        # One record for each start or restart of a window (see fes_ml.io.provenance)
         self._provenance: List[Dict[str, Any]] = []
 
         # Automatically load the state if restart is True
@@ -197,6 +198,8 @@ class FES:
     def _recreate_alchemical_states(self) -> None:
         """Create the alchemical states again from the stored arguments, at the stored configuration."""
         self.alchemical_states = []
+        if self._lambda_schedule is None:
+            raise ValueError("The checkpoint has no lambda schedule: create the alchemical states again.")
         self.create_alchemical_states(
             self._lambda_schedule,
             self._alchemical_atoms,
@@ -245,7 +248,7 @@ class FES:
             replicas=self._replicas,
             exchange_attempts=self._exchange_attempts,
             exchange_accepted=self._exchange_accepted,
-            exchange_rng=None if self._exchange_rng is None else self._exchange_rng.bit_generator.state,
+            exchange_rng=None if self._exchange_rng is None else dict(self._exchange_rng.bit_generator.state),
         )
 
     def _apply_checkpoint(self, checkpoint: Checkpoint) -> None:
@@ -257,8 +260,8 @@ class FES:
         checkpoint : Checkpoint
             The checkpoint to restore.
         """
-        self._iter = checkpoint.iteration
-        self._alc_id = checkpoint.window
+        self._iter = checkpoint.iteration or 0
+        self._alc_id = checkpoint.window or 0
         self._U_kl = checkpoint.u_kl
         self._U_kln = checkpoint.u_kln
         self._positions = checkpoint.positions_nm
@@ -276,6 +279,7 @@ class FES:
         self._provenance = list(checkpoint.provenance or [])
         self._configurations = None
         if checkpoint.replica_positions_nm is not None:
+            assert checkpoint.replica_velocities is not None and checkpoint.replica_box_nm is not None
             self._configurations = list(zip(checkpoint.replica_positions_nm, checkpoint.replica_velocities, checkpoint.replica_box_nm))
         self._replicas = checkpoint.replicas
         self._exchange_attempts = checkpoint.exchange_attempts
@@ -365,7 +369,7 @@ class FES:
             return _NoWindowFile()
         path = output.window_file(self.output_prefix, window)
         temperature = (kT / (_unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB)).value_in_unit(_unit.kelvin)
-        samples = self._U_kl if samples is None else samples
+        samples = (self._U_kl or []) if samples is None else samples
         done = len(samples[0]) if samples else 0  # samples in the checkpoint
         labels = [str(state) for state in self.alchemical_states]
         resume = done > 0 and os.path.exists(path)
@@ -465,9 +469,12 @@ class FES:
             parameter, two modifications set one parameter to different values, or the System
             lacks a global parameter.
         """
-        windows = [{key: values[i] for key, values in lambda_schedule.items()} for i in range(nstates)]
-        if any(value is None for window in windows for value in window.values()):
-            raise ValueError("shared_context needs a λ value for every modification in every window: None changes the System.")
+        windows: List[Dict[str, float]] = [{} for _ in range(nstates)]
+        for key, row in lambda_schedule.items():
+            for window, value in zip(windows, row):
+                if value is None:
+                    raise ValueError("shared_context needs a λ value for every modification in every window: None changes the System.")
+                window[key] = float(value)
 
         alchemist = Alchemist()
         parameter_of: Dict[str, Optional[str]] = {}
@@ -505,9 +512,9 @@ class FES:
             for key, parameter in parameter_of.items():
                 if parameter is None:
                     continue
-                if parameter in values and values[parameter] != float(window[key]):  # type: ignore[arg-type]
+                if parameter in values and values[parameter] != window[key]:
                     raise ValueError(f"shared_context: two modifications set '{parameter}' to different values in one window.")
-                values[parameter] = float(window[key])  # type: ignore[arg-type]
+                values[parameter] = window[key]
             parameters.append(values)
 
         first = alchemical_factory.create_alchemical_state(
@@ -678,14 +685,21 @@ class FES:
             return self.alchemical_states
 
         self.alchemical_states = []
+        integrator = kwargs.get("integrator")
+        seed = integrator.getRandomNumberSeed() if integrator is not None and hasattr(integrator, "getRandomNumberSeed") else 0
         for i in range(nstates):
+            window_kwargs = kwargs
+            if seed:
+                # The same seed in each window would give all windows the same random forces
+                window_kwargs = {**kwargs, "integrator": _deepcopy(integrator)}
+                window_kwargs["integrator"].setRandomNumberSeed(seed + i)
             alchemical_state = alchemical_factory.create_alchemical_state(
                 strategy_name,
                 alchemical_atoms=alchemical_atoms,
                 lambda_schedule={k: v[i] for k, v in lambda_schedule.items() if v[i] is not None},
                 modifications_kwargs=modifications_kwargs,
                 *args,
-                **kwargs,
+                **window_kwargs,
             )
 
             self.alchemical_states.append(alchemical_state)
@@ -726,6 +740,7 @@ class FES:
                 alc.context.setVelocitiesToTemperature(temperature)
         else:
             if alchemical_state is None:
+                assert window is not None
                 alchemical_state = self.alchemical_states[window]
 
             alchemical_state.activate()
@@ -812,7 +827,7 @@ class FES:
         """
         if window is None and alchemical_state is None:
             # Attempt batch minimization
-            if self.alchemical_states is None:
+            if not self.alchemical_states:
                 raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
             for alc in self.alchemical_states:
                 self._minimize_state(tolerance, max_iterations, alc, reporter=reporter)
@@ -898,7 +913,7 @@ class FES:
         """
         if window is None and alchemical_state is None:
             # Attempt batch equilibration
-            if self.alchemical_states is None:
+            if not self.alchemical_states:
                 raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
             for alc in self.alchemical_states:
                 self._equilibrate_state(nsteps, alc, reporters=reporters)
@@ -1011,7 +1026,7 @@ class FES:
         u_kln : np.ndarray
             Array with the potential energies of the simulations.
         """
-        if self.alchemical_states is None:
+        if not self.alchemical_states:
             raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
         if self._configurations is not None:
             raise RuntimeError("The checkpoint is from run_replica_exchange: continue it with run_replica_exchange.")
@@ -1033,7 +1048,7 @@ class FES:
     @property
     def replica_exchange_file(self) -> str:
         """The JSON file with the swap statistics of :meth:`run_replica_exchange`."""
-        return f"{self.output_prefix}_replica_exchange.json"
+        return output.replica_exchange_file(self.output_prefix)
 
     @property
     def acceptance_rates(self) -> List[Optional[float]]:
@@ -1096,7 +1111,7 @@ class FES:
         ValueError
             If the windows have different temperatures.
         """
-        if self.alchemical_states is None:
+        if not self.alchemical_states:
             raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
         states = self.alchemical_states
         kT = thermal_energy(states[0])
@@ -1167,16 +1182,18 @@ class FES:
         nsteps: int,
         steps_between: int,
         directions: Sequence[str] = ("forward", "reverse"),
+        lambda_interval: int = 1,
+        resume: bool = False,
     ) -> Dict[str, List[float]]:
         """
         Run non-equilibrium switches between the first and the last window.
 
         Forward switches start from the equilibrium sampling of the first window and end in the
         last; reverse switches go the other way. Each switch moves the λ global parameters along
-        the windows of the schedule over ``nsteps`` steps (see :mod:`fes_ml.switching`). The
+        the windows of the schedule over ``nsteps`` steps (see :mod:`fes_ml.sampling.switching`). The
         windows must share one Context (``shared_context=True``), and the two end states should be
         equilibrated first. The works go to ``<output_prefix>_switching.h5`` (see
-        :mod:`fes_ml.output`); :func:`fes_ml.analysis.neq` gives the free energies.
+        :mod:`fes_ml.io.output`); :func:`fes_ml.analysis.neq` gives the free energies.
 
         Parameters
         ----------
@@ -1188,6 +1205,12 @@ class FES:
             Number of steps of equilibrium dynamics of the start state before each switch.
         directions : sequence of str, optional, default=("forward", "reverse")
             The directions to run: "forward" (first window to last) and "reverse" (last to first).
+        lambda_interval : int, optional, default=1
+            The number of steps between changes of the λ parameters during a switch.
+        resume : bool, optional, default=False
+            If the switching file of a run of the same switches exists, add to it only the
+            switches it does not have yet, so that each direction has ``nswitches``. The new
+            switches start from the equilibrium sampling of this run.
 
         Returns
         -------
@@ -1201,31 +1224,57 @@ class FES:
         ValueError
             If a direction or a number of steps is not valid, or the windows do not share one Context.
         """
-        if self.alchemical_states is None:
+        if not self.alchemical_states:
             raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
         unknown = sorted(set(directions) - {"forward", "reverse"})
         if unknown or not directions:
             raise ValueError(f"directions must be 'forward', 'reverse' or both, not {list(directions)}.")
-        if nswitches < 1 or nsteps < 1 or steps_between < 0:
-            raise ValueError("nswitches and nsteps must be 1 or more, and steps_between 0 or more.")
+        if nswitches < 1 or nsteps < 1 or steps_between < 0 or lambda_interval < 1:
+            raise ValueError("nswitches, nsteps and lambda_interval must be 1 or more, and steps_between 0 or more.")
         path = switching_path(self.alchemical_states)
         first, last = self.alchemical_states[0], self.alchemical_states[-1]
 
         logger.info(f"Running {nswitches} switches of {nsteps} steps in directions {list(directions)}")
-        self._record_provenance(first, None, nswitches=nswitches, nsteps=nsteps, steps_between=steps_between, directions=list(directions))
+        self._record_provenance(
+            first,
+            None,
+            nswitches=nswitches,
+            nsteps=nsteps,
+            steps_between=steps_between,
+            directions=list(directions),
+            lambda_interval=lambda_interval,
+        )
         kT = thermal_energy(first)
         writer: Any = _NoWindowFile()
+        works: Dict[str, List[float]] = {direction: [] for direction in directions}
         if getattr(self, "write_window_files", True):
             temperature = (kT / (_unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB)).value_in_unit(_unit.kelvin)
             labels = [str(state) for state in self.alchemical_states]
-            writer = output.SwitchingWriter(output.switching_file(self.output_prefix), temperature, labels, nsteps, self._lambda_schedule)
+            path_file = output.switching_file(self.output_prefix)
+            append = resume and os.path.exists(path_file)
+            if append:
+                done = output.read_switching(path_file)
+                works = {direction: getattr(done, f"{direction}_work").tolist() for direction in directions}
+                logger.info(f"Resuming {path_file}: " + ", ".join(f"{len(w)} {d} switches done" for d, w in works.items()))
+            writer = output.SwitchingWriter(
+                path_file, temperature, labels, nsteps, self._lambda_schedule, lambda_interval=lambda_interval, append=append
+            )
             writer.add_provenance(self.provenance[-1])
 
-        works: Dict[str, List[float]] = {}
         with writer:
             for direction in directions:
+                missing = nswitches - len(works[direction])
+                if missing <= 0:
+                    continue
                 start, schedule = (first, path) if direction == "forward" else (last, path[::-1])
-                works[direction] = run_switches(
-                    start, schedule, nswitches, nsteps, steps_between, kT, record=lambda work, d=direction: writer.add_work(d, work)
+                works[direction] += run_switches(
+                    start,
+                    schedule,
+                    missing,
+                    nsteps,
+                    steps_between,
+                    kT,
+                    record=functools.partial(writer.add_work, direction),
+                    lambda_interval=lambda_interval,
                 )
         return works

@@ -90,6 +90,24 @@ class NEQResult:
         """
         return self._estimate(estimator)[1] * _scale(self.kT_kj_mol, unit)
 
+    def leg_free_energy(self, unit: str = "kJ/mol") -> float:
+        """
+        Return the free energy of the leg: :meth:`free_energy` with the default estimator.
+
+        With it, :func:`fes_ml.analysis.combine_legs` takes switching results as legs.
+
+        Parameters
+        ----------
+        unit : str, optional, default="kJ/mol"
+            The unit of the result: "kJ/mol", "kcal/mol" or "kT".
+
+        Returns
+        -------
+        float
+            The free energy of the last state minus that of the first, in ``unit``.
+        """
+        return self.free_energy(unit=unit)
+
     def _estimate(self, estimator: Optional[str]) -> Tuple[float, float]:
         """
         Return the free energy and the uncertainty of an estimator, in kT.

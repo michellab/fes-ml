@@ -8,6 +8,7 @@ u_1 / u_0 = k_1 / k_0, whichever state it was sampled at.
 """
 
 import numpy as np
+import openmm as mm
 import pytest
 
 import fes_ml.fes as fes_module
@@ -148,7 +149,7 @@ def test_set_velocities_accepts_int_temperature(states, tmp_path):
 
 
 def test_emle_kwargs_is_passed_to_emle_with_a_deprecation_warning(tmp_path, states, monkeypatch):
-    """``emle_kwargs`` (documented in the README) was silently ignored."""
+    """``emle_kwargs`` (documented in the README) used to be ignored."""
     calls = []
 
     def fake_create(strategy_name="sire", *args, **kwargs):
@@ -236,7 +237,7 @@ def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
         "checkpoint_frequency": 5,
         "_iter": 2,
         "_alc_id": 1,
-        "_pos": positions,  # an older name
+        "_pos": positions,  # older name of the attribute
         "_pbc": states[0].context.getState().getPeriodicBoxVectors(),
         "_U_kl": [[1.0, 2.0], [3.0, 4.0]],
         "_U_kln": [[[0.0], [0.0]]],
@@ -327,3 +328,21 @@ def test_reporters_function_needs_a_state_of_the_fes(tmp_path, states, reference
     other = toy_alchemical_state(harmonic_pair(K[0]), reference_platform, pair_positions(0.12), modifications={"Toy": 0}, temperature=T)
     with pytest.raises(ValueError, match="reporters function"):
         fes.equilibrate(2, alchemical_state=other, reporters=lambda window: [])
+
+
+def test_each_window_gets_its_own_seed(tmp_path, states, monkeypatch):
+    seeds = []
+
+    def fake_create(strategy_name="sire", *args, **kwargs):
+        seeds.append(kwargs["integrator"].getRandomNumberSeed())
+        return states[0]
+
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    integrator = mm.LangevinMiddleIntegrator(300, 1, 0.002)
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
+    fes.create_alchemical_states(lambda_schedule={"Toy": [0.0, 0.5, 1.0]}, alchemical_atoms=[0], integrator=integrator)
+    assert seeds == [0, 0, 0]  # no seed: OpenMM chooses one for each Context
+    integrator.setRandomNumberSeed(7)
+    seeds.clear()
+    fes.create_alchemical_states(lambda_schedule={"Toy": [0.0, 0.5, 1.0]}, alchemical_atoms=[0], integrator=integrator)
+    assert seeds == [7, 8, 9] and integrator.getRandomNumberSeed() == 7

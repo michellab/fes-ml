@@ -29,12 +29,13 @@ EXACT_KT = 1.5 * np.log(K1 / K0)
 TEMPERATURE = 300.0
 
 
-def _oscillator_states(platform, lambdas=(0.0, 1.0), offsets=None):
+def _oscillator_states(platform, lambdas=(0.0, 1.0), offsets=None, other_force=False):
     """
     Windows of the switched oscillator that share one Context.
 
     The force constant is K0 + lambda_k (K1 - K0). With ``offsets`` (kJ/mol), two more global
-    parameters add the constant energy offset_a * lambda_a + offset_b * lambda_b.
+    parameters add the constant energy offset_a * lambda_a + offset_b * lambda_b. With
+    ``other_force``, a force in group 3 adds 7 kJ/mol and uses no lambda.
     """
     system = mm.System()
     system.addParticle(10.0)
@@ -45,6 +46,11 @@ def _oscillator_states(platform, lambdas=(0.0, 1.0), offsets=None):
     force.addGlobalParameter("offset_b", offsets[1] if offsets else 0.0)
     force.addParticle(0, [])
     system.addForce(force)
+    if other_force:
+        other = mm.CustomExternalForce("7 + 0*x")
+        other.addParticle(0, [])
+        other.setForceGroup(3)
+        system.addForce(other)
     base = toy_alchemical_state(system, platform, [mm.Vec3(0.0, 0.0, 0.0)] * unit.nanometer, temperature=TEMPERATURE)
     base.integrator.setFriction(10.0 / unit.picosecond)
     shared = SharedContext(base.context)
@@ -130,6 +136,66 @@ def test_work_of_a_known_energy_change(reference_platform):
     after = states[0].context.getState(getPositions=True).getPositions(asNumpy=True)
     np.testing.assert_array_equal(before, after)
     assert states[0].context.getParameter("lambda_b") == 0.0 and states[0].shared.active is states[0]
+
+
+def test_only_the_groups_that_depend_on_the_switched_lambdas_are_evaluated(reference_platform, monkeypatch):
+    from fes_ml.sampling import switching
+
+    path = [{"lambda_a": 0.0, "lambda_b": 0.0}, {"lambda_a": 1.0, "lambda_b": 0.0}, {"lambda_a": 1.0, "lambda_b": 1.0}]
+    states = _oscillator_states(reference_platform, lambdas=path, offsets=(2.0, 3.0), other_force=True)
+    system = states[0].context.getSystem()
+    assert switching.dependent_groups(system, switching_path(states)) == {0}
+    # A path that changes nothing needs no group; with no other group, all groups are needed
+    assert switching.dependent_groups(system, [path[0], path[0]]) == set()
+    assert (
+        switching.dependent_groups(_oscillator_states(reference_platform)[0].context.getSystem(), [{"lambda_k": 0.0}, {"lambda_k": 1.0}])
+        is None
+    )
+
+    calls = []
+    original = switching._potential_energy
+
+    def counted(state, groups=None):
+        calls.append(groups)
+        return original(state, groups)
+
+    monkeypatch.setattr(switching, "_potential_energy", counted)
+    works = run_switches(states[0], switching_path(states), 2, 7, 0, thermal_energy(states[0]), lambda_interval=3)
+    # The 7 kJ/mol of group 3 cancels, and the work is exact with fewer, larger increments
+    np.testing.assert_allclose(works, 5.0 / kT_kj_mol(TEMPERATURE), rtol=1e-10)
+    # 3 updates (after 0, 3 and 6 steps of 7): 1 + 3 + 2 energies per switch, all of group 0 only
+    assert len(calls) == 2 * 6 and all(groups == {0} for groups in calls)
+
+
+def test_switching_resumes_with_the_missing_switches(tmp_path, reference_platform):
+    fes = FES(output_prefix=str(tmp_path / "osc"), restart=False)
+    fes.alchemical_states = _oscillator_states(reference_platform)
+    fes._lambda_schedule = {"Spring": [0.0, 1.0]}
+    first = fes.run_switching(nswitches=3, nsteps=5, steps_between=10, lambda_interval=2)
+    again = fes.run_switching(nswitches=5, nsteps=5, steps_between=10, lambda_interval=2, resume=True)
+
+    data = output.read_switching(output.switching_file(fes.output_prefix))
+    assert data.forward_work.size == data.reverse_work.size == 5 and data.lambda_interval == 2
+    for direction in ("forward", "reverse"):
+        np.testing.assert_array_equal(again[direction][:3], first[direction])
+        np.testing.assert_array_equal(getattr(data, f"{direction}_work"), again[direction])
+    assert len(data.provenance) == 2
+    # Switches of another protocol do not go in the same file
+    with pytest.raises(ValueError, match="other nsteps"):
+        fes.run_switching(nswitches=6, nsteps=6, steps_between=10, lambda_interval=2, resume=True)
+    with pytest.raises(ValueError, match="other lambda_interval"):
+        fes.run_switching(nswitches=6, nsteps=5, steps_between=10, resume=True)
+
+
+def test_switching_results_combine_as_legs():
+    pytest.importorskip("pymbar")
+    rng = np.random.default_rng(3)
+    first = analysis.neq(*_gaussian_works(rng, 2.0, 1.0, 2000), TEMPERATURE)
+    second = analysis.neq(*_gaussian_works(rng, 0.5, 1.0, 2000), TEMPERATURE)
+    legs = analysis.combine_legs(["a", "b"], [first, second])
+    assert legs.free_energy_kj_mol == pytest.approx(first.free_energy() - second.free_energy())
+    assert legs.uncertainty_kj_mol == pytest.approx(np.hypot(first.uncertainty(), second.uncertainty()))
+    assert legs.summary()["legs"]["a"]["estimator"] == "bar"
 
 
 def test_interpolation_between_windows():
@@ -259,7 +325,7 @@ def _protocol_problems(data):
 
 
 def test_switching_protocol_is_checked():
-    assert protocol.check(PROTOCOL).data["sampling"]["switching"] == {"steps": 10, "directions": "both"}
+    assert protocol.check(PROTOCOL).data["sampling"]["switching"] == {"steps": 10, "directions": "both", "lambda_interval": 1}
     no_steps = json.loads(json.dumps(PROTOCOL))
     no_steps["sampling"]["switching"] = {"directions": "up"}
     no_steps["dynamics"]["shared_context"] = False
@@ -272,7 +338,10 @@ def test_switching_protocol_is_checked():
     assert "used only by the switching method" in _protocol_problems(independent)
     with_legs = json.loads(json.dumps(PROTOCOL))
     with_legs["legs"] = {"vacuum": None, "water": None}
-    assert "legs: the switching method does not combine legs yet" in _protocol_problems(with_legs)
+    assert list(protocol.check(with_legs).legs) == ["vacuum", "water"]
+    no_interval = json.loads(json.dumps(PROTOCOL))
+    no_interval["sampling"]["switching"]["lambda_interval"] = 0
+    assert "sampling.switching.lambda_interval" in _protocol_problems(no_interval)
 
 
 def test_switching_protocol_runs_and_analyses(tmp_path, monkeypatch, reference_platform):

@@ -7,11 +7,12 @@ the standard-state correction of its Boresch restraints
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Sequence, Union
 
 import numpy as np
 
 from .mbar import KJ_PER_KCAL, MBARResult
+from .neq import NEQResult
 
 
 @dataclass
@@ -25,7 +26,7 @@ class LegsResult:
     """
 
     names: List[str]
-    legs: List[MBARResult]
+    legs: List[Union[MBARResult, NEQResult]]
     free_energy_kj_mol: float
     uncertainty_kj_mol: float
 
@@ -47,18 +48,19 @@ class LegsResult:
         }
 
 
-def combine_legs(names: Sequence[str], legs: Sequence[MBARResult]) -> LegsResult:
+def combine_legs(names: Sequence[str], legs: Sequence[Union[MBARResult, NEQResult]]) -> LegsResult:
     """
     Return the free energy of the first leg minus that of the second, with its uncertainty.
 
-    Each leg's free energy is :meth:`MBARResult.leg_free_energy`. The uncertainties of the two
+    Each leg's free energy is :meth:`MBARResult.leg_free_energy` (MBAR, with the standard-state
+    correction) or :meth:`NEQResult.leg_free_energy` (switching). The uncertainties of the two
     legs, which are independent runs, add in quadrature.
 
     Parameters
     ----------
     names : sequence of str
         The names of the two legs.
-    legs : sequence of MBARResult
+    legs : sequence of MBARResult or NEQResult
         The analyses of the two legs.
 
     Returns

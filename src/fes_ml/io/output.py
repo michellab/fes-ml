@@ -6,7 +6,7 @@ Each window of a run writes one HDF5 file, ``<output_prefix>_window_<k>.h5``. It
 - ``reduced_potentials``: an array of shape (states, samples). Column n is the reduced potential
   u = U / kT of sample n of this window, evaluated in every state. A column is added and written
   to disk at each iteration.
-- ``provenance``: the provenance records of the window (JSON text, see :mod:`fes_ml.provenance`).
+- ``provenance``: the provenance records of the window (JSON text, see :mod:`fes_ml.io.provenance`).
 - attributes: ``format``, ``window``, ``temperature_K``, ``state_labels`` and ``lambda_schedule``
   (JSON text).
 
@@ -24,6 +24,8 @@ A run of non-equilibrium switches (:meth:`fes_ml.FES.run_switching`) writes one 
 """
 
 import json
+import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -166,6 +168,49 @@ class WindowWriter:
         self.close()
 
 
+def replica_exchange_file(output_prefix: str) -> str:
+    """
+    Return the path of the swap statistics of a replica exchange run.
+
+    Parameters
+    ----------
+    output_prefix : str
+        The output prefix of the run.
+
+    Returns
+    -------
+    str
+        The path ``<output_prefix>_replica_exchange.json``.
+    """
+    return f"{output_prefix}_replica_exchange.json"
+
+
+def read_exchange_statistics(window_files: Sequence[str]) -> Optional[Dict[str, Any]]:
+    """
+    Return the swap statistics of the replica exchange run that wrote ``window_files``.
+
+    Parameters
+    ----------
+    window_files : sequence of str
+        The window files ``<output_prefix>_window_<k>.h5`` of one run.
+
+    Returns
+    -------
+    dict of str to Any or None
+        The content of ``<output_prefix>_replica_exchange.json``, or None if the files do not have
+        one output prefix or the run was not a replica exchange.
+    """
+    prefixes = {re.sub(r"_window_\d+\.h5$", "", path) for path in window_files}
+    if len(prefixes) != 1 or any(prefix in window_files for prefix in prefixes):
+        return None
+    path = replica_exchange_file(prefixes.pop())
+    if not os.path.exists(path):
+        return None
+    with open(path) as handle:
+        statistics: Dict[str, Any] = json.load(handle)
+    return statistics
+
+
 def switching_file(output_prefix: str) -> str:
     """
     Return the path of the switching output file of a run.
@@ -195,6 +240,7 @@ class SwitchingData:
     lambda_schedule: Optional[Dict[str, Any]] = None
     provenance: List[Dict[str, Any]] = field(default_factory=list)
     path: Optional[str] = None
+    lambda_interval: int = 1  # steps between changes of the parameters
 
 
 class SwitchingWriter:
@@ -213,6 +259,16 @@ class SwitchingWriter:
         The number of steps of each switch.
     lambda_schedule : dict, optional
         The lambda schedule of the run.
+    lambda_interval : int, optional, default=1
+        The number of steps between changes of the parameters.
+    append : bool, optional, default=False
+        Add the works to an existing file of the same switches, instead of a new file.
+
+    Raises
+    ------
+    ValueError
+        If ``append`` is True and the file holds switches of another schedule, temperature,
+        number of steps or ``lambda_interval``: their works do not belong together.
     """
 
     def __init__(
@@ -222,20 +278,31 @@ class SwitchingWriter:
         state_labels: Sequence[str],
         nsteps: int,
         lambda_schedule: Optional[Dict[str, Any]] = None,
+        lambda_interval: int = 1,
+        append: bool = False,
     ) -> None:
-        """Create the file (see the class docstring for the parameters)."""
+        """Create the file, or open it to add works (see the class docstring for the parameters)."""
         self.path = path
-        self._file = h5py.File(path, "w")
-        self._file.attrs.update(
-            format=FORMAT,
-            temperature_K=float(temperature_K),
-            state_labels=json.dumps(list(state_labels)),
-            lambda_schedule=json.dumps(lambda_schedule),
-            nsteps=int(nsteps),
-        )
-        for name in ("forward_work", "reverse_work"):
-            self._file.create_dataset(name, shape=(0,), maxshape=(None,), dtype="f8", chunks=(64,))
-        self._file.create_dataset("provenance", shape=(0,), maxshape=(None,), dtype=h5py.string_dtype())
+        attributes = {
+            "temperature_K": float(temperature_K),
+            "state_labels": json.dumps(list(state_labels)),
+            "lambda_schedule": json.dumps(lambda_schedule),
+            "nsteps": int(nsteps),
+            "lambda_interval": int(lambda_interval),
+        }
+        if append:
+            self._file = h5py.File(path, "a")
+            found = {key: self._file.attrs.get(key, 1 if key == "lambda_interval" else None) for key in attributes}
+            changed = [key for key, value in attributes.items() if found[key] != value]
+            if changed:
+                self._file.close()
+                raise ValueError(f"{path} holds switches with other {', '.join(changed)}: start a new file.")
+        else:
+            self._file = h5py.File(path, "w")
+            self._file.attrs.update(format=FORMAT, **attributes)
+            for name in ("forward_work", "reverse_work"):
+                self._file.create_dataset(name, shape=(0,), maxshape=(None,), dtype="f8", chunks=(64,))
+            self._file.create_dataset("provenance", shape=(0,), maxshape=(None,), dtype=h5py.string_dtype())
         self._file.flush()
 
     def add_work(self, direction: str, work: float) -> None:
@@ -310,6 +377,7 @@ def read_switching(path: str) -> SwitchingData:
             forward_work=np.array(handle["forward_work"], dtype=float),
             reverse_work=np.array(handle["reverse_work"], dtype=float),
             nsteps=int(handle.attrs["nsteps"]),
+            lambda_interval=int(handle.attrs.get("lambda_interval", 1)),
             state_labels=json.loads(handle.attrs["state_labels"]),
             lambda_schedule=json.loads(handle.attrs["lambda_schedule"]),
             provenance=[json.loads(text) for text in handle["provenance"].asstr()[()]],

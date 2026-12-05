@@ -73,7 +73,7 @@ def test_planned_modifications_get_only_the_inputs_they_declare(monkeypatch):
         inputs = ()
 
     monkeypatch.setattr(Alchemist, "_modification_factories", dict(Alchemist._modification_factories))
-    Alchemist.register_modification("Wants", Wants)  # A class, no factory
+    Alchemist.register_modification("Wants", Wants)  # a class, no factory
     Alchemist.register_modification("Plain", Plain)
     calls = []
 

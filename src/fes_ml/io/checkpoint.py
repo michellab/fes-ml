@@ -175,4 +175,4 @@ def box_vectors(box_nm: np.ndarray) -> Tuple[Any, Any, Any]:
     tuple of openmm.unit.Quantity
         The three box vectors, as Vec3 quantities in nm.
     """
-    return tuple(_mm.Vec3(*map(float, row)) * _unit.nanometer for row in box_nm)  # type: ignore[return-value]
+    return tuple(_mm.Vec3(*map(float, row)) * _unit.nanometer for row in box_nm)

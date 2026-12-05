@@ -382,6 +382,30 @@ def _allow_recompiles(limit: int = 256) -> None:
             setattr(config, name, limit)
 
 
+# Above this number of ML atoms the dense features are much slower than the fused operators: on an
+# RTX 4090, 3 times at 100 atoms and 20 times at 300 atoms (the same at 22 atoms)
+DENSE_AEV_MAX_ATOMS = 50
+
+
+def check_dense_aev(dense_aev: bool, n_atoms: int) -> None:
+    """
+    Warn if the dense features are used for a large ML region.
+
+    Parameters
+    ----------
+    dense_aev : bool
+        Whether the model uses emle-engine's dense features.
+    n_atoms : int
+        The number of ML atoms.
+    """
+    if dense_aev and n_atoms > DENSE_AEV_MAX_ATOMS:
+        logger.warning(
+            f"The ML region has {n_atoms} atoms and uses the dense features, whose cost grows with the cube of "
+            "the number of atoms. The fused operators are much faster: install a CUDA toolkit that matches "
+            "PyTorch and set CUDA_HOME, so that they compile."
+        )
+
+
 def fused_ops_available(device: Any) -> bool:
     """
     Return whether emle-engine's fused CUDA operators load on ``device``.
