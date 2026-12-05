@@ -161,3 +161,52 @@ def fake_pair(monkeypatch):
 def test_inherited_lambda_built_in_is_rejected(tmp_path, toy_factory, fake_pair):
     with pytest.raises(ValueError, match=r"FakeFollower:default \(λ from FakeSource(:default)?\)"):
         _create(tmp_path, {"FakeSource": [0.0, 1.0]}, shared_context=True)
+
+
+def test_inherited_lambda_built_in_is_fine_when_it_does_not_change(tmp_path, toy_factory, fake_pair):
+    states = _create(tmp_path, {"FakeSource": [1.0, 1.0], "LJSoftCore": [1.0, 0.0]}, shared_context=True).alchemical_states
+    assert [state.parameters for state in states] == [
+        {"lambda_fake": 1.0, "lambda_sterics": 1.0},
+        {"lambda_fake": 1.0, "lambda_sterics": 0.0},
+    ]
+
+
+class _Twin(BaseModification):
+    """Claims the global parameter of LJSoftCore, and adds nothing."""
+
+    NAME = "FakeTwin"
+    LAMBDA_PARAMETER = "lambda_sterics"
+    requires_lambda = True
+
+    def apply(self, system, alchemical_atoms, lambda_value, *args, **kwargs):
+        return system
+
+
+class _Missing(BaseModification):
+    """Says its lambda is a global parameter, but does not add it."""
+
+    NAME = "FakeMissing"
+    LAMBDA_PARAMETER = "lambda_missing"
+    requires_lambda = True
+
+    def apply(self, system, alchemical_atoms, lambda_value, *args, **kwargs):
+        return system
+
+
+@pytest.fixture
+def fake_parameters(monkeypatch):
+    for name, cls in (("FakeTwin", _Twin), ("FakeMissing", _Missing)):
+        monkeypatch.setitem(Alchemist._modification_factories, name, None)
+        Alchemist.register_modification(name, cls)
+
+
+def test_two_modifications_cannot_give_one_parameter_two_values(tmp_path, toy_factory, fake_parameters):
+    with pytest.raises(ValueError, match="shared_context: two modifications set 'lambda_sterics' to different values in one window."):
+        _create(tmp_path, {"LJSoftCore": [1.0, 0.5], "FakeTwin": [1.0, 0.0]}, shared_context=True)
+    states = _create(tmp_path, {"LJSoftCore": [1.0, 0.5], "FakeTwin": [1.0, 0.5]}, shared_context=True).alchemical_states
+    assert [state.parameters for state in states] == [{"lambda_sterics": 1.0}, {"lambda_sterics": 0.5}]
+
+
+def test_the_system_must_have_the_parameters_of_the_windows(tmp_path, toy_factory, fake_parameters):
+    with pytest.raises(ValueError, match=r"shared_context: the System has no global parameters \['lambda_missing'\]."):
+        _create(tmp_path, {"LJSoftCore": [1.0, 0.5], "FakeMissing": [1.0, 0.0]}, shared_context=True)

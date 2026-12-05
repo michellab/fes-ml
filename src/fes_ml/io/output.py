@@ -120,8 +120,9 @@ class WindowWriter:
                 raise ValueError(f"{path} holds window {found[0]} with {found[1]} states, not window {window} with {n_states} states.")
             samples = self._file["reduced_potentials"]
             if samples.shape[1] < keep_samples:
+                found_samples = samples.shape[1]  # read before closing the file
                 self._file.close()
-                raise ValueError(f"{path} has {samples.shape[1]} samples, but the checkpoint has {keep_samples}.")
+                raise ValueError(f"{path} has {found_samples} samples, but the checkpoint has {keep_samples}.")
             samples.resize(keep_samples, axis=1)
         self._file.flush()
 

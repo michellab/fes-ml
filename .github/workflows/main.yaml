@@ -76,14 +76,10 @@ jobs:
           create-args: >-
             python=${{ matrix.python-version }}
 
-      - name: Install fes-ml
+      - name: Install fes-ml, with the protocol, analysis and test extras
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install .
-
-      - name: Install test suite
-        run: |
-          python3 -m pip install pytest pytest-cov
+          python3 -m pip install ".[protocol,analysis,viz,tests]"
 
       - name: Build coverage file
         run: |

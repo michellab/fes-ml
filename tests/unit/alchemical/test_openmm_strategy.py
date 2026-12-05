@@ -96,3 +96,143 @@ def test_protocol_files_use_the_openmm_strategy():
     assert "system.coordinates: required" in problems(topology="x.prm7")
     assert "a PDB or PDBx topology needs OpenMM force fields" in problems(topology="x.pdb")
     assert "only a PDB or PDBx topology uses them" in problems(topology="x.prm7", coordinates="x.rst7", force_fields=["a.xml"])
+
+
+def test_platform_names_in_any_case():
+    from fes_ml.alchemical.strategies.openmm_strategy import openmm_platform
+
+    assert openmm_platform("reference").getName() == "Reference"
+    with pytest.raises(ValueError, match="no platform 'warp'"):
+        openmm_platform("warp")
+    assert "dynamics.platform: use one of" in str(
+        pytest.raises(protocol.ProtocolError, protocol.check, {**OPENMM, "dynamics": {**OPENMM["dynamics"], "platform": "warp"}}).value
+    )
+    assert protocol.check({**OPENMM, "dynamics": {**OPENMM["dynamics"], "platform": "cuda"}})
+
+
+def _vacuum_energy(*arguments, **options):
+    make_system, _, positions = read_files(*arguments, **options)
+    return _energy(make_system(nonbondedMethod=app.NoCutoff), positions, "Reference")
+
+
+@pytest.fixture
+def three_waters(tmp_path):
+    """Three waters of the water box, as Amber, CHARMM (with parameters) and PDB files."""
+    parmed = pytest.importorskip("parmed")
+    structure = parmed.load_file(WATER + ".prm7", xyz=WATER + ".rst7")[":2-4"]
+    structure.box = None
+    files = {name: str(tmp_path / f"w.{name}") for name in ("parm7", "rst7", "psf", "crd", "pdb", "par", "rtf")}
+    structure.save(files["parm7"], format="amber")
+    structure.save(files["rst7"], format="rst7")
+    structure.save(files["psf"])
+    structure.save(files["crd"], format="charmmcrd")
+    structure.save(files["pdb"])
+    parmed.charmm.CharmmParameterSet.from_structure(structure).write(par=files["par"], top=files["rtf"])
+    return files
+
+
+def test_charmm_files_give_the_energy_of_the_amber_files(three_waters):
+    files = three_waters
+    amber = _vacuum_energy(files["parm7"], files["rst7"])
+    assert _vacuum_energy(files["psf"], files["crd"], parameter_files=[files["rtf"], files["par"]]) == pytest.approx(amber, abs=1e-4)
+    # A PDB file keeps 3 decimals of the positions (in A)
+    assert _vacuum_energy(files["psf"], files["pdb"], parameter_files=[files["rtf"], files["par"]]) == pytest.approx(amber, abs=0.1)
+    with pytest.raises(ValueError, match="needs parameter_files"):
+        read_files(files["psf"], files["crd"])
+    assert [residue.name for residue in read_topology(files["psf"]).residues()] == ["HOH"] * 3
+
+
+def test_pdb_files_take_openmm_force_fields(three_waters):
+    energy = _vacuum_energy(three_waters["pdb"], force_fields=["amber14/tip3p.xml"])
+    # The same TIP3P water as the Amber files; the PDB keeps 3 decimals of the positions
+    assert energy == pytest.approx(_vacuum_energy(three_waters["parm7"], three_waters["rst7"]), abs=0.1)
+    assert read_topology(three_waters["pdb"]).getNumAtoms() == 9
+
+
+def test_gromacs_files_are_read_as_parmed_reads_them(tmp_path):
+    parmed = pytest.importorskip("parmed")
+    structure = parmed.load_file(GAS + ".prm7", xyz=GAS + ".rst7")
+    top, gro = str(tmp_path / "b.top"), str(tmp_path / "b.gro")
+    structure.save(top)
+    structure.save(gro)
+    reference = parmed.load_file(top, xyz=gro)
+    expected = _energy(reference.createSystem(nonbondedMethod=app.NoCutoff), reference.positions, "Reference")
+    assert _vacuum_energy(top, gro) == pytest.approx(expected, abs=1e-4)
+    with pytest.raises(ValueError, match="from a .gro file"):
+        read_files(top, GAS + ".rst7")
+    assert read_topology(top).getNumAtoms() == 12
+
+
+def test_charmm_coordinates_from_a_pdb_file_give_the_box(three_waters, tmp_path):
+    files = three_waters
+    pdb = app.PDBFile(files["pdb"])
+    pdb.topology.setPeriodicBoxVectors([mm.Vec3(2.5, 0, 0), mm.Vec3(0, 2.6, 0), mm.Vec3(0, 0, 2.7)] * unit.nanometer)
+    boxed = str(tmp_path / "boxed.pdb")
+    app.PDBFile.writeFile(pdb.topology, pdb.positions, boxed)
+
+    make_system, _, _ = read_files(files["psf"], boxed, parameter_files=[files["rtf"], files["par"]])
+    system = make_system(nonbondedMethod=app.PME, nonbondedCutoff=1.0 * unit.nanometer)
+    assert system.usesPeriodicBoundaryConditions()
+    box = system.getDefaultPeriodicBoxVectors()
+    assert [box[i][i].value_in_unit(unit.nanometer) for i in range(3)] == pytest.approx([2.5, 2.6, 2.7])
+
+
+def test_read_topology_errors(tmp_path):
+    with pytest.raises(ValueError, match="does not exist"):
+        read_topology(str(tmp_path / "missing.prm7"))
+    unknown = tmp_path / "x.mol2"
+    unknown.write_text("")
+    with pytest.raises(ValueError, match="cannot read x.mol2"):
+        read_topology(str(unknown))
+
+
+@pytest.mark.parametrize(
+    ("option", "message"),
+    [({"nonbonded_method": "ewald"}, "nonbonded_method 'ewald'"), ({"constraints": "all-bonds"}, "constraints 'all-bonds'")],
+)
+def test_unknown_options_are_refused(option, message):
+    from fes_ml.alchemical.strategies.openmm_strategy import OpenMMCreationStrategy
+
+    with pytest.raises(ValueError, match=message):
+        OpenMMCreationStrategy().create_alchemical_state(GAS + ".prm7", GAS + ".rst7", list(range(12)), {"ChargeScaling": 1.0}, **option)
+
+
+def test_vacuum_state_with_hydrogen_mass_on_a_given_platform(monkeypatch, caplog):
+    import logging
+    import re
+
+    from fes_ml.alchemical.strategies.openmm_strategy import OpenMMCreationStrategy
+
+    monkeypatch.setenv("FES_ML_LOG_DEVEL", "1")  # report the energy before the modifications
+    caplog.set_level(logging.DEBUG, logger="fes_ml.alchemical.strategies.base_strategy")
+    state = OpenMMCreationStrategy().create_alchemical_state(
+        GAS + ".prm7",
+        GAS + ".rst7",
+        list(range(12)),
+        {"ChargeScaling": 1.0},
+        nonbonded_method="none",
+        constraints="none",
+        hydrogen_mass=3.0,
+        temperature=300.0,
+        platform="reference",
+    )
+    assert state.context.getPlatform().getName() == "Reference"
+    assert state.integrator.getTemperature().value_in_unit(unit.kelvin) == pytest.approx(300.0)
+
+    prmtop = app.AmberPrmtopFile(GAS + ".prm7")
+    positions = app.AmberInpcrdFile(GAS + ".rst7").getPositions()
+    plain = prmtop.createSystem(nonbondedMethod=app.NoCutoff)
+    heavy = prmtop.createSystem(nonbondedMethod=app.NoCutoff, hydrogenMass=3.0 * unit.amu)
+
+    def masses(system):
+        return [system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())]
+
+    assert masses(state.system) == pytest.approx(masses(heavy))
+    assert sum(masses(state.system)) == pytest.approx(sum(masses(plain)))
+    hydrogens = [atom.index for atom in prmtop.topology.atoms() if atom.element.symbol == "H"]
+    assert [masses(state.system)[i] for i in hydrogens] == pytest.approx([3.0] * 6)
+
+    expected = _energy(plain, positions, "Reference")
+    assert _energy(state.system, positions, "Reference") == pytest.approx(expected, abs=1e-6)
+    reported = [float(m) for m in re.findall(r"Total potential energy: (\S+) kJ/mol", caplog.text)]
+    assert reported and reported[0] == pytest.approx(expected, abs=1e-3)

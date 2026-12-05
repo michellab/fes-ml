@@ -1,8 +1,9 @@
 """
 Pydantic models of the protocol file format: the keys of each section, their types and defaults.
 
-:func:`fes_ml.protocol.check` validates a protocol file with :class:`ProtocolModel`, then checks
-the rules between sections (for example, the sire strategy needs a topology). The models also
+:func:`fes_ml.protocol.check` validates a protocol file with :class:`ProtocolModel`. The validators of
+the models also check the rules between keys (for example, the sire strategy needs a topology),
+and report every problem of a section at once. The models also
 give the JSON Schema of the format (:func:`json_schema`), which editors use to complete and check
 protocol files.
 
@@ -11,20 +12,21 @@ atoms stays text such as ``"0-11"``. The checks give errors in the words of the 
 """
 
 import re
-from typing import Annotated, Any, Callable, Dict, Optional, Sequence
+from typing import Annotated, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WithJsonSchema, model_validator
 from pydantic_core import PydanticCustomError
 
 SCHEMA_VERSION = 2
 
-_UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps"}
+_UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps", "mass": "3 amu"}
 
 NONBONDED_METHODS = ("pme", "reaction-field", "none")
 CONSTRAINTS = ("none", "h-bonds")
 PRODUCTION_METHODS = ("independent", "replica-exchange", "switching")
 DIRECTIONS = ("both", "forward", "reverse")
 STRATEGIES = ("openff", "openmm", "sire")
+PDB_FORMATS = (".pdb", ".cif", ".pdbx")
 
 
 def _problem(message: str) -> PydanticCustomError:
@@ -42,6 +44,68 @@ def _problem(message: str) -> PydanticCustomError:
         The error to raise.
     """
     return PydanticCustomError("protocol", message.replace("{", "{{").replace("}", "}}"))
+
+
+class _Problems:
+    """The problems that the rules find, each with its place, raised together."""
+
+    def __init__(self, items: Optional[List[Tuple[str, str]]] = None, prefix: str = "") -> None:
+        self.items: List[Tuple[str, str]] = [] if items is None else items
+        self.prefix = prefix
+
+    def at(self, prefix: str) -> "_Problems":
+        """
+        Return the problems of a section, which note their places inside ``prefix``.
+
+        Parameters
+        ----------
+        prefix : str
+            The place of the section, such as "sampling".
+
+        Returns
+        -------
+        _Problems
+            The problems of the section, kept in the same list.
+        """
+        return _Problems(self.items, ".".join(part for part in (self.prefix, prefix) if part))
+
+    def add(self, where: str, message: str) -> None:
+        """
+        Note a problem.
+
+        Parameters
+        ----------
+        where : str
+            The place of the value in the section, such as "switching.steps", or "" for the section.
+        message : str
+            The message, without the place.
+        """
+        self.items.append((".".join(part for part in (self.prefix, where) if part), message))
+
+    def raise_any(self) -> None:
+        """Raise one validation error with every problem, if there is one."""
+        if self.items:
+            raise PydanticCustomError("protocol_rules", "{count} problem(s)", {"count": len(self.items), "problems": self.items})
+
+
+def _known_modifications() -> List[str]:
+    """Return the names of the modifications that fes-ml knows."""
+    from ..alchemical.alchemist import Alchemist
+
+    return sorted(Alchemist._modification_factories)
+
+
+def _unknown_name(name: str, known: List[str], what: str) -> str:
+    """Return the message of an unknown name, with the closest known one."""
+    import difflib
+
+    close = difflib.get_close_matches(str(name), known, n=1)
+    return f"unknown {what}." + (f" Did you mean '{close[0]}'?" if close else f" Known {what}s: {', '.join(known)}.")
+
+
+def _is_number(value: Any) -> bool:
+    """Return whether ``value`` is an int or a float (not a bool)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _keep(check: Callable[[Any], None]) -> BeforeValidator:
@@ -196,6 +260,12 @@ def _choice(options: Sequence[str], message: Optional[Callable[[Any], str]] = No
     return check
 
 
+def _positive_number(value: Any) -> None:
+    """Raise if ``value`` is not null or a number above 0."""
+    if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0):
+        raise _problem("expected a number above 0, such as 0.0005.")
+
+
 def _check_bool(value: Any) -> None:
     """Raise if ``value`` is not true or false."""
     if not isinstance(value, bool):
@@ -256,6 +326,15 @@ def _check_preset(value: Any) -> None:
         raise _problem(f"expected {{name: ..., <window counts>}} with a name of {sorted(PRESETS)}, such as {{name: decoupling}}.")
 
 
+PLATFORMS = ("Reference", "CPU", "CUDA", "OpenCL", "HIP", "Metal")
+
+
+def _check_platform(value: Any) -> None:
+    """Raise if ``value`` is not null or the name of an OpenMM platform, in any case."""
+    if value is not None and str(value).lower() not in {name.lower() for name in PLATFORMS}:
+        raise _problem(f"use one of {list(PLATFORMS)}.")
+
+
 def _check_names(value: Any) -> None:
     """Raise if ``value`` is not a non-empty list of names."""
     if not isinstance(value, list) or not value or not all(isinstance(name, str) and name for name in value):
@@ -279,6 +358,8 @@ PositiveCount = Annotated[Any, _keep(_integer(1)), WithJsonSchema({**_INT, "mini
 OptionalPositiveCount = Annotated[Any, _keep(_integer(1, optional=True)), WithJsonSchema(_optional({**_INT, "minimum": 1}))]
 Temperature = Annotated[Any, _keep(_quantity("temperature")), WithJsonSchema(_quantity_schema("temperature"))]
 Pressure = Annotated[Any, _keep(_quantity("pressure", optional=True)), WithJsonSchema(_optional(_quantity_schema("pressure")))]
+Mass = Annotated[Any, _keep(_quantity("mass", optional=True)), WithJsonSchema(_optional(_quantity_schema("mass")))]
+Tolerance = Annotated[Any, _keep(_positive_number), WithJsonSchema(_optional({"type": "number", "exclusiveMinimum": 0}))]
 Time = Annotated[Any, _keep(_quantity("time")), WithJsonSchema(_quantity_schema("time"))]
 Rate = Annotated[Any, _keep(_quantity("rate")), WithJsonSchema(_quantity_schema("rate"))]
 Length = Annotated[Any, _keep(_quantity("length")), WithJsonSchema(_quantity_schema("length"))]
@@ -296,6 +377,7 @@ Preset = Annotated[
     _keep(_check_preset),
     WithJsonSchema(_optional({"type": "object", "properties": {"name": {"enum": ["decoupling", "ml-interpolation"]}}, "required": ["name"]})),
 ]
+Platform = Annotated[Any, _keep(_check_platform), WithJsonSchema(_optional({"type": "string", "examples": list(PLATFORMS)}))]
 OptionalAtoms = Annotated[
     Any,
     _keep(_check_optional_atoms),
@@ -332,19 +414,17 @@ class Molecule(_Section):
     sdf: Optional[str] = Field(None, description="An SDF file with the molecule, relative to the protocol file.")
     count: OptionalPositiveCount = Field(None, description="The number of molecules (solvent only).")
 
-    @model_validator(mode="after")
-    def _one_source(self) -> "Molecule":
+    def rules(self, problems: _Problems) -> None:
         """
         Check that exactly one of smiles and sdf is given.
 
-        Returns
-        -------
-        Molecule
-            The molecule.
+        Parameters
+        ----------
+        problems : _Problems
+            The problems of the molecule. A problem found here is added to them.
         """
         if (self.smiles is None) == (self.sdf is None):
-            raise _problem("give one of smiles or sdf, for example {smiles: 'O', count: 1000}.")
-        return self
+            problems.add("", "give one of smiles or sdf, for example {smiles: 'O', count: 1000}.")
 
 
 class System(_Section):
@@ -358,6 +438,46 @@ class System(_Section):
     force_fields: Any = Field(None, description="openff: the force fields. openmm: OpenMM XML files, for a PDB or PDBx topology.")
     options: Dict[str, Any] = Field(default_factory=dict, description="Options passed to the strategy as they are.")
 
+    def rules(self, problems: _Problems) -> None:
+        """
+        Check that the system gives what its strategy needs, and nothing that it does not use.
+
+        Parameters
+        ----------
+        problems : _Problems
+            The problems of the section. A problem found here is added to them.
+        """
+        openff_only: Tuple[str, ...] = ()
+        if self.strategy == "openmm":
+            if not self.topology:
+                problems.add("topology", "required by the openmm strategy (Amber, GROMACS, CHARMM, PDB or PDBx).")
+            pdb = str(self.topology or "").lower().endswith(PDB_FORMATS)
+            if not pdb and not self.coordinates:
+                problems.add("coordinates", "required by the openmm strategy, except for a PDB or PDBx topology.")
+            if pdb and not self.force_fields:
+                problems.add("force_fields", "a PDB or PDBx topology needs OpenMM force fields, such as [amber14-all.xml, amber14/tip3p.xml].")
+            if not pdb and self.force_fields is not None:
+                problems.add("force_fields", "only a PDB or PDBx topology uses them. The other files hold their parameters.")
+            openff_only = ("ligand", "solvent")
+        elif self.strategy == "sire":
+            for key in ("topology", "coordinates"):
+                if not getattr(self, key):
+                    problems.add(key, "required by the sire strategy.")
+            openff_only = ("ligand", "solvent", "force_fields")
+        else:
+            for key in ("topology", "coordinates"):
+                if getattr(self, key) is not None:
+                    problems.add(key, "used only by the openmm and sire strategies.")
+            if self.ligand is None:
+                problems.add("ligand", "required by the openff strategy, for example {smiles: 'c1ccccc1'}.")
+        for key in openff_only:
+            if getattr(self, key) is not None:
+                problems.add(key, "used only by the openff strategy.")
+        for key in ("ligand", "solvent"):
+            molecule = getattr(self, key)
+            if molecule is not None:
+                molecule.rules(problems.at(key))
+
 
 class AlchemicalGroup(_Section):
     """The atoms of an alchemical group, and its modifications."""
@@ -370,19 +490,39 @@ class AlchemicalGroup(_Section):
         description="{Name: {lambdas: [one value per window], option: value}}. Without lambdas, a modification only gets options.",
     )
 
-    @model_validator(mode="after")
-    def _one_way(self) -> "AlchemicalGroup":
+    def rules(self, problems: _Problems) -> None:
         """
-        Check that exactly one of atoms and selection is given.
+        Check that exactly one of atoms and selection is given, and the modifications and their λ values.
+
+        Parameters
+        ----------
+        problems : _Problems
+            The problems of the section. A problem found here is added to them.
+        """
+        if (self.atoms is None) == (self.selection is None):
+            problems.add("", "give one of atoms or selection, for example {atoms: '0-11'} or {selection: ligand}.")
+        known = _known_modifications()
+        for name, entry in self.modifications.items():
+            if name not in known:
+                problems.add(f"modifications.{name}", _unknown_name(name, known, "modification"))
+            row = entry.get("lambdas", [])
+            if "lambdas" in entry and (not isinstance(row, list) or not row or not all(v is None or _is_number(v) for v in row)):
+                problems.add(f"modifications.{name}.lambdas", "expected a list of numbers (or null), one per window.")
+
+    def windows(self) -> Dict[int, str]:
+        """
+        Return the number of windows of each modification with valid λ values.
 
         Returns
         -------
-        AlchemicalGroup
-            The group.
+        dict of int to str
+            A modification for each number of windows.
         """
-        if (self.atoms is None) == (self.selection is None):
-            raise _problem("give one of atoms or selection, for example {atoms: '0-11'} or {selection: ligand}.")
-        return self
+        return {
+            len(entry["lambdas"]): name
+            for name, entry in self.modifications.items()
+            if isinstance(entry.get("lambdas"), list) and entry["lambdas"] and all(v is None or _is_number(v) for v in entry["lambdas"])
+        }
 
 
 class Nonbonded(_Section):
@@ -391,6 +531,7 @@ class Nonbonded(_Section):
     method: NonbondedMethod = "pme"
     cutoff: Length = "10 A"
     dispersion_correction: OptionalBool = None
+    ewald_error_tolerance: Tolerance = Field(None, description="openmm: the error tolerance of PME. Null: OpenMM's default, 0.0005.")
 
 
 class MultipleTimeStepping(_Section):
@@ -409,9 +550,26 @@ class Dynamics(_Section):
     friction: Rate = "1 /ps"
     constraints: ConstraintsName = "h-bonds"
     nonbonded: Nonbonded = Field(default_factory=Nonbonded)
-    platform: Optional[str] = Field(None, description="The OpenMM platform (sire strategy).")
+    platform: Platform = Field(None, description="The OpenMM platform (openmm and sire strategies), such as CUDA. By default the fastest.")
     shared_context: Bool = Field(False, description="All windows share one OpenMM Context.")
+    hydrogen_mass: Mass = Field(
+        None, description="openff, openmm: move mass from heavy atoms to their hydrogens, such as '3 amu'. Null: no change."
+    )
     mts: Optional[MultipleTimeStepping] = Field(None, description="Multiple time stepping. The time step is the outer step.")
+
+    def rules(self, problems: _Problems) -> None:
+        """
+        Check that a barostat has periodic boundaries, and that MTS does not share a Context.
+
+        Parameters
+        ----------
+        problems : _Problems
+            The problems of the section. A problem found here is added to them.
+        """
+        if self.nonbonded.method == "none" and self.pressure is not None:
+            problems.add("pressure", "a system without periodic boundaries cannot use a barostat.")
+        if self.mts is not None and self.shared_context:
+            problems.add("mts", "multiple time stepping does not work with dynamics.shared_context yet. Remove one.")
 
 
 class Minimisation(_Section):
@@ -451,6 +609,20 @@ class Sampling(_Section):
     switching: Switching = Field(default_factory=Switching)
     seed: OptionalPositiveCount = Field(None, description="Makes the run reproducible: integrator, velocities and swaps.")
 
+    def rules(self, problems: _Problems) -> None:
+        """
+        Check that switching.steps is given with the switching method, and only then.
+
+        Parameters
+        ----------
+        problems : _Problems
+            The problems of the section. A problem found here is added to them.
+        """
+        if self.production.method == "switching" and self.switching.steps is None:
+            problems.add("switching.steps", "required by the switching method: the number of steps of each switch.")
+        if self.production.method != "switching" and self.switching.steps is not None:
+            problems.add("switching.steps", "used only by the switching method (sampling.production.method: switching).")
+
 
 class Execution(_Section):
     """What ``fes-ml run`` runs."""
@@ -469,7 +641,7 @@ class Output(_Section):
     """Output files."""
 
     directory: str = Field(".", description="The output directory, relative to the protocol file.")
-    trajectory_every: Count = Field(0, description="Iterations between trajectory frames. 0 writes none.")
+    trajectory_every: Count = Field(0, description="Steps between trajectory frames. 0 writes none.")
 
 
 class Analysis(_Section):
@@ -494,6 +666,84 @@ class ProtocolModel(_Section):
     output: Output = Field(default_factory=Output)
     analysis: Analysis = Field(default_factory=Analysis)
     legs: Dict[str, Any] = Field(default_factory=dict, description="Two legs, each with its changes to the protocol.")
+
+    @model_validator(mode="after")
+    def _rules_between_sections(self) -> "ProtocolModel":
+        """
+        Check the rules of each section, and the rules that join sections.
+
+        They run together here, so that a broken rule does not hide the others.
+
+        Returns
+        -------
+        ProtocolModel
+            The protocol.
+        """
+        problems = _Problems()
+        self.system.rules(problems.at("system"))
+        self.dynamics.rules(problems.at("dynamics"))
+        self.sampling.rules(problems.at("sampling"))
+        for name, group in self.alchemical_groups.items():
+            group.rules(problems.at(f"alchemical_groups.{name}"))
+        strategy, dynamics, groups = self.system.strategy, self.dynamics, self.alchemical_groups
+
+        # What each strategy uses
+        if strategy == "sire" and dynamics.hydrogen_mass is not None:
+            problems.add("dynamics.hydrogen_mass", "not with the sire strategy. Use the openmm strategy, which reads the same files.")
+        if strategy == "openff" and dynamics.platform is not None:
+            problems.add("dynamics.platform", "the openff strategy uses the fastest OpenMM platform. Choose the GPU with CUDA_VISIBLE_DEVICES.")
+        if strategy == "openff" and dynamics.nonbonded.dispersion_correction is not None:
+            problems.add("dynamics.nonbonded.dispersion_correction", "the openff strategy takes it from the force field. Remove the key.")
+        if strategy != "openmm" and dynamics.nonbonded.ewald_error_tolerance is not None:
+            problems.add("dynamics.nonbonded.ewald_error_tolerance", "only the openmm strategy sets it. Remove the key.")
+
+        # Groups: selections, and the same number of windows for every modification
+        if not groups:
+            problems.add("alchemical_groups", "give at least one group, for example {ligand: {atoms: '0-11'}}.")
+        windows: Dict[int, str] = {}
+        for name, group in groups.items():
+            kind = str(group.selection or "").split()[:1]
+            if kind == ["ligand"] and strategy != "openff":
+                problems.add(f"alchemical_groups.{name}.selection", "'ligand' needs the openff strategy. Otherwise, use 'resname LIG'.")
+            if kind == ["resname"] and strategy == "openff":
+                problems.add(
+                    f"alchemical_groups.{name}.selection", "'resname' reads a topology file, which openff does not have. Use 'ligand'."
+                )
+            for count, modification in group.windows().items():
+                windows.setdefault(count, f"{name} {modification}")
+        if groups and not windows:
+            problems.add("alchemical_groups", "give lambdas to at least one modification, for example LJSoftCore: {lambdas: [1.0, 0.0]}.")
+        if len(windows) > 1:
+            detail = ", ".join(f"{where}: {count}" for count, where in windows.items())
+            problems.add("alchemical_groups", f"the lambdas have different numbers of windows ({detail}).")
+        n_windows = next(iter(windows)) if len(windows) == 1 else None
+
+        # The slow forces of MTS are modifications of the groups
+        if dynamics.mts is not None:
+            known = _known_modifications()
+            used = sorted({modification for group in groups.values() for modification in group.modifications})
+            for name in dynamics.mts.slow:
+                if name not in known:
+                    hint = _unknown_name(name, known, "modification").split(". ", 1)[1] if name else ""
+                    problems.add("dynamics.mts.slow", f"unknown modification '{name}'." + (f" {hint}" if hint.startswith("Did") else ""))
+                elif name != "MLPotential" and name not in used:
+                    problems.add("dynamics.mts.slow", f"no alchemical group has the modification '{name}'. Use one of {used}.")
+
+        # The production method and the windows it runs
+        method, selected = self.sampling.production.method, self.execution.windows
+        if method == "replica-exchange" and selected != "all":
+            problems.add("execution.windows", "replica exchange runs all windows together. Use 'all'.")
+        if method == "switching":
+            if dynamics.shared_context is not True:
+                problems.add("dynamics.shared_context", "the switching method needs true: a switch changes the parameters of one Context.")
+            if selected != "all":
+                problems.add("execution.windows", "the switching method runs all windows in one job. Use 'all'.")
+            if n_windows is not None and n_windows < 2:
+                problems.add("alchemical_groups", "the switching method needs at least two windows (two lambda values): the two end states.")
+        if isinstance(selected, list) and n_windows is not None and any(w < 0 or w >= n_windows for w in selected):
+            problems.add("execution.windows", f"the schedule has windows 0 to {n_windows - 1}.")
+        problems.raise_any()
+        return self
 
 
 def json_schema() -> Dict[str, Any]:

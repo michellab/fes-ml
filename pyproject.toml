@@ -52,7 +52,7 @@ emle = ["emle-engine", "openmm-torch", "torch"]
 viz = ["matplotlib"]
 analysis = ["pymbar"]
 protocol = ["pyyaml", "pydantic>=2"]
-tests = ["pytest", "pytest-cov"]
+tests = ["pytest", "pytest-cov", "parmed"]
 dev = ["pytest", "pytest-cov", "ruff", "mypy", "pre-commit"]
 docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 
@@ -74,6 +74,8 @@ BoreschRestraint = "fes_ml.alchemical.modifications.boresch_restraint:BoreschRes
 
 [tool.coverage.run]
 source = ['src/fes_ml']
+# Some tests run fes-ml in a subprocess (the shared CUDA context must come before PyTorch's)
+patch = ["subprocess"]
 
 [tool.setuptools.dynamic]
 version = {attr = "fes_ml.__version__"}
@@ -117,11 +119,6 @@ ignore_missing_imports = true
 implicit_optional = true
 files = ["src/fes_ml"]
 plugins = ["pydantic.mypy"]
-
-[[tool.mypy.overrides]]
-# Not yet clean; remove a module from this list once mypy passes on it.
-module = ["fes_ml.alchemical.strategies.openff_strategy"]
-ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

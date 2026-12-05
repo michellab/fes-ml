@@ -67,7 +67,7 @@ def test_defaults_are_filled_in():
     data = protocol.check(OPENFF).data
     assert data["system"]["strategy"] == "openff"
     assert data["dynamics"]["timestep"] == "1 fs"
-    assert data["dynamics"]["nonbonded"] == {"method": "pme", "cutoff": "10 A", "dispersion_correction": None}
+    assert data["dynamics"]["nonbonded"] == {"method": "pme", "cutoff": "10 A", "dispersion_correction": None, "ewald_error_tolerance": None}
     assert data["checkpoint"] == {"every": 10, "restart": True}
     assert data["execution"]["windows"] == "all"
 
@@ -385,7 +385,12 @@ def test_the_models_give_the_defaults_and_a_json_schema(capsys):
 
     model = protocol.ProtocolModel.model_validate(SIRE)
     assert model.checkpoint.every == 10 and model.sampling.switching.directions == "both"
-    assert protocol.SCHEMA["dynamics"]["nonbonded"] == {"method": "pme", "cutoff": "10 A", "dispersion_correction": None}
+    assert protocol.SCHEMA["dynamics"]["nonbonded"] == {
+        "method": "pme",
+        "cutoff": "10 A",
+        "dispersion_correction": None,
+        "ewald_error_tolerance": None,
+    }
 
     schema = protocol.json_schema()
     assert schema["additionalProperties"] is False
@@ -500,3 +505,305 @@ def test_a_preset_gives_the_lambdas_of_a_group():
     assert "with a name of ['decoupling', 'ml-interpolation']" in _problems(data)
     data["alchemical_groups"]["ligand"]["preset"] = {"name": "decoupling", "windows": 3}
     assert "preset: preset 'decoupling'" in _problems(data)
+
+
+def test_hydrogen_mass_and_ewald_tolerance():
+    from fes_ml.alchemical.strategies import openmm_strategy  # noqa: F401  (the strategy of these settings)
+
+    data = _with(SIRE, "dynamics.hydrogen_mass", "3 amu")
+    assert "dynamics.hydrogen_mass: not with the sire strategy" in _problems(data)
+    data["system"]["strategy"] = "openmm"
+    data["dynamics"]["nonbonded"].update({"ewald_error_tolerance": 1e-4, "dispersion_correction": None})
+    kwargs = protocol.check(data).create_kwargs()
+    assert kwargs["hydrogen_mass"] == 3 * unit.amu and kwargs["ewald_error_tolerance"] == 1e-4
+    assert "only the openmm strategy sets it" in _problems(_with(OPENFF, "dynamics.nonbonded.ewald_error_tolerance", 1e-4))
+    assert "expected a number above 0" in _problems(_with(OPENFF, "dynamics.nonbonded.ewald_error_tolerance", -1))
+    assert "Use one of ['Da', 'amu']" in _problems(_with(OPENFF, "dynamics.hydrogen_mass", "3 kg"))
+
+
+def test_openff_takes_the_hydrogen_mass_force_fields_and_no_cutoff():
+    pytest.importorskip("openff.units")
+    data = _with(_with(OPENFF, "dynamics.hydrogen_mass", "3 Da"), "system.force_fields", ["openff-2.2.0.offxml"])
+    data = _with(_with(data, "dynamics.nonbonded.method", "none"), "dynamics.pressure", None)
+    kwargs = protocol.check(data).create_kwargs()
+    assert kwargs["hydrogen_mass"] == 3 * unit.dalton
+    assert kwargs["forcefields"] == ["openff-2.2.0.offxml"]
+    assert kwargs["mdconfig_dict"] == {"periodic": False, "constraints": "h-bonds", "vdw_method": "no-cutoff", "coul_method": "no-cutoff"}
+
+
+# ------------------------------------------------------------------------------------------
+# The rules of each strategy and section
+# ------------------------------------------------------------------------------------------
+
+OPENMM_PDB = _with(_with(SIRE, "system", {"strategy": "openmm", "topology": "system.pdb"}), "dynamics.nonbonded.dispersion_correction", None)
+
+
+def test_openmm_force_fields_are_files_next_to_the_protocol_or_those_of_openmm(tmp_path):
+    from fes_ml.alchemical.strategies import openmm_strategy  # noqa: F401  (the strategy of these settings)
+
+    (tmp_path / "ligand.xml").write_text("<ForceField/>")
+    data = _with(OPENMM_PDB, "system.force_fields", ["amber14-all.xml", "ligand.xml"])
+    kwargs = protocol.check(data, path=str(tmp_path / "protocol.yaml")).create_kwargs()
+    assert kwargs["force_fields"] == ["amber14-all.xml", str(tmp_path / "ligand.xml")]
+    assert kwargs["topology_file"] == str(tmp_path / "system.pdb") and kwargs["coordinates_file"] is None
+
+
+def test_sire_takes_the_platform():
+    kwargs = protocol.check(_with(SIRE, "dynamics.platform", "CUDA")).create_kwargs()
+    assert kwargs["dynamics_kwargs"]["platform"] == "CUDA"
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (
+            _with(_with(OPENMM_PDB, "system.force_fields", ["a.xml"]), "system.ligand", {"smiles": "C"}),
+            "system.ligand: used only by the openff strategy.",
+        ),
+        (_with(SIRE, "system.topology", ...), "system.topology: required by the sire strategy."),
+        (_with(OPENFF, "system.topology", "system.prm7"), "system.topology: used only by the openmm and sire strategies."),
+        (_with(OPENFF, "system.ligand", ...), "system.ligand: required by the openff strategy"),
+        (_with(SIRE, "alchemical_groups", {}), "alchemical_groups: give at least one group"),
+        (_with(SIRE, "dynamics.nonbonded.method", "none"), "dynamics.pressure: a system without periodic boundaries cannot use a barostat."),
+        (_with(SIRE, "sampling.switching", {"steps": 10}), "sampling.switching.steps: used only by the switching method"),
+        (_with(SIRE, "system.topology", 5), "system.topology: expected text."),
+        (
+            _with(SIRE, "alchemical_groups.ligand.atoms", "0-3, C1"),
+            "alchemical_groups.ligand.atoms: 'C1' is not an atom index or a range such as '0-11'.",
+        ),
+        (
+            _with(SIRE, "alchemical_groups.ligand.atoms", 3.5),
+            "alchemical_groups.ligand.atoms: give a list of atom indices, or text such as '0-11'.",
+        ),
+        (_with(SIRE, "dynamics.shared_context", "yes"), "dynamics.shared_context: expected true or false."),
+        (_with(SIRE, "execution.windows", "first"), "execution.windows: use 'all' or a list of window indices."),
+        (_with(SIRE, "dynamics.platform", "GPU"), "dynamics.platform: use one of ['Reference', 'CPU', 'CUDA', 'OpenCL', 'HIP', 'Metal']."),
+        (_with(OPENFF, "system.ligand.sdf", "benzene.sdf"), "system.ligand: give one of smiles or sdf"),
+    ],
+)
+def test_rules_between_sections_are_reported(data, message):
+    assert message in _problems(data)
+
+
+def test_switching_runs_all_windows():
+    data = _with(_with(SIRE, "sampling.production.method", "switching"), "sampling.switching", {"steps": 10})
+    data = _with(_with(data, "dynamics.shared_context", True), "execution.windows", [0])
+    assert "execution.windows: the switching method runs all windows in one job. Use 'all'." in _problems(data)
+    one_window = _with(_with(data, "execution.windows", "all"), "alchemical_groups.ligand.modifications", {"LJSoftCore": {"lambdas": [1.0]}})
+    assert "alchemical_groups: the switching method needs at least two windows" in _problems(one_window)
+
+
+def test_keys_that_are_not_supported_yet_are_named(monkeypatch):
+    monkeypatch.setitem(protocol.schema._NOT_YET, "dynamics.barostat", "barostat settings")
+    problems = _problems(_with(SIRE, "dynamics.barostat", {"frequency": 25}))
+    assert "dynamics.barostat: barostat settings are not supported yet." in problems
+    assert "unknown key" not in problems
+
+
+def test_other_validation_errors_keep_the_message_of_pydantic():
+    problems = protocol.schema._validation_problems(_with(SIRE, "schema_version", "two"))
+    assert problems == ["schema_version: Input should be a valid integer, unable to parse string as an integer."]
+
+
+def test_the_known_keys_of_a_section():
+    assert protocol.schema._known_keys(("dynamics", "nonbonded")) == ["method", "cutoff", "dispersion_correction", "ewald_error_tolerance"]
+    assert "atoms" in protocol.schema._known_keys(("alchemical_groups", "ligand"))
+    assert protocol.schema._known_keys(("dynamics", "temperature")) == []  # a value, not a section
+    assert protocol.schema._known_keys(("dynamics", "temperature", "x")) == []
+
+
+def test_the_type_of_a_field_without_its_metadata():
+    from typing import Annotated, Optional
+
+    assert protocol.schema._unwrap(Annotated[Optional[int], "metadata"]) is int
+    assert protocol.schema._unwrap(Optional[Annotated[str, "metadata"]]) is str
+
+
+def test_a_group_may_say_that_it_has_no_preset():
+    data = _with(SIRE, "alchemical_groups.ligand.preset", None)
+    assert protocol.check(data).lambda_schedule == protocol.check(SIRE).lambda_schedule
+
+
+def test_a_file_that_is_not_yaml_is_refused(tmp_path):
+    path = tmp_path / "broken.yaml"
+    path.write_text("dynamics: {temperature: 300 K\n")
+    with pytest.raises(protocol.ProtocolError, match="broken.yaml: not valid YAML"):
+        protocol.load(str(path))
+
+
+def test_a_selection_that_matches_nothing_is_reported_with_its_group():
+    topology = os.path.join(os.path.dirname(__file__), "..", "..", "test_data", "benzene_gaff2_water.prm7")
+    data = _with(_selecting(SIRE, "resname XYZ"), "system.topology", os.path.abspath(topology))
+    proto = protocol.check(data)
+    with pytest.raises(protocol.ProtocolError, match="alchemical_groups.ligand.selection: no residue of .* is named XYZ."):
+        proto.group_atoms("ligand")
+
+
+def test_mts_of_ml_potentials_covers_the_forces_of_the_model(reference_platform):
+    import openmm as mm
+
+    proto = protocol.check(_with(SIRE, "dynamics.mts", {"slow": ["MLPotential"]}))
+    assert proto.data["dynamics"]["mts"] == {"slow": ["MLPotential"], "inner_steps": 2}  # the default of the guide
+    system = mm.System()
+    for _ in range(2):
+        system.addParticle(12.0)
+    for name in ("TorchForce", "HarmonicBondForce"):
+        force = mm.CustomBondForce("0")
+        force.addBond(0, 1, [])
+        force.setName(name)
+        system.addForce(force)
+    proto.set_force_groups([toy_alchemical_state(system, reference_platform, pair_positions(0.2))])
+    assert {f.getName(): f.getForceGroup() for f in system.getForces()} == {"TorchForce": 0, "HarmonicBondForce": 1}
+
+
+def test_describe_a_protocol_with_legs():
+    proto = protocol.check(_with(SIRE, "legs", {"vacuum": {"dynamics": {"pressure": None}}, "water": None}))
+    rows = protocol.describe(proto)
+    assert rows[:2] == [("name", "benzene"), ("legs", "vacuum minus water")]
+    assert ("vacuum: windows", "3") in rows and ("water: group ligand", "12 atoms: LJSoftCore, ChargeScaling") in rows
+    assert not any(key.endswith(": name") for key, _ in rows)
+
+
+# ------------------------------------------------------------------------------------------
+# Selections
+# ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("selection", "system", "message"),
+    [
+        ("ligand", {"strategy": "sire"}, "'ligand' selects the ligand of the openff strategy."),
+        ("resname LIG", {"strategy": "openff"}, "'resname' reads a topology file, which openff does not have."),
+        ("name C1", {"strategy": "sire"}, "'name C1' is not a selection. Use 'ligand' or 'resname' and residue names."),
+        ("ligand", {"strategy": "openff", "ligand": None}, "'ligand' needs system.ligand."),
+    ],
+)
+def test_selections_that_do_not_fit_the_strategy(selection, system, message):
+    from fes_ml.protocol.selection import SelectionError, select_atoms
+
+    with pytest.raises(SelectionError, match=message):
+        select_atoms(selection, system, str)
+
+
+def test_ligand_from_an_sdf_file(tmp_path):
+    toolkit = pytest.importorskip("openff.toolkit")
+    from fes_ml.protocol.selection import select_atoms
+
+    molecule = toolkit.Molecule.from_smiles("CCO")
+    molecule.generate_conformers(n_conformers=1)
+    molecule.to_file(str(tmp_path / "ethanol.sdf"), "SDF")
+    system = {"strategy": "openff", "ligand": {"sdf": "ethanol.sdf"}}
+    assert select_atoms("ligand", system, lambda path: str(tmp_path / path)) == list(range(9))  # C2H6O
+
+
+def test_resname_with_the_openmm_strategy(tmp_path):
+    from fes_ml.protocol.selection import SelectionError, select_atoms
+
+    topology = os.path.join(os.path.dirname(__file__), "..", "..", "test_data", "benzene_gaff2_water.prm7")
+    system = {"strategy": "openmm", "topology": topology, "options": {}}
+    assert select_atoms("resname LIG", system, str) == list(range(12))
+    with pytest.raises(SelectionError, match="no residue of .* is named XYZ."):
+        select_atoms("resname XYZ", system, str)
+    with pytest.raises(SelectionError, match="does not exist"):
+        select_atoms("resname LIG", {**system, "topology": str(tmp_path / "missing.prm7")}, str)
+
+
+# ------------------------------------------------------------------------------------------
+# Running: equilibration, trajectories, legs, and the command
+# ------------------------------------------------------------------------------------------
+
+
+def _dcd_frames(path):
+    """The number of frames in the header of a DCD file (the int after the 'CORD' record)."""
+    import struct
+
+    with open(path, "rb") as handle:
+        header = handle.read(12)
+    assert header[4:8] == b"CORD"
+    return struct.unpack("<i", header[8:12])[0]
+
+
+def _changed(proto, *changes):
+    data = proto.data
+    for path, value in changes:
+        data = _with(data, path, value)
+    return protocol.check(data, proto.path)
+
+
+def test_run_equilibrates_and_writes_trajectories(toy_run):
+    proto, steps, _ = toy_run
+    proto = _changed(proto, ("sampling.equilibration.steps", 5), ("output.trajectory_every", 3))
+    protocol.run(proto, analyse=False)
+    assert steps == {0: 17, 1: 17, 2: 17}  # 5 steps of equilibration and 4 iterations of 3 steps
+    for window in range(3):
+        assert _dcd_frames(os.path.join(proto.window_dir(window), "trajectory.dcd")) == 4
+
+
+def test_replica_exchange_equilibrates_and_writes_trajectories(toy_run):
+    proto, steps, _ = toy_run
+    proto = _changed(
+        proto, ("sampling.production.method", "replica-exchange"), ("sampling.equilibration.steps", 5), ("output.trajectory_every", 3)
+    )
+    protocol.run(proto, analyse=False)
+    assert steps == {0: 17, 1: 17, 2: 17}
+    for window in range(3):
+        assert _dcd_frames(os.path.join(proto.window_dir(window), "trajectory.dcd")) == 4
+
+
+def test_windows_outside_the_schedule_are_refused(toy_run):
+    proto, steps, _ = toy_run
+    with pytest.raises(protocol.ProtocolError, match=r"Windows \[3\] are not in the schedule \(0 to 2\)."):
+        protocol.run(proto, windows=[0, 3])
+    assert steps == {0: 0, 1: 0, 2: 0}
+
+
+def test_legs_run_without_analysis_and_are_analysed_later(toy_run):
+    pytest.importorskip("pymbar")
+    proto, _, _ = toy_run
+    legs = _changed(proto, ("legs", {"first": None, "second": {"sampling": {"production": {"iterations": 3}}}}))
+    assert protocol.run(legs, analyse=False) is None
+    assert not os.path.exists(os.path.join(legs.output_dir, "result.json"))
+
+    result = protocol.analyse_protocol(legs)
+    first, second = (json.load(open(os.path.join(leg.output_dir, "result.json"))) for leg in legs.legs.values())
+    assert result.free_energy_kj_mol == pytest.approx(first["leg_free_energy_kj_mol"] - second["leg_free_energy_kj_mol"])
+    with open(os.path.join(legs.output_dir, "result.json")) as handle:
+        assert json.load(handle)["free_energy_kj_mol"] == pytest.approx(result.free_energy_kj_mol)
+
+
+def test_command_runs_and_analyses_a_protocol(toy_run, capsys):
+    pytest.importorskip("pymbar")
+    proto, _, _ = toy_run
+    assert cli.main(["run", proto.path]) == 0
+    printed = capsys.readouterr().out
+    assert "f(last state) - f(first state)" in printed
+    with open(os.path.join(proto.output_dir, "result.json")) as handle:
+        expected = json.load(handle)["free_energy_kj_mol"]
+
+    assert cli.main(["analyse", proto.path]) == 0
+    assert f"= {expected:.3f} +-" in capsys.readouterr().out
+    # Window files, and the options of fes-ml-analyse after them
+    assert cli.main(["analyse", *proto.window_files(), "--discard", "1", "--json", os.path.join(proto.output_dir, "files.json")]) == 0
+    with open(os.path.join(proto.output_dir, "files.json")) as handle:
+        assert json.load(handle)["n_samples"] == [3, 3, 3]
+
+
+def test_command_refuses_unknown_options(capsys):
+    with pytest.raises(SystemExit) as error:
+        cli.main(["validate", "protocol.yaml", "--bogus"])
+    assert error.value.code == 2
+    assert "unrecognised arguments: --bogus" in capsys.readouterr().err
+
+
+def test_the_command_module_runs_as_a_script(monkeypatch, capsys):
+    import runpy
+    import sys
+    import warnings
+
+    monkeypatch.setattr(sys, "argv", ["fes-ml", "schema"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # the module is already imported
+        with pytest.raises(SystemExit) as error:
+            runpy.run_module("fes_ml.cli.main", run_name="__main__")
+    assert error.value.code == 0
+    assert json.loads(capsys.readouterr().out)["title"] == "fes-ml protocol"

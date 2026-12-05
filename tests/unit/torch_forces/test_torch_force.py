@@ -74,8 +74,22 @@ def test_python_force_takes_modules_that_torchscript_rejects():
 
 
 def test_torchscript_does_not_fall_back():
-    with pytest.raises(Exception):
+    with pytest.raises(RuntimeError, match="(?s)TorchScript cannot compile the ML force.*PythonTorchForce"):
         make_torch_force(NotScriptable(), True, [("k", 2.0)], "torchscript")
+
+
+def test_torchscript_hides_the_deprecation_warning_and_says_why_once(monkeypatch, caplog):
+    import warnings
+
+    import fes_ml._torch.force as force_module
+
+    monkeypatch.setattr(force_module, "has_python_torch_force", lambda: False)  # as with openmm-torch 1.5.1
+    monkeypatch.setattr(force_module, "_told_about_torchscript", False)
+    with caplog.at_level("INFO", logger="fes_ml._torch.force"), warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        for _ in range(2):
+            assert isinstance(make_torch_force(Harmonic(), True, [("k", 2.0)], "auto"), openmmtorch.TorchForce)
+    assert sum("which PyTorch deprecates" in record.message for record in caplog.records) == 1
 
 
 @needs_python_force

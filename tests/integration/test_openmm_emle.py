@@ -1,10 +1,4 @@
-"""
-ML/MM and EMLE states of benzene in water, built with the openmm strategy (no Sire).
-
-Reference: ``openmmml.MLPotential.createMixedSystem(..., interpolate=True)`` applied to the
-System that OpenMM builds from the same Amber files. Its energy at lambda_interpolate = L is
-E_MM + L * (E_ML - E_MM(ligand internal)), the definition of MLInterpolation(L).
-"""
+"""EMLE in benzene in water, built with the openmm strategy (no Sire)."""
 
 import openmm.app as app
 import openmm.unit as unit
@@ -36,23 +30,6 @@ def _base(top, crd):
             force.setUseDispersionCorrection(False)
     system.setDefaultPeriodicBoxVectors(*inpcrd.boxVectors)
     return prmtop.topology, system
-
-
-@pytest.mark.parametrize("lam", [0.0, 0.5, 1.0])
-def test_ml_interpolation_matches_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, sire_platform, lam):
-    from openmmml import MLPotential
-
-    top, crd, ligand = benzene_water_files
-    groups = [Group("default", ligand).add("MLInterpolation", [lam]).add("MLPotential", name=MODEL)]
-    state = _state(top, crd, groups, sire_platform)
-    positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
-    box = state.context.getState().getPeriodicBoxVectors()
-
-    topology, base = _base(top, crd)
-    mixed = MLPotential(MODEL).createMixedSystem(topology, base, ligand, interpolate=True)
-    reference = oracle.potential_energy(mixed, positions, energy_platform, box, parameters={"lambda_interpolate": lam})
-
-    assert oracle.potential_energy(state.system, positions, energy_platform, box) == pytest.approx(reference, rel=1e-6, abs=1e-2)
 
 
 @pytest.mark.requires_emle

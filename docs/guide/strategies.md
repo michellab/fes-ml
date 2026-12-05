@@ -106,7 +106,8 @@ These are the options, with their defaults:
 | `platform` | fastest | The name of an OpenMM platform, for example `"CUDA"`. |
 
 A plain number is in the units of OpenMM: K, bar, ps, nm, amu. In a protocol file,
-`ewald_error_tolerance`, `hydrogen_mass`, `parameter_files` and `include_dir` go in
+`ewald_error_tolerance` is `dynamics.nonbonded.ewald_error_tolerance`, `hydrogen_mass` is
+`dynamics.hydrogen_mass` (such as `3 amu`), and `parameter_files` and `include_dir` go in
 `system.options`.
 
 The dispersion correction is on by default. The protocol default of the sire strategy has it

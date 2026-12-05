@@ -138,6 +138,32 @@ def read_files(
     )
 
 
+def openmm_platform(name: str) -> _mm.Platform:
+    """
+    Return the OpenMM platform of a name, in any case ("cuda" is CUDA).
+
+    Parameters
+    ----------
+    name : str
+        The name of the platform.
+
+    Returns
+    -------
+    openmm.Platform
+        The platform.
+
+    Raises
+    ------
+    ValueError
+        If this OpenMM has no platform of that name.
+    """
+    names = [_mm.Platform.getPlatform(i).getName() for i in range(_mm.Platform.getNumPlatforms())]
+    for known in names:
+        if known.lower() == str(name).lower():
+            return _mm.Platform.getPlatformByName(known)
+    raise ValueError(f"OpenMM has no platform {name!r} here. It has {', '.join(names)}.")
+
+
 def read_topology(topology_file: str, include_dir: Optional[str] = None) -> _app.Topology:
     """
     Read only the topology (atoms and residues) of a file that :func:`read_files` reads.
@@ -315,7 +341,7 @@ class OpenMMCreationStrategy(AlchemicalStateCreationStrategy):
             alchemical_atoms=alchemical_atoms,
             work_dir=work_dir,
             created_work_dir=created_work_dir,
-            platform=None if platform is None else _mm.Platform.getPlatformByName(platform),
+            platform=None if platform is None else openmm_platform(platform),
             set_velocities=True,
             velocities_temperature=temperature.value_in_unit(_unit.kelvin),
         )
