@@ -1,9 +1,9 @@
 """Module for the BaseModification abstract class and its factory."""
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -57,6 +57,8 @@ class GroupModification:
     name: ModificationName
     lambda_value: Optional[float]
     alchemical_atoms: Tuple[int, ...]
+    options: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False)
+    """The keyword arguments the modification is applied with (``modifications_kwargs``)."""
 
 
 @dataclass(frozen=True)
@@ -117,32 +119,14 @@ class BaseModification(ABC):
 
     NAME: str = NotImplemented
     phase: Phase = Phase.PARAMETERS
-    requires_lambda: bool = False  # True if apply() needs a lambda value (B17)
-    # Keyword arguments of apply() that the creation strategy provides when it can (R1), for example
+    requires_lambda: bool = False  # True if apply() needs a lambda value
+    # Keyword arguments of apply() that the creation strategy provides when it can, for example
     # "topology" or "mols". The names each strategy provides are its BaseSystem.inputs providers.
     inputs: Tuple[str, ...] = ()
 
-    LAMBDA_PARAMETER: Optional[str] = None  # base name of the global parameter holding lambda (R3)
+    LAMBDA_PARAMETER: Optional[str] = None  # base name of the global parameter holding lambda
     # Modification (in the same group) whose lambda this one uses when it has none of its own
     LAMBDA_FROM: Optional[str] = None
-    # Base name of a lambda held outside OpenMM (e.g. in a Python calculator) that a callback can change
-    LAMBDA_LEVER: Optional[str] = None
-
-    @classmethod
-    def lambda_lever_for(cls, group: str) -> Optional[str]:
-        """Name of the external lambda lever of ``group``, or None."""
-        if cls.LAMBDA_LEVER is None:
-            return None
-        return cls.LAMBDA_LEVER if group in ("", "default") else f"{cls.LAMBDA_LEVER}_{group}"
-
-    @property
-    def lambda_levers(self) -> Dict[str, Callable[[float], None]]:
-        """
-        Callbacks that change a lambda held outside OpenMM, by name, set by ``apply`` (R3).
-
-        A shared Context calls them together with ``Context.setParameter`` for the same name.
-        """
-        return getattr(self, "_lambda_levers", {})
 
     @classmethod
     def lambda_parameter_for(cls, group: str) -> Optional[str]:
@@ -154,7 +138,7 @@ class BaseModification(ABC):
     @property
     def lambda_parameter(self) -> Optional[str]:
         """
-        Global parameter that holds this modification's lambda in the modified System, or None (R3).
+        Global parameter that holds this modification's lambda in the modified System, or None.
 
         With a parameter, another lambda value only needs ``Context.setParameter``; without one,
         the lambda is built into the System.
@@ -194,7 +178,7 @@ class BaseModification(ABC):
         super().__init_subclass__(**kwargs)
         if cls.NAME is NotImplemented:
             raise NotImplementedError(f"Modification {cls.__name__} must override 'NAME' class-level attribute.")
-        # Store dependency lists as tuples, so that no list is shared between classes (B26)
+        # Store dependency lists as tuples, so that no list is shared between classes
         for attribute in ("pre_dependencies", "post_dependencies", "excludes", "skip_dependencies"):
             setattr(cls, attribute, tuple(getattr(cls, attribute) or ()))
 
@@ -266,33 +250,6 @@ class BaseModification(ABC):
             List of forces whose names end with the specified alchemical group.
         """
         return [force for force in system.getForces() if force.getName().endswith(f":{group}")]
-
-    @staticmethod
-    def find_force_by_name(system: _mm.System, force_name: str) -> _mm.Force:
-        """
-        Find a force in the system by its full name.
-
-        Parameters
-        ----------
-        system : openmm.System
-            The OpenMM system to search.
-        force_name : str
-            The name of the force to find.
-
-        Returns
-        -------
-        openmm.Force
-            The force with the specified name.
-
-        Raises
-        ------
-        ValueError
-            If no force with the specified name is found.
-        """
-        for force in system.getForces():
-            if force.getName() == force_name:
-                return force
-        raise ValueError(f"Force with name '{force_name}' not found in system.")
 
     @property
     def alchemical_group(self) -> str:

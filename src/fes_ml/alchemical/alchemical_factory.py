@@ -4,7 +4,6 @@ import importlib
 import logging
 from typing import Dict, Union
 
-from .._optional import require
 from .alchemical_state import AlchemicalState
 from .strategies.base_strategy import AlchemicalStateCreationStrategy
 
@@ -62,9 +61,10 @@ class AlchemicalStateFactory:
             try:
                 module = importlib.import_module(module_name)
             except ImportError as error:
-                missing = (error.name or "").split(".")[0] or str(error)
-                require(f"The '{name}' strategy", missing)  # raises with an installation hint
-                raise
+                raise ImportError(
+                    f"The '{name}' strategy needs '{(error.name or str(error)).split('.')[0]}', which could not be imported "
+                    f"({error}). Install it with conda (environment.yaml), or `pip install fes-ml[{name}]`."
+                ) from error
             strategy = self.strategies[name] = getattr(module, class_name)()
         return strategy
 

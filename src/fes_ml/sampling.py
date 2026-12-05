@@ -1,6 +1,7 @@
-"""Energy evaluation shared by the samplers, and λ windows that share one OpenMM Context (R3, R4)."""
+"""Energy evaluation shared by the samplers, and λ windows that share one OpenMM Context."""
 
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import openmm as _mm
 import openmm.unit as _unit
@@ -10,27 +11,25 @@ from .alchemical import AlchemicalState
 
 class SharedContext:
     """
-    One OpenMM Context that serves several λ windows (R3).
+    One OpenMM Context that serves several λ windows.
 
     Each window is a set of global-parameter values. Switching window with :meth:`activate` saves the
     coordinates and velocities of the window that was active and restores those of the new one, so
     each window keeps its own trajectory, as it would with its own Context.
     """
 
-    def __init__(self, context: _mm.Context, levers: Optional[Dict[str, List[Callable[[float], None]]]] = None) -> None:
+    def __init__(self, context: _mm.Context) -> None:
         self.context = context
-        self.levers = levers or {}
         self.active: Optional[AlchemicalState] = None
         self._saved: Dict[int, _mm.State] = {}
         self._known = set(context.getParameters().keys())
+        self.reuse: Optional[_LinearGroups] = _linear_groups(context.getSystem())
 
     def set_parameters(self, parameters: Dict[str, float]) -> None:
-        """Set global parameters, and call the levers of lambdas held outside OpenMM, without touching coordinates."""
+        """Set global parameters without touching coordinates."""
         for name, value in parameters.items():
             if name in self._known:
                 self.context.setParameter(name, value)
-            for lever in self.levers.get(name, ()):
-                lever(value)
 
     def activate(self, state: AlchemicalState) -> None:
         """Make ``state`` the window the Context simulates."""
@@ -43,6 +42,105 @@ class SharedContext:
         if saved is not None:
             self.context.setState(saved)  # also restores the box and the parameters
         self.active = state
+
+
+@dataclass(frozen=True)
+class _LinearGroups:
+    """Force groups whose energy is c0 + sum_p lambda_p * c_p in the global parameters ``parameters``."""
+
+    groups: Set[int]
+    others: Set[int]
+    parameters: Tuple[str, ...]
+
+
+def _torch_force_parameters(force: _mm.Force) -> Optional[List[str]]:
+    """The global parameters of a torch force, or None if ``force`` is not one."""
+    try:
+        import openmmtorch
+    except ImportError:
+        openmmtorch = None
+    # A System gives plugin forces as plain Force objects: openmm-torch casts them back
+    if openmmtorch is not None and openmmtorch.TorchForce.isinstance(force):
+        force = openmmtorch.TorchForce.cast(force)
+        return [force.getGlobalParameterName(i) for i in range(force.getNumGlobalParameters())]
+    python_torch_force: Any = getattr(openmmtorch, "PythonTorchForce", None)
+    if python_torch_force is not None and python_torch_force.isinstance(force):
+        return list(python_torch_force.cast(force).getGlobalParameters().keys())
+    python_force: Any = getattr(_mm, "PythonForce", None)
+    if python_force is not None and isinstance(force, python_force):
+        return list(force.getGlobalParameters().keys()) if hasattr(force, "getGlobalParameters") else []
+    return None
+
+
+def _is_linear(force: _mm.Force, parameters: List[str]) -> bool:
+    """
+    Whether the energy of a torch force is linear in its global parameters, with no constant term.
+
+    fes-ml builds its torch forces so: EMLEPotential (lambda * E_EMLE, or lambda_interpolate * E_vac
+    + lambda_emle * E_EMLE) and the ML potentials it scales by the MLInterpolation lambda. A force
+    with no global parameters is constant across windows.
+    """
+    if not parameters:
+        return True
+    name = force.getName()
+    if name.split(":")[0] == "EMLEPotential":
+        return True
+    return name.split(":")[0] == "TorchForce" and all(parameter.startswith("lambda_interpolate") for parameter in parameters)
+
+
+def _linear_groups(system: _mm.System) -> Optional[_LinearGroups]:
+    """The force groups of the torch forces, if they hold no other force and all are linear."""
+    groups: Set[int] = set()
+    others: Set[int] = set()
+    parameters: List[str] = []
+    for force in system.getForces():
+        force_parameters = _torch_force_parameters(force)
+        if force_parameters is None:
+            others.add(force.getForceGroup())
+            continue
+        if not _is_linear(force, force_parameters):
+            return None
+        groups.add(force.getForceGroup())
+        parameters += [name for name in force_parameters if name not in parameters]
+    if not groups or groups & others:
+        return None
+    return _LinearGroups(groups, others, tuple(parameters))
+
+
+def _reused_energies(shared: "SharedContext", states: Sequence[AlchemicalState]) -> List[_unit.Quantity]:
+    """
+    The energies of ``states`` (which share ``shared``) at the current positions, running the torch
+    forces only once per global parameter (and once at zero), not once per window.
+    """
+    plan = shared.reuse
+    assert plan is not None
+    context = shared.context
+    current = context.getParameters()
+    saved = {name: current[name] for name in plan.parameters}
+
+    def torch_energy() -> _unit.Quantity:
+        return context.getState(getEnergy=True, groups=plan.groups).getPotentialEnergy()
+
+    for name in plan.parameters:
+        context.setParameter(name, 0.0)
+    constant = torch_energy()
+    slopes = {}
+    for name in plan.parameters:
+        context.setParameter(name, 1.0)
+        slopes[name] = torch_energy() - constant
+        context.setParameter(name, 0.0)
+    for name, value in saved.items():
+        context.setParameter(name, value)
+
+    energies = []
+    for state in states:
+        shared.set_parameters(state.parameters or {})
+        values = context.getParameters()
+        energy = constant + sum((values[name] * slopes[name] for name in plan.parameters), 0.0 * constant)
+        if plan.others:
+            energy += context.getState(getEnergy=True, groups=plan.others).getPotentialEnergy()
+        energies.append(energy)
+    return energies
 
 
 def thermal_energy(state: AlchemicalState) -> _unit.Quantity:
@@ -59,9 +157,11 @@ def reduced_potentials(states: Sequence[AlchemicalState], positions: Any, box_ve
     Reduced potential energy u = U / kT of one configuration in every state.
 
     States that share a Context get the configuration once and are evaluated by changing the global
-    parameters; the parameters of the window that Context simulates are restored afterwards.
+    parameters; the parameters of the window that Context simulates are restored afterwards. For
+    them, the torch forces (ML potentials, EMLE), whose energy is linear in their lambda parameters,
+    run once per parameter rather than once per window, when they have force groups of their own.
     """
-    energies = []
+    energies: List[Optional[float]] = [None] * len(states)
     configured: List[_mm.Context] = []
     shared: List[SharedContext] = []
     for state in states:
@@ -70,12 +170,21 @@ def reduced_potentials(states: Sequence[AlchemicalState], positions: Any, box_ve
             context.setPositions(positions)
             context.setPeriodicBoxVectors(*box_vectors)
             configured.append(context)
-        if state.shared is not None:
-            state.shared.set_parameters(state.parameters or {})
-            if not any(state.shared is s for s in shared):
-                shared.append(state.shared)
-        energies.append(context.getState(getEnergy=True).getPotentialEnergy() / kT)
+        if state.shared is not None and not any(state.shared is s for s in shared):
+            shared.append(state.shared)
+
+    for group in shared:
+        members = [index for index, state in enumerate(states) if state.shared is group]
+        plan = group.reuse
+        if plan is not None and len(members) > len(plan.parameters) + 1:
+            for index, energy in zip(members, _reused_energies(group, [states[i] for i in members])):
+                energies[index] = energy / kT
+    for index, state in enumerate(states):
+        if energies[index] is None:
+            if state.shared is not None:
+                state.shared.set_parameters(state.parameters or {})
+            energies[index] = state.context.getState(getEnergy=True).getPotentialEnergy() / kT
     for group in shared:
         if group.active is not None:
             group.set_parameters(group.active.parameters or {})
-    return energies
+    return [float(energy) for energy in energies if energy is not None]

@@ -245,7 +245,7 @@ def test_softcore_skips_excluded_ligand_environment_pairs(reference_platform):
 
 
 def test_per_group_alchemical_atoms(reference_platform):
-    """B34: the README's per-group ``alchemical_atoms`` must be used for the group and its dependencies."""
+    """The README's per-group ``alchemical_atoms`` must be used for the group and its dependencies."""
     base = _toy_system(periodic=False)
     kwargs = {"LJSoftCore:lig": {"alchemical_atoms": LIGAND}, "ChargeScaling:lig": {"alchemical_atoms": LIGAND}}
     alchemist = Alchemist()
@@ -321,7 +321,7 @@ def test_two_groups_run_on_cpu_platform():
 
 
 # --------------------------------------------------------------------------- #
-# Lambda as global parameters (R3): one System, other lambdas by setParameter
+# Lambda as global parameters: one System, other lambdas by setParameter
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("built_at", [(1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0), (0.5, 0.7, 0.3, 0.4)])
 @pytest.mark.parametrize(("periodic", "switching", "dispersion"), [(False, False, False), (True, False, False), (True, True, True)])
@@ -357,7 +357,7 @@ def test_charge_scaling_uses_a_parameter_by_default(reference_platform):
 
 
 def test_charge_scaling_can_build_lambda_in(reference_platform):
-    """With use_global_parameter=False the charges are scaled in place (as before R3) and there is no parameter."""
+    """With use_global_parameter=False the charges are scaled in place (the old way) and there is no parameter."""
     system = _apply(_toy_system(periodic=False), _schedule(0.3, None), {"ChargeScaling": {"use_global_parameter": False}})
     force = next(f for f in system.getForces() if isinstance(f, mm.NonbondedForce))
     assert force.getNumParticleParameterOffsets() == 0 and force.getNumGlobalParameters() == 0

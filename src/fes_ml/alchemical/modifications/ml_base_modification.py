@@ -49,6 +49,7 @@ class MLBaseModification:
         lambda_paramter_name: str = "lambda_interpolate",
         *args,
         ml_force_names: Sequence[str] = ML_FORCE_NAMES,
+        require_ml: bool = True,
         **kwargs,
     ) -> Tuple[_mm.CustomCVForce, List[str], List[str], List[_mm.Force], List[_mm.Force]]:
         """
@@ -66,6 +67,8 @@ class MLBaseModification:
             The name of the lambda parameter.
         ml_force_names : sequence of str
             Names of the ML forces to put in the CV (those of one alchemical group).
+        require_ml : bool
+            Raise an error if there are no ML forces.
 
         Returns
         -------
@@ -88,7 +91,7 @@ class MLBaseModification:
         for force_id, force in enumerate(system.getForces()):
             if force.getName() in ml_force_names:
                 ml_forces.append((force_id, force))
-        if not ml_forces:
+        if not ml_forces and require_ml:
             raise ValueError(f"No ML forces named {list(ml_force_names)} found; is the matching MLPotential applied?")
 
         ml_vars = []

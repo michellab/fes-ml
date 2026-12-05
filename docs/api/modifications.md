@@ -18,6 +18,4 @@
 
 ::: fes_ml.alchemical.modifications.custom_lj.CustomLJModification
 
-::: fes_ml.alchemical.modifications.charge_transfer.ChargeTransferModification
-
 ::: fes_ml.alchemical.modifications.intramolecular

@@ -6,54 +6,9 @@ from typing import List
 import openmm as _mm
 import openmm.unit as _unit
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import BaseModification, Phase
 
 logger = logging.getLogger(__name__)
-
-
-class IntraMolecularNonBondedExceptionsModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularNonBondedModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularNonBondedModification.
-
-        Returns
-        -------
-        IntraMolecularNonBondedExceptionsModification
-            The modification to be applied.
-        """
-        return IntraMolecularNonBondedExceptionsModification(*args, **kwargs)
-
-
-class IntraMolecularNonBondedForcesModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularNonBondedForcesModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularNonBondedForcesModification.
-
-        Returns
-        -------
-        IntraMolecularNonBondedForcesModification
-            The modification to be applied.
-        """
-        return IntraMolecularNonBondedForcesModification(*args, **kwargs)
-
-
-class IntraMolecularBondedRemovalModificationFactory(BaseModificationFactory):
-    """Factory for creating IntraMolecularBondedRemovalModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of IntraMolecularBondedRemovalModification.
-
-        Returns
-        -------
-        IntraMolecularBondedRemovalModification
-            The modification to be applied.
-        """
-        return IntraMolecularBondedRemovalModification(*args, **kwargs)
 
 
 class IntraMolecularNonBondedExceptionsModification(BaseModification):
@@ -370,9 +325,13 @@ class IntraMolecularBondedRemovalModification(BaseModification):
         mm.System
             A new System with the specified interactions removed.
         """
-        # Remove bonded interactions between atoms in the set
-        for id, force in enumerate(system.getForces()):
-            IntraMolecularBondedRemovalModification._remove_bonded_interactions(force, alchemical_atoms, remove_in_set)
+        from ._scaled_terms import is_scaled_copy
+
+        # Remove bonded interactions between atoms in the set, but not from the copies that
+        # MLInterpolation scales by (1 - lambda): they are the MM terms it keeps
+        for force in system.getForces():
+            if not is_scaled_copy(force):
+                IntraMolecularBondedRemovalModification._remove_bonded_interactions(force, alchemical_atoms, remove_in_set)
 
         if remove_constraints:
             for i in range(system.getNumConstraints(), 0, -1):

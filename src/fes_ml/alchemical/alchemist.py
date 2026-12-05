@@ -89,51 +89,6 @@ class Alchemist:
         """The graph of alchemical modifications (nodes are ``Name:group`` strings)."""
         return self._graph
 
-    def add_modification(self, name: str, factory: BaseModificationFactory):
-        """
-        Add a modification to the Alchemist graph.
-
-        Parameters
-        ----------
-        name : str
-            The name of the modification.
-        factory : BaseModificationFactory
-            The factory to create the modification.
-        """
-        self._modification_factories[name] = _as_factory(factory)
-
-    def plot_graph(self):
-        """Plot the graph of the alchemical modifications."""
-        import matplotlib.pyplot as plt
-
-        plt.figure(figsize=(10, 10))
-        nx.draw(
-            self._graph,
-            pos=nx.circular_layout(self._graph),
-            with_labels=True,
-            node_color="skyblue",
-            node_size=10000,
-            edge_color="gray",
-        )
-        plt.title("Alchemical Graph")
-        plt.savefig("alchemical_graph.png")
-        plt.close()
-
-    def reset_alchemical_graph(self):
-        """Reset the graph of alchemical modifications."""
-        self._graph = nx.DiGraph()
-
-    def remove_modification_from_graph(self, modification: str) -> None:
-        """
-        Remove modification from the graph of alchemical modifications.
-
-        Parameters
-        ----------
-        modification
-            Name of the node to remove
-        """
-        self._graph.remove_node(ModificationName(modification))
-
     def modifications(self) -> List[BaseModification]:
         """The modification instances of the graph, in application order."""
         return [self._graph.nodes[name]["modification"] for name in self.application_order()]
@@ -405,7 +360,7 @@ class Alchemist:
             The modified system.
         """
         if args:
-            # They would fill apply()'s alchemical_atoms and lambda_value slots ("multiple values", B28)
+            # They would fill apply()'s alchemical_atoms and lambda_value slots ("multiple values")
             raise TypeError("apply_modifications takes no extra positional arguments: pass them as keyword arguments.")
         modifications_kwargs = modifications_kwargs or {}
         order = self.application_order()
@@ -424,6 +379,7 @@ class Alchemist:
                     tuple(
                         alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
                     ),
+                    dict(modifications_kwargs.get(name, modifications_kwargs.get(ModificationName(name).base, {}))),
                 )
                 for name in order
             )
@@ -433,7 +389,7 @@ class Alchemist:
             modification = node["modification"]
             lambda_value = node["lambda_value"]
             mod_kwargs = dict(modifications_kwargs.get(name, modifications_kwargs.get(modification.NAME, {})))
-            mod_kwargs.pop("alchemical_atoms", None)  # resolved into the node when the graph was built (B34)
+            mod_kwargs.pop("alchemical_atoms", None)  # resolved into the node when the graph was built
             atoms = alchemical_atoms if node["alchemical_atoms"] is None else node["alchemical_atoms"]
 
             modification.alchemical_context = context

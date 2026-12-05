@@ -48,7 +48,7 @@ content-type = "text/markdown"
 sire = ["sire"]
 openff = ["openff-toolkit", "openff-interchange"]
 ml = ["openmm-ml", "openmm-torch", "torch", "torchani"]
-emle = ["emle-engine", "sire"]
+emle = ["emle-engine", "openmm-torch", "torch"]
 viz = ["matplotlib"]
 analysis = ["pymbar"]
 protocol = ["pyyaml"]
@@ -70,7 +70,6 @@ MLInterpolation = "fes_ml.alchemical.modifications.ml_interpolation:MLInterpolat
 MLCorrection = "fes_ml.alchemical.modifications.ml_correction:MLCorrectionModification"
 EMLEPotential = "fes_ml.alchemical.modifications.emle_potential:EMLEPotentialModification"
 CustomLJ = "fes_ml.alchemical.modifications.custom_lj:CustomLJModification"
-ChargeTransfer = "fes_ml.alchemical.modifications.charge_transfer:ChargeTransferModification"
 
 [tool.coverage.run]
 source = ['src/fes_ml']
@@ -81,6 +80,9 @@ version = {attr = "fes_ml.__version__"}
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["fes_ml*"]
+
+[tool.setuptools.package-data]
+fes_ml = ["**/*.cu"]
 
 [tool.ruff]
 fix = true

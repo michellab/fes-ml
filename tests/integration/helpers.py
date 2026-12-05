@@ -32,13 +32,3 @@ def sire_base_system(top, crd, dynamics_kwargs) -> mm.System:
     dynamics = mols.dynamics(**deepcopy(dynamics_kwargs))
     context = dynamics._d._omm_mols  # Sire's OpenMM context; same object fes-ml starts from
     return mm.XmlSerializer.deserialize(mm.XmlSerializer.serialize(context.getSystem()))
-
-
-def sire_context_energy(top, crd, dynamics_kwargs) -> float:
-    """Total potential energy (kJ/mol) as evaluated in Sire's own OpenMM context (no fes-ml involved)."""
-    import openmm.unit as unit
-    import sire as sr
-
-    mols = sr.load(top, crd, show_warnings=False)
-    context = mols.dynamics(**deepcopy(dynamics_kwargs))._d._omm_mols
-    return context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)

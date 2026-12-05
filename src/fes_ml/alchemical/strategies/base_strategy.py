@@ -28,7 +28,7 @@ InputProvider = Callable[[str, List[int]], Any]
 @dataclass
 class BaseSystem:
     """
-    What a strategy builds before the alchemical modifications: the strategy-specific part (R2).
+    What a strategy builds before the alchemical modifications: the strategy-specific part.
 
     :meth:`AlchemicalStateCreationStrategy._finish_state` runs the shared steps on it.
     """
@@ -40,7 +40,7 @@ class BaseSystem:
     alchemical_atoms: AlchemicalAtoms  # as given to the Alchemist: a list, or {group: atoms}
     work_dir: str
     created_work_dir: bool
-    # Inputs that modifications may declare in ``inputs`` (R1), computed only when a planned modification needs them
+    # Inputs that modifications may declare in ``inputs``, computed only when a planned modification needs them
     inputs: Dict[str, InputProvider] = field(default_factory=dict)
     simulation_topology: Optional[_app.Topology] = None  # for the Simulation; defaults to ``topology``
     platform: Optional[_mm.Platform] = None
@@ -149,7 +149,7 @@ class AlchemicalStateCreationStrategy(ABC):
         keep_tmp_files: bool,
     ) -> AlchemicalState:
         """
-        Steps shared by all strategies (R2): constraints, modification inputs, Alchemist, Simulation, state.
+        Steps shared by all strategies: constraints, modification inputs, Alchemist, Simulation, state.
 
         Parameters
         ----------
@@ -182,11 +182,7 @@ class AlchemicalStateCreationStrategy(ABC):
         modifications_kwargs = deepcopy(modifications_kwargs) or {}
         planned = self._planned_modifications(lambda_schedule, base.alchemical_atoms, modifications_kwargs)
         self._provide_inputs(planned, modifications_kwargs, base.inputs, groups, all_atoms)
-        alchemist = self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
-        levers: Dict[str, List[Any]] = {}
-        for modification in alchemist.modifications():
-            for name, lever in modification.lambda_levers.items():
-                levers.setdefault(name, []).append(lever)
+        self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
 
         integrator = deepcopy(integrator)
         simulation_topology = base.topology if base.simulation_topology is None else base.simulation_topology
@@ -206,7 +202,6 @@ class AlchemicalStateCreationStrategy(ABC):
             simulation=simulation,
             topology=base.topology,
             modifications=lambda_schedule,
-            levers=levers or None,
         )
         if base.after_state is not None:
             base.after_state(state)
@@ -224,7 +219,7 @@ class AlchemicalStateCreationStrategy(ABC):
         all_atoms: List[int],
     ) -> None:
         """
-        Give each planned modification the inputs it declares and the strategy provides (R1).
+        Give each planned modification the inputs it declares and the strategy provides.
 
         A provider is called once per (input, group). Strategy inputs replace values given in
         ``modifications_kwargs``, as before.
@@ -233,7 +228,7 @@ class AlchemicalStateCreationStrategy(ABC):
         for name in planned:
             modification_name = ModificationName(name)
             factory = Alchemist._modification_factories[modification_name.base]
-            cls = getattr(factory, "cls", None)  # modifications registered by class (R5)
+            cls = getattr(factory, "cls", None)  # modifications registered by class
             modification = cls if cls is not None else factory.create_modification(modification_name=str(name))
             declared: Tuple[str, ...] = tuple(getattr(modification, "inputs", ()))
             group = modification_name.group
@@ -252,7 +247,7 @@ class AlchemicalStateCreationStrategy(ABC):
         Directory for the files a strategy writes, and whether this call created it.
 
         Without ``work_dir``, each call gets a new directory in the current directory, so that
-        states created at the same time (for example parallel windows) never share files (B19).
+        states created at the same time (for example parallel windows) never share files.
         """
         if work_dir is not None:
             os.makedirs(work_dir, exist_ok=True)
@@ -321,7 +316,7 @@ class AlchemicalStateCreationStrategy(ABC):
             The OpenMM context.
         """
         if not AlchemicalStateCreationStrategy._energy_report_enabled():
-            return  # expensive (reinitialises the Context): only with FES_ML_LOG_DEVEL=1 (B12)
+            return  # expensive (reinitialises the Context): only with FES_ML_LOG_DEVEL=1
         logger.debug("")
         logger.debug("-" * 100)
         logger.debug("ENERGY DECOMPOSITION")

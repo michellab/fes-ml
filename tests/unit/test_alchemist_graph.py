@@ -297,7 +297,7 @@ def test_requesting_an_excluded_modification_raises(make_mod):
 
 
 def test_dependencies_inherit_group_atoms_and_apply_receives_them(make_mod):
-    """B34: per-group alchemical_atoms in modifications_kwargs used to collide with the global ones."""
+    """Per-group alchemical_atoms in modifications_kwargs used to collide with the global ones."""
     make_mod("Pre")
     make_mod("A", pre=["Pre"])
     kwargs = {"A:l1": {"alchemical_atoms": [1, 2]}, "A:l2": {"alchemical_atoms": [5]}}
@@ -361,7 +361,7 @@ def test_same_phase_is_ordered_by_name(make_mod):
 
 
 def test_dependency_lists_are_not_shared_between_classes(make_mod):
-    """B26: add_pre_dependency used to mutate a list shared with other classes."""
+    """Add_pre_dependency used to mutate a list shared with other classes."""
     make_mod("Pre")
     a = make_mod("A", pre=["Pre"])
     b = make_mod("B", pre=["Pre"])
@@ -471,10 +471,10 @@ def test_context_lists_every_modification_with_its_group(make_mod):
 
 
 # --------------------------------------------------------------------------- #
-# Lambda values and arguments (B17, B28)
+# Lambda values and arguments
 # --------------------------------------------------------------------------- #
 def test_dependency_that_needs_a_lambda_raises_a_clear_error(make_mod):
-    """B17: a modification that needs a lambda used to fail inside apply() with a TypeError."""
+    """A modification that needs a lambda used to fail inside apply() with a TypeError."""
     needs = make_mod("Needs")
     needs.requires_lambda = True
     make_mod("A", pre=["Needs"])
@@ -496,7 +496,7 @@ def test_builtin_modifications_that_need_a_lambda(registry):
 
 
 def test_extra_positional_arguments_are_rejected(make_mod):
-    """B28: extra positional arguments filled apply()'s alchemical_atoms slot ("multiple values")."""
+    """Extra positional arguments filled apply()'s alchemical_atoms slot ("multiple values")."""
     make_mod("A")
     alchemist = Alchemist()
     alchemist.create_alchemical_graph({"A": 0.5})
@@ -505,7 +505,7 @@ def test_extra_positional_arguments_are_rejected(make_mod):
 
 
 def test_registering_a_class_factory_class_or_instance(registry):
-    """R5: the registry takes a modification class directly; factories still work."""
+    """The registry takes a modification class directly; factories still work."""
 
     class Direct(BaseModification):
         NAME = "Direct"

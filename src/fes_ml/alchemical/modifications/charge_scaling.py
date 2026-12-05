@@ -1,29 +1,14 @@
-"""Module for the ChargeScalingModification class and its factory."""
+"""Module for the ChargeScalingModification class."""
 
 import logging
 from typing import List, Optional
 
 import openmm as _mm
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import BaseModification, Phase
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
-
-
-class ChargeScalingModificationFactory(BaseModificationFactory):
-    """Factory for creating ChargeScalingModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of ChargeScalingModification.
-
-        Returns
-        -------
-        ChargeScalingModification
-            The modification to be applied.
-        """
-        return ChargeScalingModification(*args, **kwargs)
 
 
 class ChargeScalingModification(BaseModification):
@@ -70,7 +55,7 @@ class ChargeScalingModification(BaseModification):
             The indices of the alchemical atoms in the System.
         use_global_parameter : bool, optional, default=True
             Keep lambda in the global parameter ``lambda_electrostatics[_<group>]`` (NonbondedForce
-            particle-parameter offsets), so that ``Context.setParameter`` changes it (R3). With False
+            particle-parameter offsets), so that ``Context.setParameter`` changes it. With False
             the scaled charges are written into the System. The two agree exactly on the Reference
             platform; on CUDA, OpenMM's PME takes a different code path when offsets exist, which
             shifts energies by ~4e-4 kJ/mol (double) on a 5,000-atom box, 25-100x less than CUDA's
@@ -90,7 +75,7 @@ class ChargeScalingModification(BaseModification):
         else:
             force = nonbondedforces[0]
             if use_global_parameter:
-                # charge = lambda * original charge, with lambda a global parameter (R3): the charge
+                # charge = lambda * original charge, with lambda a global parameter: the charge
                 # moves into a parameter offset, so that changing the parameter scales it
                 self._uses_parameter = True
                 parameter = str(self.lambda_parameter)
