@@ -14,7 +14,7 @@ from fes_ml.alchemical.modifications.base_modification import BaseModification, 
 class MassScalingModification(BaseModification):
     NAME = "MassScaling"
     phase = Phase.PARAMETERS
-    requires_lambda = True  # a schedule entry without a value is an error
+    requires_lambda = True  # the modification needs lambda values
 
     def apply(self, system: mm.System, alchemical_atoms: List[int], lambda_value: float,
               factor: float = 2.0, *args, **kwargs) -> mm.System:
@@ -24,9 +24,9 @@ class MassScalingModification(BaseModification):
         return system
 ```
 
-`apply` gets the System, the atoms of its group, its lambda value, its options from
-`modifications_kwargs`, and the inputs that it declares. It must accept `**kwargs`, because the
-strategies give extra keyword arguments.
+`apply` gets the System, the atoms of its group, its lambda value, its options, and the inputs
+that it declares. It must accept `**kwargs`, because the strategies give extra keyword
+arguments.
 
 ## Registering it
 
@@ -45,9 +45,10 @@ In a package, use an entry point. fes-ml then finds the modification when you im
 MassScaling = "my_package.mass_scaling:MassScalingModification"
 ```
 
-Then use it as a built-in modification: `{"MassScaling": [0.0, 0.5, 1.0]}`,
-`"MassScaling:ligand"`, and options in `modifications_kwargs["MassScaling"]`. A modification
-from an entry point also works in [protocol files](protocol.md).
+Then use it as a built-in modification, with its lambda values and options:
+`ligand.add("MassScaling", [0.0, 0.5, 1.0], factor=3.0)`. A modification from an entry point also
+works in [protocol files](protocol.md):
+`MassScaling: {lambdas: [0.0, 0.5, 1.0], factor: 3.0}` under the modifications of a group.
 
 ## Dependencies and inputs
 

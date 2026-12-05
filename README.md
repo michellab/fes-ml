@@ -5,9 +5,10 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
 fes-ml runs alchemical free energy calculations on [OpenMM](https://openmm.org), with MM and
-hybrid machine learning / molecular mechanics (ML/MM) potentials. You give the changes between
-the end states as a lambda schedule of modifications. fes-ml builds one state for each lambda
-window, samples the windows, and computes the free energy.
+hybrid machine learning / molecular mechanics (ML/MM) potentials. You choose groups of
+alchemical atoms. Each group gets the modifications that change it between the end states, with
+one lambda value for each window. fes-ml builds one state for each lambda window, samples the
+windows, and computes the free energy.
 
 Documentation: <https://michellab.github.io/fes-ml> (source in [`docs/`](docs/)).
 
@@ -16,7 +17,7 @@ Documentation: <https://michellab.github.io/fes-ml> (source in [`docs/`](docs/))
 Write a protocol file, `benzene.yaml`. This one decouples benzene from water:
 
 ```yaml
-schema_version: 1
+schema_version: 2
 name: benzene
 
 system:
@@ -25,11 +26,11 @@ system:
   solvent: {smiles: "O", count: 1000}
 
 alchemical_groups:
-  ligand: {atoms: "0-11"}             # benzene is the first molecule
-
-lambda_schedule:
-  ChargeScaling:ligand: [1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
-  LJSoftCore:ligand:    [1.0, 1.0, 1.0, 0.75, 0.5, 0.25, 0.0]
+  ligand:
+    atoms: "0-11"                     # benzene is the first molecule
+    modifications:                    # lambda values: one for each window
+      ChargeScaling: {lambdas: [1.0, 0.5, 0.0, 0.0,  0.0, 0.0,  0.0]}
+      LJSoftCore:    {lambdas: [1.0, 1.0, 1.0, 0.75, 0.5, 0.25, 0.0]}
 
 dynamics:
   temperature: 298.15 K
@@ -59,17 +60,17 @@ The same calculation from Python:
 ```python
 import glob
 
-from fes_ml import FES, analysis, config_logger
+from fes_ml import FES, Group, analysis, config_logger
 
 config_logger()
 
+ligand = Group("ligand", atoms="0-11")
+ligand.add("ChargeScaling", [1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0])
+ligand.add("LJSoftCore", [1.0, 1.0, 1.0, 0.75, 0.5, 0.25, 0.0])
+
 fes = FES(output_prefix="benzene")
 fes.create_alchemical_states(
-    lambda_schedule={
-        "ChargeScaling": [1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
-        "LJSoftCore": [1.0, 1.0, 1.0, 0.75, 0.5, 0.25, 0.0],
-    },
-    alchemical_atoms=list(range(12)),
+    groups=[ligand],
     smiles_ligand="c1ccccc1",
     smiles_solvent="O",
 )

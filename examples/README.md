@@ -10,6 +10,7 @@ There are two ways to use fes-ml:
   time stepping.
 
 All examples use benzene (atoms 0 to 11) and the OpenFF strategy, except the binding template.
+Each example has one alchemical group, `ligand`, with its modifications and their lambda values.
 The ANI-2x and EMLE examples need the `ml` and `emle` extras, and a GPU.
 
 ## Protocol files

@@ -16,13 +16,16 @@ import os
 
 import openmm.unit as unit
 
-from fes_ml import FES, MTS, analysis, config_logger
+from fes_ml import FES, MTS, Group, analysis, config_logger
 
 OUTPUT = "mts"
 ITERATIONS = 1000  # samples in each window
 STEPS_PER_ITERATION = 500  # 1 ps at 2 fs
 
-LAMBDA_SCHEDULE = {"MLCorrection": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]}
+# Benzene is atoms 0 to 11. MLCorrection uses the model that MLPotential selects.
+LIGAND = Group("ligand", atoms="0-11")
+LIGAND.add("MLCorrection", [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+LIGAND.add("MLPotential", name="ani2x")
 
 config_logger()
 os.makedirs(OUTPUT, exist_ok=True)
@@ -33,9 +36,7 @@ integrator = mts.create_integrator(dt=2.0 * unit.femtosecond, groups=[(0, 1), (1
 
 fes = FES(output_prefix=os.path.join(OUTPUT, "benzene"), restart=False)
 fes.create_alchemical_states(
-    lambda_schedule=LAMBDA_SCHEDULE,
-    alchemical_atoms=list(range(12)),
-    modifications_kwargs={"MLPotential": {"name": "ani2x"}},
+    groups=[LIGAND],
     strategy_name="openff",
     smiles_ligand="c1ccccc1",
     smiles_solvent="O",
@@ -46,7 +47,7 @@ fes.create_alchemical_states(
     integrator=integrator,  # each state gets a copy
 )
 
-# The force named MLCorrection goes in group 0. The other forces go in the fastest group.
+# The force of MLCorrection goes in group 0. The other forces go in the fastest group.
 mts.set_force_groups(alchemical_states=fes.alchemical_states, force_group_dict={"MLCorrection": 0})
 
 fes.minimize(max_iterations=1000)

@@ -50,7 +50,6 @@ class Alchemist:
     """
 
     _modification_factories: Dict[str, BaseModificationFactory] = {}
-    _DEFAULT_ALCHEMICAL_GROUP = ":" + ModificationName.DEFAULT_GROUP
 
     @staticmethod
     def register_modification(name: str, modification: Any) -> Dict[str, BaseModificationFactory]:
@@ -344,7 +343,7 @@ class Alchemist:
         for name, entry in kwargs.items():
             if not isinstance(entry, Mapping) or entry.get("alchemical_atoms") is None:
                 continue
-            group = ModificationName(name).group if ":" in name else None
+            group = ModificationName.parse(name)[1]
             if group is not None and group in groups and set(entry["alchemical_atoms"]) != set(groups[group]):
                 raise ValueError(f"'alchemical_atoms' of '{name}' differ from the atoms of alchemical group '{group}'.")
 
@@ -581,7 +580,7 @@ class Alchemist:
                     tuple(
                         alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
                     ),
-                    dict(modifications_kwargs.get(name, modifications_kwargs.get(ModificationName(name).base, {}))),
+                    dict(_options_of(ModificationName(name), modifications_kwargs)),
                 )
                 for name in order
             )
@@ -669,6 +668,36 @@ def _as_factory(modification: Any) -> BaseModificationFactory:
     if isinstance(modification, BaseModificationFactory):
         return modification
     raise TypeError(f"Cannot register {modification!r}: expected a BaseModification subclass or a BaseModificationFactory.")
+
+
+def _options_of(name: ModificationName, modifications_kwargs: Mapping[str, Any]) -> Mapping[str, Any]:
+    """
+    Return the options of one modification instance.
+
+    Options keyed by the full name win. Options keyed by the base name only (the deprecated
+    dict form) apply to every group.
+
+    Parameters
+    ----------
+    name : ModificationName
+        The modification instance.
+    modifications_kwargs : mapping
+        The options, keyed by ``ModificationName`` or by stored names.
+
+    Returns
+    -------
+    mapping
+        The options of the instance, or an empty mapping.
+    """
+    shared: Mapping[str, Any] = {}
+    for key, options in modifications_kwargs.items():
+        base, group = ModificationName.parse(key)
+        if group is not None and ModificationName(base, group) == name:
+            found: Mapping[str, Any] = options
+            return found
+        if group is None and base == name.base:
+            shared = options
+    return shared
 
 
 # Register any alchemical modifications defined by entry points (classes or factories).

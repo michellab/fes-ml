@@ -16,22 +16,20 @@ import os
 
 import openmm.unit as unit
 
-from fes_ml import FES, analysis, config_logger, share_cuda_context
+from fes_ml import FES, Group, analysis, config_logger, share_cuda_context
 
 OUTPUT = "ml_mm_emle"
 ITERATIONS = 1000  # samples in each window
 STEPS_PER_ITERATION = 1000  # 1 ps at 1 fs
 
+# Benzene is atoms 0 to 11.
 # MLInterpolation moves the intramolecular energy of benzene from MM to ANI-2x.
 # EMLEPotential moves the electrostatics with the water from MM to EMLE.
-LAMBDA_SCHEDULE = {
-    "MLInterpolation": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
-    "EMLEPotential": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
-}
-MODIFICATIONS_KWARGS = {
-    "MLPotential": {"name": "ani2x"},
-    "EMLEPotential": {"method": "electrostatic", "electrostatics": "pme"},
-}
+# MLPotential has no lambda values: MLInterpolation adds it, and its name option selects the model.
+LIGAND = Group("ligand", atoms="0-11")
+LIGAND.add("MLInterpolation", [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+LIGAND.add("EMLEPotential", [0.0, 0.2, 0.4, 0.6, 0.8, 1.0], method="electrostatic", electrostatics="pme")
+LIGAND.add("MLPotential", name="ani2x")
 
 config_logger()
 share_cuda_context()  # OpenMM and PyTorch share one CUDA context: faster torch forces (Linux x86-64)
@@ -39,9 +37,7 @@ os.makedirs(OUTPUT, exist_ok=True)
 
 fes = FES(output_prefix=os.path.join(OUTPUT, "benzene"), restart=False)
 fes.create_alchemical_states(
-    lambda_schedule=LAMBDA_SCHEDULE,
-    alchemical_atoms=list(range(12)),
-    modifications_kwargs=MODIFICATIONS_KWARGS,
+    groups=[LIGAND],
     strategy_name="openff",
     smiles_ligand="c1ccccc1",
     smiles_solvent="O",

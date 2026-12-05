@@ -12,7 +12,7 @@
 # The acceptance rates of the swaps are in
 # results/replica_exchange/benzene_rex_replica_exchange.json. A rate near 0 between two windows
 # means that they overlap too little: add a window between them.
-schema_version: 1
+schema_version: 2
 name: benzene_rex
 description: Decouple benzene from water with replica exchange.
 
@@ -22,17 +22,17 @@ system:
   solvent: {smiles: "O", count: 1000}
   force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
 
+# 11 windows. The charges go first, then the Lennard-Jones terms.
 alchemical_groups:
   ligand:
     atoms: "0-11"
-
-modifications:
-  LJSoftCore:ligand: {include_attraction: true, include_repulsion: true}
-
-lambda_schedule:
-  windows: 11
-  ChargeScaling:ligand: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]
-  LJSoftCore:ligand:    [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+    modifications:
+      ChargeScaling:
+        lambdas: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]
+      LJSoftCore:
+        lambdas: [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+        include_attraction: true
+        include_repulsion: true
 
 dynamics:
   temperature: 298.15 K

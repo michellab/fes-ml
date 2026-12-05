@@ -16,6 +16,8 @@ import openmm.unit as unit
 import pytest
 
 from fes_ml import FES, analysis, protocol
+from fes_ml.alchemical.alchemist import Alchemist
+from fes_ml.alchemical.groups import schedule_from_groups
 from fes_ml.io import output
 from fes_ml.sampling import SharedContext, thermal_energy
 from fes_ml.sampling.switching import interpolate, run_switches, switching_path
@@ -306,8 +308,7 @@ def test_bad_works_are_refused():
 PROTOCOL = {
     "name": "osc",
     "system": {"strategy": "sire", "topology": "system.prm7", "coordinates": "system.rst7"},
-    "alchemical_groups": {"default": {"atoms": [0]}},
-    "lambda_schedule": {"Spring": [0.0, 0.5, 1.0]},
+    "alchemical_groups": {"default": {"atoms": [0], "modifications": {"Spring": {"lambdas": [0.0, 0.5, 1.0]}}}},
     "dynamics": {"temperature": "300 K", "nonbonded": {"method": "none"}, "shared_context": True},
     "sampling": {
         "minimisation": {"max_iterations": 5},
@@ -316,6 +317,12 @@ PROTOCOL = {
     },
     "output": {"directory": "results"},
 }
+
+
+@pytest.fixture(autouse=True)
+def spring_modification(monkeypatch):
+    """Let protocol files name the test modification "Spring"."""
+    monkeypatch.setitem(Alchemist._modification_factories, "Spring", None)
 
 
 def _protocol_problems(data):
@@ -351,7 +358,7 @@ def test_switching_protocol_runs_and_analyses(tmp_path, monkeypatch, reference_p
 
     def create(self, **kwargs):
         self.alchemical_states = _oscillator_states(reference_platform, lambdas=(0.0, 0.5, 1.0))
-        self._lambda_schedule = kwargs["lambda_schedule"]
+        self._lambda_schedule = schedule_from_groups(kwargs["groups"])[1]
         runs.append(kwargs)
         return self.alchemical_states
 

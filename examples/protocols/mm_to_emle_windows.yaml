@@ -10,7 +10,7 @@
 # Run:      fes-ml run mm_to_emle_windows.yaml             (all windows, then MBAR)
 #           fes-ml run mm_to_emle_windows.yaml --window 3  (one window, one job per window)
 # Analyse:  fes-ml analyse mm_to_emle_windows.yaml
-schema_version: 1
+schema_version: 2
 name: benzene_emle
 description: MM to ANI-2x/EMLE correction of benzene in water.
 
@@ -20,21 +20,20 @@ system:
   solvent: {smiles: "O", count: 1000}
   force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
 
+# 6 windows. MLInterpolation moves the intramolecular energy from MM to ANI-2x.
+# EMLEPotential moves the electrostatics with the water from MM to EMLE.
+# With ANI-2x and EMLE on the same atoms, one emle-engine model (ANI2xEMLE) computes both.
 alchemical_groups:
   ligand:
     atoms: "0-11"
-
-# With ANI-2x and EMLE on the same atoms, one emle-engine model (ANI2xEMLE) computes both.
-modifications:
-  MLPotential:ligand: {name: ani2x}
-  EMLEPotential:ligand: {method: electrostatic, electrostatics: pme}
-
-# MLInterpolation moves the intramolecular energy from MM to ANI-2x.
-# EMLEPotential moves the electrostatics with the water from MM to EMLE.
-lambda_schedule:
-  windows: 6
-  MLInterpolation:ligand: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
-  EMLEPotential:ligand:   [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+    modifications:
+      MLInterpolation:
+        lambdas: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+      EMLEPotential:
+        lambdas: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+        method: electrostatic
+        electrostatics: pme
+      MLPotential: {name: ani2x}    # no lambdas: MLInterpolation uses it
 
 dynamics:
   temperature: 298.15 K

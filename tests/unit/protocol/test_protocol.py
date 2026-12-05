@@ -8,6 +8,7 @@ import openmm.unit as unit
 import pytest
 
 from fes_ml import FES, cli, protocol
+from fes_ml.alchemical.groups import schedule_from_groups
 
 from ..toy_systems import harmonic_pair, pair_positions, toy_alchemical_state
 
@@ -16,9 +17,15 @@ yaml = pytest.importorskip("yaml")  # protocol files need the protocol extra
 SIRE = {
     "name": "benzene",
     "system": {"strategy": "sire", "topology": "inputs/system.prm7", "coordinates": "inputs/system.rst7"},
-    "alchemical_groups": {"ligand": {"atoms": "0-11"}},
-    "modifications": {"LJSoftCore:ligand": {"include_attraction": True}},
-    "lambda_schedule": {"windows": 3, "LJSoftCore:ligand": [1.0, 0.5, 0.0], "ChargeScaling:ligand": [1.0, 0.0, 0.0]},
+    "alchemical_groups": {
+        "ligand": {
+            "atoms": "0-11",
+            "modifications": {
+                "LJSoftCore": {"lambdas": [1.0, 0.5, 0.0], "include_attraction": True},
+                "ChargeScaling": {"lambdas": [1.0, 0.0, 0.0]},
+            },
+        }
+    },
     "dynamics": {
         "temperature": "300 K",
         "pressure": "1 atm",
@@ -30,8 +37,7 @@ SIRE = {
 
 OPENFF = {
     "system": {"ligand": {"smiles": "c1ccccc1"}, "solvent": {"smiles": "O", "count": 500}},
-    "alchemical_groups": {"default": {"atoms": [0, 1, 2]}},
-    "lambda_schedule": {"LJSoftCore": [1.0, 0.0]},
+    "alchemical_groups": {"default": {"atoms": [0, 1, 2], "modifications": {"LJSoftCore": {"lambdas": [1.0, 0.0]}}}},
     "dynamics": {"temperature": "298.15 K"},
     "sampling": {"production": {"iterations": 2, "steps_per_iteration": 2}},
 }
@@ -71,9 +77,10 @@ def test_sire_protocol_gives_the_sire_arguments(tmp_path):
     kwargs = proto.create_kwargs()
     assert kwargs["strategy_name"] == "sire"
     assert kwargs["top_file"] == str(tmp_path / "inputs" / "system.prm7")
-    assert kwargs["alchemical_atoms"] == {"ligand": list(range(12))}
-    assert kwargs["lambda_schedule"] == {"LJSoftCore:ligand": [1.0, 0.5, 0.0], "ChargeScaling:ligand": [1.0, 0.0, 0.0]}
-    assert kwargs["modifications_kwargs"] == {"LJSoftCore:ligand": {"include_attraction": True}}
+    atoms, schedule, options = schedule_from_groups(kwargs["groups"])
+    assert atoms == {"ligand": list(range(12))}
+    assert schedule == {"LJSoftCore:ligand": [1.0, 0.5, 0.0], "ChargeScaling:ligand": [1.0, 0.0, 0.0]}
+    assert options == {"LJSoftCore:ligand": {"include_attraction": True}}
     assert kwargs["dynamics_kwargs"] == {
         "timestep": "2fs",
         "temperature": "300K",
@@ -94,7 +101,7 @@ def test_openff_protocol_gives_the_openff_arguments():
     pytest.importorskip("openff.units")
     kwargs = protocol.check(OPENFF).create_kwargs()
     assert kwargs["strategy_name"] == "openff"
-    assert kwargs["alchemical_atoms"] == [0, 1, 2]  # one group named default: a plain list
+    assert schedule_from_groups(kwargs["groups"])[0] == {"default": [0, 1, 2]}
     assert (kwargs["smiles_ligand"], kwargs["smiles_solvent"]) == ("c1ccccc1", "O")
     assert kwargs["packmol_kwargs"] == {"number_of_copies": {"solvent": 500}}
     assert kwargs["pressure"] is None
@@ -121,10 +128,10 @@ def test_options_go_to_the_strategy():
         ("dynamics.temperature", ..., "dynamics.temperature: required."),
         ("dynamics.temperature", "300", "dynamics.temperature: '300' is not a temperature with a unit"),
         ("dynamics.timestep", "2 s", "has the unit 's'"),
-        ("lambda_schedule.windows", 4, "lambda_schedule.windows: is 4, but the rows have [3] values."),
-        ("lambda_schedule.ChargeScaling:ligand", [1.0, 0.0], "the rows have different lengths [2, 3]"),
-        ("lambda_schedule.LJSoftCore:protein", [1.0, 0.5, 0.0], "the group 'protein' is not in alchemical_groups"),
-        ("lambda_schedule.preset", "decouple-freesolv", "lambda schedule presets are not supported yet"),
+        ("alchemical_groups.ligand.modifications.ChargeScaling.lambdas", [1.0, 0.0], "different numbers of windows"),
+        ("alchemical_groups.ligand.modifications.ChargeScaling.lambdas", "half", "expected a list of numbers"),
+        ("alchemical_groups.ligand.modifications.LJSoftcore", {"lambdas": [1.0, 0.5, 0.0]}, "Did you mean 'LJSoftCore'?"),
+        ("alchemical_groups.ligand.modifications", {"MLPotential": {"name": "ani2x"}}, "give lambdas to at least one modification"),
         ("sampling.production.method", "hremd", "'hremd' is not supported yet"),
         ("sampling.seed", 0, "sampling.seed"),
         ("alchemical_groups.ligand", {"selection": "resname LIG"}, "selections are not supported yet"),
@@ -137,6 +144,15 @@ def test_options_go_to_the_strategy():
 )
 def test_problems_are_reported_with_their_place(path, value, message):
     assert message in _problems(_with(SIRE, path, value))
+
+
+def test_protocol_files_of_fes_ml_0_4_are_refused_with_a_pointer():
+    old = {key: value for key, value in SIRE.items() if key != "alchemical_groups"}
+    old["alchemical_groups"] = {"ligand": {"atoms": "0-11"}}
+    old["lambda_schedule"] = {"LJSoftCore:ligand": [1.0, 0.0]}
+    assert "lambda_schedule: not in protocol files since fes-ml 1.0" in _problems(old)
+    with pytest.raises(protocol.ProtocolError, match="reads version 2, not 1"):
+        protocol.check({**old, "schema_version": 1})
 
 
 def test_openff_refuses_settings_it_cannot_apply():
@@ -163,8 +179,8 @@ def test_atom_ranges():
 
 
 def test_newer_schema_is_refused():
-    with pytest.raises(protocol.ProtocolError, match="version 1, not 2"):
-        protocol.check(_with(SIRE, "schema_version", 2))
+    with pytest.raises(protocol.ProtocolError, match="reads version 2, not 3"):
+        protocol.check(_with(SIRE, "schema_version", 3))
 
 
 def test_the_resolved_protocol_reads_back_the_same(tmp_path):
@@ -201,7 +217,7 @@ def toy_run(tmp_path, monkeypatch, reference_platform):
     def create(self, **kwargs):
         created.append(kwargs)
         self.alchemical_states = states
-        self._lambda_schedule = kwargs["lambda_schedule"]
+        self._lambda_schedule = schedule_from_groups(kwargs["groups"])[1]
         return states
 
     monkeypatch.setattr(FES, "create_alchemical_states", create)
@@ -374,7 +390,8 @@ def test_the_models_give_the_defaults_and_a_json_schema(capsys):
 
     schema = protocol.json_schema()
     assert schema["additionalProperties"] is False
-    assert set(schema["required"]) == {"alchemical_groups", "lambda_schedule", "dynamics", "sampling"}
+    assert set(schema["required"]) == {"alchemical_groups", "dynamics", "sampling"}
+    assert "modifications" in schema["$defs"]["AlchemicalGroup"]["properties"]
     dynamics = schema["$defs"]["Dynamics"]["properties"]
     assert dynamics["temperature"]["examples"] == ["298.15 K"] and dynamics["constraints"]["enum"] == ["none", "h-bonds"]
     assert main(["schema"]) == 0

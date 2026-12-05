@@ -7,8 +7,10 @@ induced terms). It runs inside OpenMM as one openmm-torch force. It does not nee
 The [examples](https://github.com/michellab/fes-ml/tree/main/examples) compute an MM to ML/MM
 correction with ANI-2x and EMLE, with lambda windows (`mm_to_emle_windows.yaml`,
 `ml_mm_emle.py`) and with non-equilibrium switching (`mm_to_emle_switching.yaml`). In a
-[protocol file](protocol.md), the options below go in the `modifications` section, for example
-`EMLEPotential:ligand: {method: electrostatic}`.
+[protocol file](protocol.md), the options below go with the lambda values of `EMLEPotential`,
+under the modifications of its group, for example
+`EMLEPotential: {lambdas: [0.0, 0.5, 1.0], method: electrostatic}`. In Python, they are keyword
+arguments of `Group.add`.
 
 ## The energy
 
@@ -35,11 +37,27 @@ Lambda is the OpenMM global parameter `lambda_emle` (`lambda_emle_<group>` for a
 Without its own lambda, `EMLEPotential` uses the lambda of the `MLInterpolation` of its group
 (`lambda_interpolate`). So windows can [share one Context](running.md#one-context-for-all-windows).
 
-An MM to ML/MM schedule with ANI-2x and EMLE:
+An MM to ML/MM change with ANI-2x and EMLE, in a protocol file:
+
+```yaml
+alchemical_groups:
+  ligand:
+    atoms: "0-11"
+    modifications:
+      MLInterpolation: {lambdas: [0.0, 0.5, 1.0]}
+      EMLEPotential: {lambdas: [0.0, 0.5, 1.0], method: electrostatic}
+      MLPotential: {name: ani2x}
+```
+
+The same in Python:
 
 ```python
-schedule = {"MLInterpolation": [0.0, 0.5, 1.0], "EMLEPotential": [0.0, 0.5, 1.0]}
-modifications_kwargs = {"MLPotential": {"name": "ani2x"}, "EMLEPotential": {"method": "electrostatic"}}
+from fes_ml import Group
+
+ligand = Group("ligand", atoms="0-11")
+ligand.add("MLInterpolation", [0.0, 0.5, 1.0])
+ligand.add("EMLEPotential", [0.0, 0.5, 1.0], method="electrostatic")
+ligand.add("MLPotential", name="ani2x")
 ```
 
 ## ANI2xEMLE and MACEEMLE

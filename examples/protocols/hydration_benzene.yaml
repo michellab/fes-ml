@@ -9,7 +9,7 @@
 # Analyse:  fes-ml analyse hydration_benzene.yaml
 #
 # The result is in results/hydration/result.json.
-schema_version: 1
+schema_version: 2
 name: benzene
 description: Hydration free energy of benzene (OpenFF 2.0, TIP3P).
 
@@ -19,18 +19,17 @@ system:
   solvent: {smiles: "O", count: 1000}
   force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
 
+# 11 windows. Window 0 is the coupled solute. The charges go first, then the Lennard-Jones terms.
 alchemical_groups:
   ligand:
     atoms: "0-11"                   # benzene is the first molecule
-
-modifications:
-  LJSoftCore:ligand: {include_attraction: true, include_repulsion: true}
-
-# Window 0 is the coupled solute. The charges go first, then the Lennard-Jones terms.
-lambda_schedule:
-  windows: 11
-  ChargeScaling:ligand: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]
-  LJSoftCore:ligand:    [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+    modifications:
+      ChargeScaling:
+        lambdas: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]
+      LJSoftCore:
+        lambdas: [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+        include_attraction: true
+        include_repulsion: true
 
 dynamics:
   temperature: 298.15 K

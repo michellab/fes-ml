@@ -16,7 +16,7 @@ from typing import Annotated, Any, Callable, Dict, Optional, Sequence
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WithJsonSchema, model_validator
 from pydantic_core import PydanticCustomError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps"}
 
@@ -323,6 +323,10 @@ class AlchemicalGroup(_Section):
 
     atoms: Atoms
     selection: Selection = None
+    modifications: Dict[str, Dict[str, Any]] = Field(
+        default_factory=dict,
+        description="{Name: {lambdas: [one value per window], option: value}}. Without lambdas, a modification only gets options.",
+    )
 
 
 class Nonbonded(_Section):
@@ -418,9 +422,7 @@ class ProtocolModel(_Section):
     name: Name = "fes"
     description: str = ""
     system: System = Field(default_factory=System)
-    alchemical_groups: Dict[str, AlchemicalGroup] = Field(..., description="{name: {atoms: ...}}")
-    modifications: Dict[str, Dict[str, Any]] = Field(default_factory=dict, description="{Name or Name:group: {options}}")
-    lambda_schedule: Dict[str, Any] = Field(..., description="{windows: n, Name or Name:group: [lambda values]}")
+    alchemical_groups: Dict[str, AlchemicalGroup] = Field(..., description="{name: {atoms: ..., modifications: {...}}}")
     dynamics: Dynamics
     sampling: Sampling
     execution: Execution = Field(default_factory=Execution)

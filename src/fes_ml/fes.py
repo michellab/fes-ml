@@ -8,7 +8,7 @@ import os
 import warnings
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy as _deepcopy
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import openmm as _mm
@@ -16,6 +16,7 @@ import openmm.unit as _unit
 
 from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory
 from .alchemical.alchemist import Alchemist
+from .alchemical.groups import Group, schedule_from_groups
 from .alchemical.modifications.base_modification import ModificationName
 from .io import output, provenance
 from .io.checkpoint import Checkpoint, box_to_nm, box_vectors, positions_to_nm
@@ -200,7 +201,7 @@ class FES:
         self.alchemical_states = []
         if self._lambda_schedule is None:
             raise ValueError("The checkpoint has no lambda schedule: create the alchemical states again.")
-        self.create_alchemical_states(
+        self._create_states(
             self._lambda_schedule,
             self._alchemical_atoms,
             getattr(self, "_modifications_kwargs", None),
@@ -598,6 +599,51 @@ class FES:
 
     def create_alchemical_states(
         self,
+        groups: Sequence[Group],
+        strategy_name: Optional[str] = None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> List[AlchemicalState]:
+        """
+        Create one alchemical state per window, from the alchemical groups and their modifications.
+
+        Parameters
+        ----------
+        groups : sequence of Group
+            The alchemical groups. Each holds its atoms and its modifications, with their λ
+            values and options (see :class:`fes_ml.Group`).
+        strategy_name : str, optional, default='openff'
+            The name of the strategy that builds the System: "openff" (SMILES or SDF input)
+            or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
+        *args : Any
+            Not allowed: a TypeError is raised if given.
+        **kwargs : Any
+            Keyword arguments for the ``create_alchemical_state`` method of the strategy.
+            ``shared_context=True`` makes all windows share one System and Context.
+
+        Returns
+        -------
+        list of AlchemicalState
+            One state per window.
+
+        Raises
+        ------
+        TypeError
+            If ``groups`` is not a sequence of groups, or an argument of fes-ml 0.4 is given.
+        ValueError
+            If the groups are not valid (see :func:`fes_ml.alchemical.groups.schedule_from_groups`).
+        """
+        removed = sorted(set(kwargs) & {"lambda_schedule", "alchemical_atoms", "modifications_kwargs", "emle_kwargs"})
+        if removed or isinstance(groups, Mapping):
+            raise TypeError(
+                f"{removed or ['lambda_schedule']} are not arguments since fes-ml 1.0. Give groups=[fes_ml.Group(...)]: each group "
+                "holds its atoms and its modifications, with their lambda values and options."
+            )
+        alchemical_atoms, lambda_schedule, modifications_kwargs = schedule_from_groups(groups, known=Alchemist._modification_factories.keys())
+        return self._create_states(lambda_schedule, alchemical_atoms, modifications_kwargs, strategy_name, *args, **kwargs)
+
+    def _create_states(
+        self,
         lambda_schedule: Dict[str, List[Union[float, None]]],
         alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -643,16 +689,6 @@ class FES:
         if args:
             # They would be passed positionally after keyword arguments ("multiple values")
             raise TypeError("create_alchemical_states takes keyword arguments only after strategy_name.")
-        if "emle_kwargs" in kwargs:
-            # Removed in an earlier release, after which it was silently ignored
-            warnings.warn(
-                "'emle_kwargs' is deprecated: pass modifications_kwargs={'EMLEPotential': {...}} instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            modifications_kwargs = _deepcopy(modifications_kwargs) or {}
-            emle = kwargs.pop("emle_kwargs") or {}
-            modifications_kwargs["EMLEPotential"] = {**emle, **modifications_kwargs.get("EMLEPotential", {})}
 
         if strategy_name is None:
             sire_inputs = sorted(key for key in ("top_file", "crd_file") if key in kwargs)

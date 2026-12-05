@@ -22,26 +22,24 @@ import os
 
 import openmm.unit as unit
 
-from fes_ml import FES, analysis, config_logger
+from fes_ml import FES, Group, analysis, config_logger
 
 OUTPUT = "decoupling"  # the directory of the output files
 EQUILIBRATION_STEPS = 50_000  # 100 ps at 2 fs
 ITERATIONS = 1000  # samples in each window
 STEPS_PER_ITERATION = 500  # 1 ps between samples
 
-# Window 0 is the coupled solute. The charges go first, then the Lennard-Jones terms.
-LAMBDA_SCHEDULE = {
-    "ChargeScaling": [1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "LJSoftCore": [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0],
-}
+# Benzene is the first molecule: atoms 0 to 11. Window 0 is the coupled solute. The charges go
+# first, then the Lennard-Jones terms.
+LIGAND = Group("ligand", atoms="0-11")
+LIGAND.add("ChargeScaling", [1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+LIGAND.add("LJSoftCore", [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0], include_attraction=True, include_repulsion=True)
 
 
 def create_states(fes: FES) -> None:
     """Create one alchemical state for each window, with the OpenFF strategy."""
     fes.create_alchemical_states(
-        lambda_schedule=LAMBDA_SCHEDULE,
-        alchemical_atoms=list(range(12)),  # benzene is the first molecule: atoms 0 to 11
-        modifications_kwargs={"LJSoftCore": {"include_attraction": True, "include_repulsion": True}},
+        groups=[LIGAND],
         strategy_name="openff",
         smiles_ligand="c1ccccc1",
         smiles_solvent="O",
