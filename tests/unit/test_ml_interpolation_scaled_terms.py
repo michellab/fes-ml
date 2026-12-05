@@ -12,7 +12,7 @@ import openmm as mm
 import openmm.unit as unit
 import pytest
 
-from fes_ml.alchemical.modifications._scaled_terms import NotScalable, is_scaled_copy, scaled_copies, scaled_copy
+from fes_ml.alchemical.modifications.ml_interpolation import NotScalable, is_scaled_copy, scaled_copies, scaled_copy
 
 ATOMS = [0, 1, 2, 3]  # the "ML" atoms; atom 4 is MM
 POSITIONS = np.array([[0.0, 0.0, 0.0], [0.15, 0.02, 0.0], [0.2, 0.16, 0.03], [0.35, 0.18, 0.11], [0.4, 0.33, 0.2]])

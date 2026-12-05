@@ -41,6 +41,18 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         value would not depend on lambda anyway. Instead, remove that force and switch on the
         ``NonbondedForce`` dispersion correction, as older Sire releases did. The modifications
         then make the correction lambda-dependent (LJSoftCore follows the NonbondedForce setting).
+
+        Parameters
+        ----------
+        context : openmm.Context
+            The Sire Context, which holds the value of ``lrc_background``.
+        system : openmm.System
+            The system to change.
+
+        Raises
+        ------
+        ValueError
+            If the correction is not zero and the system does not have exactly one NonbondedForce.
         """
         for index in reversed(range(system.getNumForces())):
             force = system.getForce(index)
@@ -60,7 +72,19 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
     @staticmethod
     def _kelvin(temperature: Any) -> Optional[float]:
-        """Temperature in K from Sire's dynamics option (e.g. ``"298.15K"``), or None if it cannot be read."""
+        """
+        Return the temperature in K from Sire's dynamics option (e.g. ``"298.15K"``), or None if it cannot be read.
+
+        Parameters
+        ----------
+        temperature : Any
+            The temperature option, such as ``"298.15K"``.
+
+        Returns
+        -------
+        float or None
+            The temperature in kelvin, or None.
+        """
         try:
             return float(_sr.u(str(temperature)).to("K"))
         except Exception:
@@ -82,8 +106,8 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         work_dir: Optional[str] = None,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> AlchemicalState:
         """
         Create an alchemical state for the given λ values using OpenMM Systems created with Sire.
@@ -118,6 +142,10 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         work_dir : str, optional, default=None
             Directory for the files written by the strategy. By default a new ``tmp_fes_ml_sire_*``
             directory in the current directory, unique to this state.
+        *args : Any
+            Not used.
+        **kwargs : Any
+            Not used.
 
         Returns
         -------

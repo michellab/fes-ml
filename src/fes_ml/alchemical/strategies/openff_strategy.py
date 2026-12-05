@@ -130,6 +130,19 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         is_water_cache: Dict[int, bool] = {}
 
         def _is_water(molecule: _Molecule) -> bool:
+            """
+            Return True if ``molecule`` is water. The result is cached for each molecule.
+
+            Parameters
+            ----------
+            molecule : openff.toolkit.Molecule
+                The molecule to check.
+
+            Returns
+            -------
+            bool
+                True if the molecule is isomorphic with water.
+            """
             # One isomorphism check per molecule, not per bond
             key = id(molecule)
             if key not in is_water_cache:
@@ -264,13 +277,21 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
     @staticmethod
     def _create_protein_molecule() -> Union[_Molecule, None]:
+        """
+        Return the protein molecule. Proteins are not supported yet.
+
+        Returns
+        -------
+        None
+            Always None.
+        """
         return None
 
     @staticmethod
     def _solvate(
         molecules: Dict[str, Union[_Molecule, None]],
         packmol_kwargs: Optional[Dict[str, Any]] = None,
-    ):
+    ) -> _Topology:
         """
         Solvate the system using Packmol.
 
@@ -411,8 +432,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         work_dir: Optional[str] = None,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> AlchemicalState:
         """
         Create an alchemical state for the given λ values using OpenMM Systems created with Sire.
@@ -476,6 +497,10 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         work_dir : str, optional, default=None
             Directory for the files written by the strategy. By default a new ``tmp_fes_ml_openff_*``
             directory in the current directory, unique to this state.
+        *args : Any
+            Not used.
+        **kwargs : Any
+            Not used.
 
         Returns
         -------
@@ -610,6 +635,14 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         )
 
         def write_files(state: AlchemicalState) -> None:
+            """
+            Write the PDB file and the System XML file of the state to the work directory, if asked.
+
+            Parameters
+            ----------
+            state : AlchemicalState
+                The new alchemical state.
+            """
             if write_pdb:
                 topology_off.to_file(
                     _os.path.join(work_dir, "topology.pdb"), interchange.get_positions(include_virtual_sites=False).to_openmm()

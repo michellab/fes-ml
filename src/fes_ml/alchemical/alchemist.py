@@ -59,13 +59,39 @@ class Alchemist:
 
         ``modification`` is a ``BaseModification`` subclass (preferred), or, as before, a
         ``BaseModificationFactory`` instance or subclass.
+
+        Parameters
+        ----------
+        name : str
+            The name of the modification.
+        modification : Any
+            A ``BaseModification`` subclass, or a ``BaseModificationFactory`` instance or subclass.
+
+        Returns
+        -------
+        dict of str to BaseModificationFactory
+            The registered factories, by name.
         """
         Alchemist._modification_factories[name] = _as_factory(modification)
         return Alchemist._modification_factories
 
     @staticmethod
     def register_modification_factory(name: str, factory: Any) -> Dict[str, BaseModificationFactory]:
-        """Register a modification (kept for compatibility; see :meth:`register_modification`)."""
+        """
+        Register a modification (kept for compatibility; see :meth:`register_modification`).
+
+        Parameters
+        ----------
+        name : str
+            The name of the modification.
+        factory : Any
+            A ``BaseModificationFactory`` instance or subclass, or a ``BaseModification`` subclass.
+
+        Returns
+        -------
+        dict of str to BaseModificationFactory
+            The registered factories, by name.
+        """
         return Alchemist.register_modification(name, factory)
 
     def __init__(self) -> None:
@@ -90,11 +116,25 @@ class Alchemist:
         return self._graph
 
     def modifications(self) -> List[BaseModification]:
-        """The modification instances of the graph, in application order."""
+        """
+        Return the modification instances of the graph, in application order.
+
+        Returns
+        -------
+        list of BaseModification
+            The modification instances.
+        """
         return [self._graph.nodes[name]["modification"] for name in self.application_order()]
 
     def application_order(self) -> List[str]:
-        """The order in which :meth:`apply_modifications` applies the modifications."""
+        """
+        Return the order in which :meth:`apply_modifications` applies the modifications.
+
+        Returns
+        -------
+        list of str
+            The ``Name:group`` names in topological order, with ties broken by phase and then by name.
+        """
         nodes = self._graph.nodes
         return list(nx.lexicographical_topological_sort(self._graph, key=lambda name: (int(nodes[name]["phase"]), name)))
 
@@ -103,7 +143,26 @@ class Alchemist:
     # ------------------------------------------------------------------ #
     @staticmethod
     def _normalise_kwargs(modifications_kwargs: Optional[Dict[str, Dict[str, Any]]], names: List[str]) -> Dict[str, Dict[str, Any]]:
-        """Copy of the keyword arguments, keyed by full ``Name:group`` names for the requested modifications."""
+        """
+        Return a copy of the keyword arguments, keyed by full ``Name:group`` names for the requested modifications.
+
+        Parameters
+        ----------
+        modifications_kwargs : dict of str to dict, optional
+            The keyword arguments of the modifications, keyed by ``Name`` or ``Name:group``.
+        names : list of str
+            The names of the requested modifications.
+
+        Returns
+        -------
+        dict of str to dict
+            The copy, where the entries of requested modifications use their full names.
+
+        Raises
+        ------
+        ValueError
+            If a modification has entries under both its short and its full name.
+        """
         kwargs = dict(modifications_kwargs or {})
         for name in names:
             full = ModificationName(name)
@@ -115,6 +174,24 @@ class Alchemist:
         return kwargs
 
     def _create(self, name: ModificationName) -> BaseModification:
+        """
+        Create a modification instance from its registered factory.
+
+        Parameters
+        ----------
+        name : ModificationName
+            The ``Name:group`` name of the modification.
+
+        Returns
+        -------
+        BaseModification
+            The new modification instance.
+
+        Raises
+        ------
+        ValueError
+            If no factory is registered for the name.
+        """
         factory = self._modification_factories.get(name.base)
         if factory is None:
             raise ValueError(
@@ -130,16 +207,78 @@ class Alchemist:
         excluded: Set[ModificationName],
         groups: Mapping[str, List[int]],
     ) -> Dict[str, _Node]:
-        """Step 1: the requested modifications and everything they require, without the excluded ones."""
+        """
+        Step 1: find the requested modifications and everything they require, without the excluded ones.
+
+        Parameters
+        ----------
+        requested : dict of ModificationName to float or None
+            The requested modifications and their lambda values.
+        kwargs : dict of str to dict
+            The keyword arguments of the modifications, keyed by full name.
+        excluded : set of ModificationName
+            The modifications to leave out.
+        groups : mapping of str to list of int
+            The atoms of each alchemical group.
+
+        Returns
+        -------
+        dict of str to _Node
+            The included modifications, by ``Name:group`` name, in order of first appearance.
+
+        Raises
+        ------
+        ValueError
+            If a requested modification is excluded, or a dependency is required with different atoms.
+        """
         nodes: Dict[str, _Node] = {}
 
-        def explicit_atoms(name):
+        def explicit_atoms(name: ModificationName) -> Optional[FrozenSet[int]]:
+            """
+            Return the atoms given for a modification, or those of its group.
+
+            Parameters
+            ----------
+            name : ModificationName
+                The ``Name:group`` name of the modification.
+
+            Returns
+            -------
+            frozenset of int or None
+                The ``alchemical_atoms`` of its keyword arguments, else the atoms of its group, else None.
+            """
             atoms = kwargs.get(name, {}).get("alchemical_atoms")
             if atoms is None:
                 atoms = groups.get(name.group)
             return None if atoms is None else frozenset(atoms)
 
-        def visit(name: ModificationName, lambda_value, inherited_atoms, requested_here: bool) -> bool:
+        def visit(
+            name: ModificationName, lambda_value: Optional[float], inherited_atoms: Optional[FrozenSet[int]], requested_here: bool
+        ) -> bool:
+            """
+            Add a modification and, recursively, its dependencies to ``nodes``.
+
+            Parameters
+            ----------
+            name : ModificationName
+                The ``Name:group`` name of the modification.
+            lambda_value : float or None
+                Its lambda value (None for a dependency).
+            inherited_atoms : frozenset of int or None
+                The atoms of the modification that brings it in, used if it has no atoms of its own.
+            requested_here : bool
+                True if the modification is requested, not only a dependency.
+
+            Returns
+            -------
+            bool
+                True if the modification is included, False if it is excluded.
+
+            Raises
+            ------
+            ValueError
+                If a requested modification is excluded, or the modification is required with different atoms.
+            """
             if name in excluded:
                 if requested_here:
                     raise ValueError(f"Modification '{name}' was requested but is excluded by another modification of its group.")
@@ -176,8 +315,29 @@ class Alchemist:
         return nodes
 
     @staticmethod
-    def _check_groups(requested: Dict[ModificationName, Optional[float]], kwargs, groups: Mapping[str, List[int]], strict: bool) -> None:
-        """Group names must be declared (when groups were given as a dict) and agree with any per-modification atoms."""
+    def _check_groups(
+        requested: Dict[ModificationName, Optional[float]], kwargs: Mapping[Any, Any], groups: Mapping[str, List[int]], strict: bool
+    ) -> None:
+        """
+        Check that group names are declared (when groups were given as a dict) and agree with any per-modification atoms.
+
+        Parameters
+        ----------
+        requested : dict of ModificationName to float or None
+            The requested modifications and their lambda values.
+        kwargs : mapping
+            The keyword arguments of the modifications.
+        groups : mapping of str to list of int
+            The atoms of each alchemical group.
+        strict : bool
+            Require the group of each requested modification to be in ``groups``.
+
+        Raises
+        ------
+        ValueError
+            If a group is not declared, or ``alchemical_atoms`` of a modification differ from the
+            atoms of its group.
+        """
         for name in requested:
             if strict and name.group not in groups:
                 raise ValueError(f"Alchemical group '{name.group}' of '{name}' is not declared; declared groups: {sorted(groups)}.")
@@ -190,7 +350,19 @@ class Alchemist:
 
     @staticmethod
     def _check_same_kind_disjoint(nodes: Dict[str, _Node]) -> None:
-        """One kind of modification must not act twice on the same atom (e.g. two LJSoftCore groups sharing atoms)."""
+        """
+        Check that one kind of modification does not act twice on the same atom (e.g. two LJSoftCore groups sharing atoms).
+
+        Parameters
+        ----------
+        nodes : dict of str to _Node
+            The included modifications, by ``Name:group`` name.
+
+        Raises
+        ------
+        ValueError
+            If two requested modifications of one kind share atoms.
+        """
         seen: Dict[str, List[Tuple[str, FrozenSet[int]]]] = {}
         for name, node in nodes.items():
             if not node.requested or node.alchemical_atoms is None:
@@ -206,6 +378,19 @@ class Alchemist:
 
     @staticmethod
     def _excluded_by(nodes: Dict[str, _Node]) -> Set[ModificationName]:
+        """
+        Return the modifications that the included ones exclude in their group.
+
+        Parameters
+        ----------
+        nodes : dict of str to _Node
+            The included modifications, by ``Name:group`` name.
+
+        Returns
+        -------
+        set of ModificationName
+            The names in ``excludes`` and ``skip_dependencies`` of each modification, in its group.
+        """
         excluded = set()
         for name, node in nodes.items():
             group = ModificationName(name).group
@@ -215,7 +400,24 @@ class Alchemist:
 
     @staticmethod
     def _merge_duplicates(nodes: Dict[str, _Node]) -> Dict[str, str]:
-        """Step 2: map every dependency that duplicates an earlier one (same kind, same atoms) to the one kept."""
+        """
+        Step 2: map every dependency that duplicates an earlier one (same kind, same atoms) to the one kept.
+
+        Parameters
+        ----------
+        nodes : dict of str to _Node
+            The included modifications, by ``Name:group`` name.
+
+        Returns
+        -------
+        dict of str to str
+            The name of each duplicate, mapped to the name of the copy that is kept.
+
+        Raises
+        ------
+        ValueError
+            If two dependencies of one kind have partly overlapping atoms.
+        """
         kept: Dict[Tuple[str, Optional[FrozenSet[int]]], str] = {}
         merged: Dict[str, str] = {}
         for name, node in nodes.items():  # insertion order: the first copy is kept
@@ -242,7 +444,7 @@ class Alchemist:
         additional_modifications: Optional[List[str]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         alchemical_groups: Optional[AlchemicalAtoms] = None,
-    ):
+    ) -> nx.DiGraph:
         """
         Create a graph of alchemical modifications to apply.
 
@@ -326,8 +528,8 @@ class Alchemist:
         system: _mm.System,
         alchemical_atoms: List[int],
         modifications_kwargs: Dict[str, Dict[str, Any]],
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Apply the alchemical modifications to the system.
@@ -412,15 +614,54 @@ class _ClassFactory(BaseModificationFactory):
     """Factory for a modification registered by its class."""
 
     def __init__(self, cls: Type[BaseModification]) -> None:
+        """
+        Initialize the factory.
+
+        Parameters
+        ----------
+        cls : type of BaseModification
+            The modification class that the factory creates.
+        """
         self.cls = cls
 
     def create_modification(self, *args: Any, **kwargs: Any) -> BaseModification:
-        """Create an instance of the registered class."""
+        """
+        Create an instance of the registered class.
+
+        Parameters
+        ----------
+        *args : Any
+            Positional arguments for the class.
+        **kwargs : Any
+            Keyword arguments for the class.
+
+        Returns
+        -------
+        BaseModification
+            The new instance.
+        """
         return self.cls(*args, **kwargs)
 
 
 def _as_factory(modification: Any) -> BaseModificationFactory:
-    """A factory for a modification class, a factory class or a factory instance."""
+    """
+    Return a factory for a modification class, a factory class or a factory instance.
+
+    Parameters
+    ----------
+    modification : Any
+        A ``BaseModification`` subclass, or a ``BaseModificationFactory`` subclass or instance.
+
+    Returns
+    -------
+    BaseModificationFactory
+        The factory.
+
+    Raises
+    ------
+    TypeError
+        If ``modification`` is none of these.
+    """
     if isinstance(modification, type) and issubclass(modification, BaseModification):
         return _ClassFactory(modification)
     if isinstance(modification, type) and issubclass(modification, BaseModificationFactory):

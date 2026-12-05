@@ -3,8 +3,8 @@ Free energies from the window outputs, with MBAR.
 
 :func:`load_windows` reads the output files of the windows and checks that they belong to one run:
 one file for each window, the same states, the same temperature and lambda schedule, and the same
-setup in the provenance. :func:`mbar` gives the free energies. The ``fes-ml-analyse`` command does
-both::
+setup in the provenance. :func:`mbar` gives the free energies. The ``fes-ml-analyse`` command
+(:mod:`fes_ml.cli.analyse`) does both::
 
     fes-ml-analyse OUTPUT_*/fes_window_*.h5
 
@@ -13,8 +13,6 @@ for each window, in window order, or one file of shape (windows, states, samples
 have no temperature, so give it with ``temperature_K``.
 """
 
-import argparse
-import json
 import logging
 import warnings
 from dataclasses import dataclass, field
@@ -44,10 +42,12 @@ class Windows:
 
     @property
     def n_states(self) -> int:
+        """The number of states."""
         return int(self.u_kn[0].shape[0])
 
     @property
     def n_samples(self) -> List[int]:
+        """The number of samples of each window."""
         return [u.shape[1] for u in self.u_kn]
 
 
@@ -68,24 +68,94 @@ class MBARResult:
 
     @property
     def kT_kj_mol(self) -> float:
+        """The value of kT in kJ/mol."""
         return GAS_CONSTANT_KJ * self.temperature_K
 
     def free_energy(self, first: int = 0, last: int = -1, unit: str = "kJ/mol") -> float:
-        """The free energy of state ``last`` minus that of state ``first``, in kJ/mol, kcal/mol or kT."""
+        """
+        Return the free energy of state ``last`` minus that of state ``first``, in kJ/mol, kcal/mol or kT.
+
+        Parameters
+        ----------
+        first : int, optional, default=0
+            The index of the first state.
+        last : int, optional, default=-1
+            The index of the last state.
+        unit : str, optional, default="kJ/mol"
+            The unit of the result: "kJ/mol", "kcal/mol" or "kT".
+
+        Returns
+        -------
+        float
+            The free energy difference, in ``unit``.
+
+        Raises
+        ------
+        ValueError
+            If ``unit`` is not known.
+        """
         return float(self.delta_f[first, last]) * self._scale(unit)
 
     def uncertainty(self, first: int = 0, last: int = -1, unit: str = "kJ/mol") -> float:
-        """The statistical uncertainty of :meth:`free_energy`."""
+        """
+        Return the statistical uncertainty of :meth:`free_energy`.
+
+        Parameters
+        ----------
+        first : int, optional, default=0
+            The index of the first state.
+        last : int, optional, default=-1
+            The index of the last state.
+        unit : str, optional, default="kJ/mol"
+            The unit of the result: "kJ/mol", "kcal/mol" or "kT".
+
+        Returns
+        -------
+        float
+            The uncertainty of the free energy difference, in ``unit``. NaN if MBAR could not compute it.
+
+        Raises
+        ------
+        ValueError
+            If ``unit`` is not known.
+        """
         return float(self.d_delta_f[first, last]) * self._scale(unit)
 
     def _scale(self, unit: str) -> float:
+        """
+        Return the factor that converts a value in kT to ``unit``.
+
+        Parameters
+        ----------
+        unit : str
+            The unit: "kT", "kJ/mol" or "kcal/mol".
+
+        Returns
+        -------
+        float
+            The value of 1 kT in ``unit``.
+
+        Raises
+        ------
+        ValueError
+            If ``unit`` is not known.
+        """
         scales = {"kT": 1.0, "kJ/mol": self.kT_kj_mol, "kcal/mol": self.kT_kj_mol / KJ_PER_KCAL}
         if unit not in scales:
             raise ValueError(f"unit must be one of {sorted(scales)}, not {unit!r}.")
         return scales[unit]
 
     def summary(self) -> Dict[str, Any]:
-        """The result as JSON data."""
+        """
+        Return the result as JSON data.
+
+        Returns
+        -------
+        dict of str to Any
+            The temperature, the number of samples, the free energy and its uncertainty from the
+            first to the last state (in kJ/mol and kcal/mol), and the ``delta_f``, ``d_delta_f`` and
+            ``overlap`` matrices as lists.
+        """
         return {
             "temperature_K": self.temperature_K,
             "n_samples": self.n_samples,
@@ -100,7 +170,24 @@ class MBARResult:
 
 
 def _read_legacy(path: str) -> List[np.ndarray]:
-    """The windows in a ``.npy`` file of fes-ml 0.3 or earlier."""
+    """
+    Return the windows in a ``.npy`` file of fes-ml 0.3 or earlier.
+
+    Parameters
+    ----------
+    path : str
+        The path of the ``.npy`` file.
+
+    Returns
+    -------
+    list of numpy.ndarray
+        One (states, samples) array for each window in the file.
+
+    Raises
+    ------
+    ValueError
+        If the array has neither 2 nor 3 dimensions.
+    """
     array = np.load(path)
     if array.ndim == 2:
         return [np.asarray(array, dtype=float)]
@@ -128,6 +215,7 @@ def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, st
     Returns
     -------
     Windows
+        The samples of all the windows, in window order.
     """
     if not paths:
         raise ValueError("No window files given.")
@@ -180,6 +268,22 @@ def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, st
 
 
 def _check_shapes(u_kn: List[np.ndarray], names: List[str]) -> None:
+    """
+    Check that there is one window for each state, and that the samples are usable.
+
+    Parameters
+    ----------
+    u_kn : list of numpy.ndarray
+        One (states, samples) array for each window.
+    names : list of str
+        One name for each window, for error messages.
+
+    Raises
+    ------
+    ValueError
+        If the number of windows is not the number of states, an array has the wrong shape or
+        no samples, or a reduced potential is not finite.
+    """
     n_states = u_kn[0].shape[0]
     if len(u_kn) != n_states:
         raise ValueError(f"There are {len(u_kn)} windows and {n_states} states: MBAR needs a window for each state.")
@@ -194,10 +298,12 @@ def _check_shapes(u_kn: List[np.ndarray], names: List[str]) -> None:
 
 def select_samples(windows: Windows, discard: int = 0, stride: int = 1, decorrelate: bool = False) -> List[np.ndarray]:
     """
-    The samples of each window that go to MBAR.
+    Return the samples of each window that go to MBAR.
 
     Parameters
     ----------
+    windows : Windows
+        The samples of all the windows.
     discard : int
         Remove the first ``discard`` samples of each window (equilibration).
     stride : int
@@ -205,6 +311,16 @@ def select_samples(windows: Windows, discard: int = 0, stride: int = 1, decorrel
     decorrelate : bool
         Then find the equilibrated part of each window and keep uncorrelated samples, with
         ``pymbar.timeseries``. The time series is the reduced potential in the state of the window.
+
+    Returns
+    -------
+    list of numpy.ndarray
+        The selected (states, samples) array of each window.
+
+    Raises
+    ------
+    ValueError
+        If ``discard`` or ``stride`` is not valid, or a window has no samples left.
     """
     if discard < 0 or stride < 1:
         raise ValueError("discard must be 0 or more, and stride 1 or more.")
@@ -226,9 +342,25 @@ def select_samples(windows: Windows, discard: int = 0, stride: int = 1, decorrel
 
 def mbar(windows: Windows, discard: int = 0, stride: int = 1, decorrelate: bool = False) -> MBARResult:
     """
-    The free energies of the states, with MBAR (pymbar).
+    Return the free energies of the states, with MBAR (pymbar).
 
     The samples are chosen with :func:`select_samples`. Window k must sample state k.
+
+    Parameters
+    ----------
+    windows : Windows
+        The samples of all the windows.
+    discard : int, optional, default=0
+        Remove the first ``discard`` samples of each window.
+    stride : int, optional, default=1
+        Then keep every ``stride``-th sample.
+    decorrelate : bool, optional, default=False
+        Then keep only uncorrelated samples (see :func:`select_samples`).
+
+    Returns
+    -------
+    MBARResult
+        The free energy differences, their uncertainties and the overlap matrix.
     """
     import pymbar
 
@@ -249,34 +381,3 @@ def mbar(windows: Windows, discard: int = 0, stride: int = 1, decorrelate: bool 
         temperature_K=windows.temperature_K,
         n_samples=n_k,
     )
-
-
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    """The ``fes-ml-analyse`` command."""
-    parser = argparse.ArgumentParser(prog="fes-ml-analyse", description="Free energy of a fes-ml run with MBAR.")
-    parser.add_argument("files", nargs="+", help="window output files (.h5), or .npy files of fes-ml 0.3 in window order")
-    parser.add_argument("--temperature", type=float, help="temperature in K (needed for .npy files)")
-    parser.add_argument("--discard", type=int, default=0, help="samples to remove from the start of each window")
-    parser.add_argument("--stride", type=int, default=1, help="keep every n-th sample")
-    parser.add_argument("--decorrelate", action="store_true", help="detect equilibration and keep uncorrelated samples")
-    parser.add_argument("--allow-mixed", action="store_true", help="use windows that ran with a different setup")
-    parser.add_argument("--json", help="write the result to this JSON file")
-    args = parser.parse_args(argv)
-
-    windows = load_windows(args.files, temperature_K=args.temperature, strict=not args.allow_mixed)
-    result = mbar(windows, args.discard, args.stride, args.decorrelate)
-    overlap = min(result.overlap[i, i + 1] for i in range(windows.n_states - 1)) if windows.n_states > 1 else 1.0
-    print(f"{windows.n_states} states at {result.temperature_K:g} K, samples per window: {result.n_samples}")
-    print(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
-    print(f"                               = {result.free_energy(unit='kcal/mol'):.3f} +- {result.uncertainty(unit='kcal/mol'):.3f} kcal/mol")
-    print(f"Smallest overlap between neighbouring states: {overlap:.3f}")
-    if overlap < 0.03:
-        print("The overlap is low: add states between the neighbours with low overlap.")
-    if args.json:
-        with open(args.json, "w") as handle:
-            json.dump(result.summary(), handle, indent=1)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

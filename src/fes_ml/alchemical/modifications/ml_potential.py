@@ -25,9 +25,21 @@ MACE_OFF_MODELS = ("mace-off23-small", "mace-off23-medium", "mace-off23-large")
 
 def torch_implementation(name: str, options: dict) -> Optional[str]:
     """
-    How fes-ml runs the ML potential ``name`` itself: "emle", "torchani", or None (openmm-ml).
+    Return how fes-ml runs the ML potential ``name`` itself: "emle", "torchani", or None (openmm-ml).
 
     emle-engine's models (with no MM atoms) run in a CUDA graph; TorchANI's do not.
+
+    Parameters
+    ----------
+    name : str
+        The name of the ML potential, as in openmm-ml.
+    options : dict
+        The options of the MLPotential. With a ``modelPath``, openmm-ml runs the model.
+
+    Returns
+    -------
+    str or None
+        "emle", "torchani", or None if openmm-ml runs the model.
     """
     if options.get("modelPath") is not None:
         return None
@@ -42,10 +54,22 @@ def torch_implementation(name: str, options: dict) -> Optional[str]:
 
 def scales_itself(context: Optional[AlchemicalContext], group: str) -> bool:
     """
-    Whether the ML force of ``group`` multiplies its energy by the MLInterpolation lambda.
+    Return whether the ML force of ``group`` multiplies its energy by the MLInterpolation lambda.
 
     That is when fes-ml runs the ML potential itself, the group has an MLInterpolation, and no
     MLCorrection (whose CustomCVForce scales the ML force).
+
+    Parameters
+    ----------
+    context : AlchemicalContext or None
+        The modifications being applied, or None for a modification applied on its own.
+    group : str
+        The alchemical group.
+
+    Returns
+    -------
+    bool
+        True if the ML force scales its own energy.
     """
     if context is None:
         return False
@@ -56,6 +80,19 @@ def scales_itself(context: Optional[AlchemicalContext], group: str) -> bool:
 
 
 def _has_module(name: str) -> bool:
+    """
+    Return True if the module ``name`` can be imported, without importing it.
+
+    Parameters
+    ----------
+    name : str
+        The full name of the module.
+
+    Returns
+    -------
+    bool
+        True if the module is found.
+    """
     import importlib.util
 
     try:
@@ -65,6 +102,19 @@ def _has_module(name: str) -> bool:
 
 
 def kwargs_without_lambda(kwargs: dict) -> dict:
+    """
+    Return a copy of ``kwargs`` without the ``lambda_value`` key.
+
+    Parameters
+    ----------
+    kwargs : dict
+        The keyword arguments of a modification.
+
+    Returns
+    -------
+    dict
+        The keyword arguments without ``lambda_value``.
+    """
     return {key: value for key, value in kwargs.items() if key != "lambda_value"}
 
 
@@ -90,8 +140,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         name: str = "ani2x",
         modelPath: Optional[str] = None,
         forceGroup: Optional[int] = None,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Add a ML potential to the System.
@@ -111,7 +161,9 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         forceGroup : int, optional
             The force group of the ML force. None is group 1 for the models fes-ml runs itself (with
             its other torch forces), and 0 for openmm-ml's.
-        kwargs : dict
+        *args : Any
+            Positional arguments for openmm-ml's ``addForces``.
+        **kwargs : Any
             For ANI-2x and ANI-1ccx, which fes-ml runs itself: ``device`` (default CUDA if
             available), ``modelIndex`` (one model of the ensemble), ``torch_force`` ("auto",
             "torchscript" or "compile"), ``cuda_graph`` (default True), ``fused_ops``
@@ -165,7 +217,27 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         forceGroup: Optional[int],
         options: dict,
     ) -> None:
-        """Add the ML potential as a torch force, named like openmm-ml's (``TorchForce``)."""
+        """
+        Add the ML potential as a torch force, named like openmm-ml's (``TorchForce``).
+
+        Parameters
+        ----------
+        system : openmm.System
+            The System to modify.
+        alchemical_atoms : list of int
+            The indices of the ML atoms.
+        topology : openmm.app.Topology
+            The Topology, for the elements of the ML atoms.
+        name : str
+            The name of the ML potential: "ani2x", "ani1ccx" or a MACE-OFF23 model.
+        implementation : str
+            "emle" or "torchani", as given by :func:`torch_implementation`.
+        forceGroup : int or None
+            The force group of the force. None puts it in group 1, with the other torch forces.
+        options : dict
+            The other options of the MLPotential, such as ``device``, ``modelIndex``,
+            ``torch_force``, ``cuda_graph``, ``fused_ops`` and ``precision``.
+        """
         import torch
 
         from ..._torch import models

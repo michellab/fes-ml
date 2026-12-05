@@ -34,7 +34,7 @@ dependencies = [
 
 [project.scripts]
 fes-ml = "fes_ml.cli:main"
-fes-ml-analyse = "fes_ml.analysis:main"
+fes-ml-analyse = "fes_ml.cli.analyse:main"
 
 [project.readme]
 file = "README.md"
@@ -89,8 +89,16 @@ fix = true
 line-length = 144
 
 [tool.ruff.lint]
-select = ["E", "F", "I"]
-ignore = ["E203"]
+select = ["E", "F", "I", "D", "ANN"]
+ignore = ["E203", "ANN401"]  # Any is allowed
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "ANN"]
+"examples/**" = ["D", "ANN"]
+"docs/**" = ["D", "ANN"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["fes_ml"]
@@ -101,6 +109,8 @@ force-single-line = false
 python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
 # Lenient start (Phase 4): tighten module by module.
 ignore_missing_imports = true
 implicit_optional = true

@@ -19,6 +19,14 @@ class SharedContext:
     """
 
     def __init__(self, context: _mm.Context) -> None:
+        """
+        Wrap a Context and find which force groups can reuse torch energies.
+
+        Parameters
+        ----------
+        context : openmm.Context
+            The Context that the windows share.
+        """
         self.context = context
         self.active: Optional[AlchemicalState] = None
         self._saved: Dict[int, _mm.State] = {}
@@ -26,13 +34,28 @@ class SharedContext:
         self.reuse: Optional[_LinearGroups] = _linear_groups(context.getSystem())
 
     def set_parameters(self, parameters: Dict[str, float]) -> None:
-        """Set global parameters without touching coordinates."""
+        """
+        Set global parameters without touching coordinates.
+
+        Parameters
+        ----------
+        parameters : dict of str to float
+            The values of the global parameters, by name. Names that the Context does not have are
+            skipped.
+        """
         for name, value in parameters.items():
             if name in self._known:
                 self.context.setParameter(name, value)
 
     def activate(self, state: AlchemicalState) -> None:
-        """Make ``state`` the window the Context simulates."""
+        """
+        Make ``state`` the window the Context simulates.
+
+        Parameters
+        ----------
+        state : AlchemicalState
+            The window to activate. Its saved coordinates and velocities, if any, are restored.
+        """
         if self.active is state:
             return
         if self.active is not None:
@@ -54,7 +77,19 @@ class _LinearGroups:
 
 
 def _torch_force_parameters(force: _mm.Force) -> Optional[List[str]]:
-    """The global parameters of a torch force, or None if ``force`` is not one."""
+    """
+    Return the global parameters of a torch force, or None if ``force`` is not one.
+
+    Parameters
+    ----------
+    force : openmm.Force
+        The force to check: a TorchForce, a PythonTorchForce, a PythonForce or another force.
+
+    Returns
+    -------
+    list of str or None
+        The names of the global parameters of the torch force, or None if it is not a torch force.
+    """
     try:
         import openmmtorch
     except ImportError:
@@ -74,11 +109,23 @@ def _torch_force_parameters(force: _mm.Force) -> Optional[List[str]]:
 
 def _is_linear(force: _mm.Force, parameters: List[str]) -> bool:
     """
-    Whether the energy of a torch force is linear in its global parameters, with no constant term.
+    Return whether the energy of a torch force is linear in its global parameters, with no constant term.
 
     fes-ml builds its torch forces so: EMLEPotential (lambda * E_EMLE, or lambda_interpolate * E_vac
     + lambda_emle * E_EMLE) and the ML potentials it scales by the MLInterpolation lambda. A force
     with no global parameters is constant across windows.
+
+    Parameters
+    ----------
+    force : openmm.Force
+        The torch force. Its name tells which fes-ml modification made it.
+    parameters : list of str
+        The global parameters of the force.
+
+    Returns
+    -------
+    bool
+        True if the energy is linear in ``parameters``.
     """
     if not parameters:
         return True
@@ -89,7 +136,21 @@ def _is_linear(force: _mm.Force, parameters: List[str]) -> bool:
 
 
 def _linear_groups(system: _mm.System) -> Optional[_LinearGroups]:
-    """The force groups of the torch forces, if they hold no other force and all are linear."""
+    """
+    Return the force groups of the torch forces, if they hold no other force and all are linear.
+
+    Parameters
+    ----------
+    system : openmm.System
+        The System of the shared Context.
+
+    Returns
+    -------
+    _LinearGroups or None
+        The torch force groups, the other force groups and the global parameters of the torch
+        forces, or None if there are no torch forces, one is not linear, or a group mixes torch
+        and other forces.
+    """
     groups: Set[int] = set()
     others: Set[int] = set()
     parameters: List[str] = []
@@ -109,8 +170,21 @@ def _linear_groups(system: _mm.System) -> Optional[_LinearGroups]:
 
 def _reused_energies(shared: "SharedContext", states: Sequence[AlchemicalState]) -> List[_unit.Quantity]:
     """
-    The energies of ``states`` (which share ``shared``) at the current positions, running the torch
-    forces only once per global parameter (and once at zero), not once per window.
+    Return the energies of ``states`` (which share ``shared``) at the current positions.
+
+    The torch forces run only once per global parameter (and once at zero), not once per window.
+
+    Parameters
+    ----------
+    shared : SharedContext
+        The shared Context, with a reuse plan.
+    states : sequence of AlchemicalState
+        The windows that share the Context.
+
+    Returns
+    -------
+    list of openmm.unit.Quantity
+        The potential energy of each state, in the order of ``states``.
     """
     plan = shared.reuse
     assert plan is not None
@@ -119,6 +193,14 @@ def _reused_energies(shared: "SharedContext", states: Sequence[AlchemicalState])
     saved = {name: current[name] for name in plan.parameters}
 
     def torch_energy() -> _unit.Quantity:
+        """
+        Return the energy of the torch force groups at the current global parameters.
+
+        Returns
+        -------
+        openmm.unit.Quantity
+            The potential energy of the torch force groups.
+        """
         return context.getState(getEnergy=True, groups=plan.groups).getPotentialEnergy()
 
     for name in plan.parameters:
@@ -144,7 +226,19 @@ def _reused_energies(shared: "SharedContext", states: Sequence[AlchemicalState])
 
 
 def thermal_energy(state: AlchemicalState) -> _unit.Quantity:
-    """kT (per mole) at the temperature of the state's integrator."""
+    """
+    Return kT (per mole) at the temperature of the state's integrator.
+
+    Parameters
+    ----------
+    state : AlchemicalState
+        The state. Its integrator has ``getTemperature()`` or a ``temperature`` attribute.
+
+    Returns
+    -------
+    openmm.unit.Quantity
+        The molar thermal energy N_A * k_B * T.
+    """
     try:
         temperature = state.integrator.getTemperature()
     except AttributeError:
@@ -154,12 +248,28 @@ def thermal_energy(state: AlchemicalState) -> _unit.Quantity:
 
 def reduced_potentials(states: Sequence[AlchemicalState], positions: Any, box_vectors: Any, kT: _unit.Quantity) -> List[float]:
     """
-    Reduced potential energy u = U / kT of one configuration in every state.
+    Return the reduced potential energy u = U / kT of one configuration in every state.
 
     States that share a Context get the configuration once and are evaluated by changing the global
     parameters; the parameters of the window that Context simulates are restored afterwards. For
     them, the torch forces (ML potentials, EMLE), whose energy is linear in their lambda parameters,
     run once per parameter rather than once per window, when they have force groups of their own.
+
+    Parameters
+    ----------
+    states : sequence of AlchemicalState
+        The states in which the configuration is evaluated.
+    positions : Any
+        The positions of the configuration, in a form that ``Context.setPositions`` takes.
+    box_vectors : Any
+        The three box vectors of the configuration.
+    kT : openmm.unit.Quantity
+        The molar thermal energy.
+
+    Returns
+    -------
+    list of float
+        The reduced potential of the configuration in each state, in the order of ``states``.
     """
     energies: List[Optional[float]] = [None] * len(states)
     configured: List[_mm.Context] = []

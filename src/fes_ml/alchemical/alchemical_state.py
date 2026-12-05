@@ -58,7 +58,7 @@ class AlchemicalState:
         if self.shared is not None:
             self.shared.activate(self)
 
-    def check_integrity(self):
+    def check_integrity(self) -> None:
         """Check that the state holds OpenMM objects and a modifications dict; raise ``TypeError`` if not."""
         if not isinstance(self.system, _mm.System):
             raise TypeError("System is not an OpenMM System.")

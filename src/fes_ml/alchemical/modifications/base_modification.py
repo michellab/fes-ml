@@ -37,7 +37,27 @@ class ModificationName(str):
     group: str
 
     def __new__(cls, name: str, group: Optional[str] = None) -> "ModificationName":
-        """Build from ``"Name"``, ``"Name:group"`` or ``("Name", "group")``."""
+        """
+        Build from ``"Name"``, ``"Name:group"`` or ``("Name", "group")``.
+
+        Parameters
+        ----------
+        name : str
+            ``"Name"`` or ``"Name:group"`` if ``group`` is None, else the base name.
+        group : str, optional, default=None
+            The alchemical group. If None, it is read from ``name``, with ``"default"`` when
+            ``name`` has no group.
+
+        Returns
+        -------
+        ModificationName
+            The full name ``"Name:group"``, with ``base`` and ``group`` set.
+
+        Raises
+        ------
+        ValueError
+            If the base name is empty, or a part has a colon.
+        """
         if group is None:
             base, _, group = str(name).partition(":")
             group = group or cls.DEFAULT_GROUP
@@ -73,7 +93,19 @@ class AlchemicalContext:
     modifications: Tuple[GroupModification, ...]
 
     def of_kind(self, base_name: str) -> Dict[str, GroupModification]:
-        """The modifications of one kind (e.g. ``"LJSoftCore"``), by alchemical group."""
+        """
+        Return the modifications of one kind (e.g. ``"LJSoftCore"``), by alchemical group.
+
+        Parameters
+        ----------
+        base_name : str
+            The ``Name`` of the modifications.
+
+        Returns
+        -------
+        dict of str to GroupModification
+            The modifications of that kind, by alchemical group.
+        """
         return {m.name.group: m for m in self.modifications if m.name.base == base_name}
 
 
@@ -130,7 +162,19 @@ class BaseModification(ABC):
 
     @classmethod
     def lambda_parameter_for(cls, group: str) -> Optional[str]:
-        """Global parameter holding the lambda of ``group``: the base name, suffixed for named groups."""
+        """
+        Return the global parameter holding the lambda of ``group``: the base name, suffixed for named groups.
+
+        Parameters
+        ----------
+        group : str
+            The alchemical group. ``""`` and ``"default"`` give the base name.
+
+        Returns
+        -------
+        str or None
+            The name of the global parameter, or None if the class has no ``LAMBDA_PARAMETER``.
+        """
         if cls.LAMBDA_PARAMETER is None:
             return None
         return cls.LAMBDA_PARAMETER if group in ("", "default") else f"{cls.LAMBDA_PARAMETER}_{group}"
@@ -152,7 +196,7 @@ class BaseModification(ABC):
     skip_dependencies: Sequence[str] = ()  # old name of ``excludes``
     alchemical_context: Optional[AlchemicalContext] = None
 
-    def __init__(self, modification_name: str = None):
+    def __init__(self, modification_name: str = None) -> None:
         """
         Initialize the BaseModification.
 
@@ -169,11 +213,21 @@ class BaseModification(ABC):
             )
         self.modification_name = modification_name
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
         """
         Initialize the subclass.
 
         Force subclasses to override the NAME attribute.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Keyword arguments for ``object.__init_subclass__``.
+
+        Raises
+        ------
+        NotImplementedError
+            If the subclass does not override ``NAME``.
         """
         super().__init_subclass__(**kwargs)
         if cls.NAME is NotImplemented:
@@ -185,11 +239,18 @@ class BaseModification(ABC):
     @abstractmethod
     def apply(
         self,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Apply the modification to the system.
+
+        Parameters
+        ----------
+        *args : Any
+            Positional arguments of the modification, usually the system.
+        **kwargs : Any
+            Keyword arguments of the modification, such as ``alchemical_atoms`` and ``lambda_value``.
 
         Returns
         -------
@@ -200,6 +261,25 @@ class BaseModification(ABC):
 
     @classmethod
     def _edit_dependencies(cls, attribute: str, name: str, add: bool, beginning: bool = False) -> None:
+        """
+        Add a name to, or remove it from, a dependency attribute of this class.
+
+        Parameters
+        ----------
+        attribute : str
+            The name of the attribute, such as ``"pre_dependencies"``.
+        name : str
+            The name of the dependency.
+        add : bool
+            Add the name if True, remove it if False.
+        beginning : bool, optional, default=False
+            When adding, put the name first instead of last.
+
+        Raises
+        ------
+        ValueError
+            If the name to remove is not in the attribute.
+        """
         current = tuple(getattr(cls, attribute))
         if add:
             setattr(cls, attribute, (name, *current) if beginning else (*current, name))
@@ -210,22 +290,64 @@ class BaseModification(ABC):
 
     @classmethod
     def add_pre_dependency(cls, name: str, beggining: bool = False) -> None:
-        """Add a pre-dependency to this modification class (``beggining`` puts it first)."""
+        """
+        Add a pre-dependency to this modification class (``beggining`` puts it first).
+
+        Parameters
+        ----------
+        name : str
+            The name of the dependency.
+        beggining : bool, optional, default=False
+            Put the dependency first instead of last.
+        """
         cls._edit_dependencies("pre_dependencies", name, add=True, beginning=beggining)
 
     @classmethod
     def remove_pre_dependency(cls, name: str) -> None:
-        """Remove a pre-dependency from this modification class."""
+        """
+        Remove a pre-dependency from this modification class.
+
+        Parameters
+        ----------
+        name : str
+            The name of the dependency.
+
+        Raises
+        ------
+        ValueError
+            If ``name`` is not a pre-dependency.
+        """
         cls._edit_dependencies("pre_dependencies", name, add=False)
 
     @classmethod
     def add_post_dependency(cls, name: str, beggining: bool = False) -> None:
-        """Add a post-dependency to this modification class (``beggining`` puts it first)."""
+        """
+        Add a post-dependency to this modification class (``beggining`` puts it first).
+
+        Parameters
+        ----------
+        name : str
+            The name of the dependency.
+        beggining : bool, optional, default=False
+            Put the dependency first instead of last.
+        """
         cls._edit_dependencies("post_dependencies", name, add=True, beginning=beggining)
 
     @classmethod
     def remove_post_dependency(cls, name: str) -> None:
-        """Remove a post-dependency from this modification class."""
+        """
+        Remove a post-dependency from this modification class.
+
+        Parameters
+        ----------
+        name : str
+            The name of the dependency.
+
+        Raises
+        ------
+        ValueError
+            If ``name`` is not a post-dependency.
+        """
         cls._edit_dependencies("post_dependencies", name, add=False)
 
     @staticmethod
@@ -275,7 +397,7 @@ class BaseModificationFactory(ABC):
     """
 
     @abstractmethod
-    def create_modification(self, modification_name: str = None, *args, **kwargs) -> BaseModification:
+    def create_modification(self, modification_name: str = None, *args: Any, **kwargs: Any) -> BaseModification:
         """
         Create an instance of the modification.
 
@@ -283,6 +405,10 @@ class BaseModificationFactory(ABC):
         ----------
         modification_name : str, optional
             Custom name for this modification instance.
+        *args : Any
+            Positional arguments for the modification.
+        **kwargs : Any
+            Keyword arguments for the modification.
 
         Returns
         -------
@@ -298,6 +424,13 @@ def copy_nonbonded_exclusions(system: _mm.System, force: _mm.CustomNonbondedForc
 
     OpenMM requires all nonbonded forces to share the same exclusions on some platforms (CPU),
     and excluded pairs (e.g. bonded neighbours) must not get a second nonbonded interaction.
+
+    Parameters
+    ----------
+    system : openmm.System
+        The system whose NonbondedForce exceptions are copied.
+    force : openmm.CustomNonbondedForce
+        The force that gets the exclusions. Pairs it already excludes are not added again.
     """
     existing = {tuple(sorted(force.getExclusionParticles(i))) for i in range(force.getNumExclusions())}
     for nonbonded in system.getForces():

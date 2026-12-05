@@ -43,7 +43,21 @@ def whole(xyz: torch.Tensor, cell: torch.Tensor) -> torch.Tensor:
 
 
 def _angstrom(nm: torch.Tensor, device: torch.device) -> torch.Tensor:
-    """Convert positions or box vectors in nm to Angstrom, as float32 on ``device``."""
+    """
+    Convert positions or box vectors in nm to Angstrom, as float32 on ``device``.
+
+    Parameters
+    ----------
+    nm : torch.Tensor
+        Positions or box vectors in nm.
+    device : torch.device
+        The device of the result.
+
+    Returns
+    -------
+    torch.Tensor
+        The values in Angstrom, as float32 on ``device``.
+    """
     return nm.to(device=device, dtype=torch.float32) * 10.0
 
 
@@ -65,6 +79,7 @@ class TorchANIEnergy(torch.nn.Module):
     species: torch.Tensor
 
     def __init__(self, model: torch.nn.Module, atomic_numbers: List[int]) -> None:
+        """Register the model and its buffers (see the class docstring for the parameters)."""
         super().__init__()
         self.model = model
         self.register_buffer("species", torch.tensor([atomic_numbers], dtype=torch.long))
@@ -97,6 +112,7 @@ class EMLEVacuumEnergy(torch.nn.Module):
     no_positions: torch.Tensor
 
     def __init__(self, model: torch.nn.Module, atomic_numbers: List[int]) -> None:
+        """Register the model and its buffers (see the class docstring for the parameters)."""
         super().__init__()
         self.model = model
         self.register_buffer("atomic_numbers", torch.tensor(atomic_numbers, dtype=torch.long))
@@ -126,12 +142,28 @@ class _MLForce(torch.nn.Module):
     ml: torch.Tensor
 
     def __init__(self, energy: torch.nn.Module, ml: List[int]) -> None:
+        """Register the energy module and the ML atoms (see the class docstring for the parameters)."""
         super().__init__()
         self.energy = energy
         self.register_buffer("ml", torch.tensor(ml, dtype=torch.long))
 
     def ml_energy(self, positions: torch.Tensor, boxvectors: Optional[torch.Tensor]) -> torch.Tensor:
-        """Return the energy in kJ/mol, on the model's device, of the ML atoms."""
+        """
+        Return the energy in kJ/mol, on the model's device, of the ML atoms.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            The positions of all atoms in nm, shape (N, 3).
+        boxvectors : torch.Tensor, optional
+            The box vectors in nm, shape (3, 3), or None for a non-periodic System. With box
+            vectors, the ML region is made whole first.
+
+        Returns
+        -------
+        torch.Tensor
+            The energy of the ML atoms in kJ/mol.
+        """
         xyz = _angstrom(positions, self.ml.device)[self.ml]
         if boxvectors is not None:
             xyz = whole(xyz, _angstrom(boxvectors, self.ml.device))
@@ -139,7 +171,23 @@ class _MLForce(torch.nn.Module):
         return result
 
     def scaled(self, energy: torch.Tensor, lam: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
-        """Return ``lam * energy`` on the device of the positions."""
+        """
+        Return ``lam * energy`` on the device of the positions.
+
+        Parameters
+        ----------
+        energy : torch.Tensor
+            The energy in kJ/mol, on the model's device.
+        lam : torch.Tensor
+            The lambda.
+        positions : torch.Tensor
+            The positions, whose device the result goes to.
+
+        Returns
+        -------
+        torch.Tensor
+            The scaled energy, as float64.
+        """
         return (energy * lam.to(device=self.ml.device, dtype=torch.float64)).to(positions.device)
 
 
@@ -226,6 +274,7 @@ class _Embedding(torch.nn.Module):
         with_vacuum: bool = False,
         vacuum_uses_lambda: bool = False,
     ) -> None:
+        """Register the model and its buffers (see the class docstring for the parameters)."""
         super().__init__()
         is_mm = torch.ones(n_atoms, dtype=torch.bool)
         is_mm[torch.tensor(ml, dtype=torch.long)] = False
@@ -243,7 +292,25 @@ class _Embedding(torch.nn.Module):
     def energy(
         self, positions: torch.Tensor, cell: Optional[torch.Tensor], lambda_vac: Optional[torch.Tensor], lambda_emb: torch.Tensor
     ) -> torch.Tensor:
-        """Return the energy in kJ/mol, on the device of the positions (nm)."""
+        """
+        Return the energy in kJ/mol, on the device of the positions (nm).
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            The positions of all atoms in nm, shape (N, 3).
+        cell : torch.Tensor, optional
+            The box vectors in nm, shape (3, 3), or None for a non-periodic System.
+        lambda_vac : torch.Tensor, optional
+            The lambda of the in vacuo energy (combined models only). None scales it by 1.
+        lambda_emb : torch.Tensor
+            The lambda of the EMLE energy.
+
+        Returns
+        -------
+        torch.Tensor
+            The energy in kJ/mol, as float64.
+        """
         device = self.ml.device
         xyz = _angstrom(positions, device)
         if cell is not None:
@@ -271,7 +338,23 @@ class _Embedding(torch.nn.Module):
         return result
 
     def one_lambda(self, positions: torch.Tensor, cell: Optional[torch.Tensor], lam: torch.Tensor) -> torch.Tensor:
-        """Return the energy in kJ/mol with one lambda."""
+        """
+        Return the energy in kJ/mol with one lambda.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            The positions of all atoms in nm, shape (N, 3).
+        cell : torch.Tensor, optional
+            The box vectors in nm, or None for a non-periodic System.
+        lam : torch.Tensor
+            The lambda of the EMLE energy, and of the in vacuo energy if ``vacuum_uses_lambda``.
+
+        Returns
+        -------
+        torch.Tensor
+            The energy in kJ/mol.
+        """
         if self.vacuum_uses_lambda:
             return self.energy(positions, cell, lam, lam)
         return self.energy(positions, cell, None, lam)

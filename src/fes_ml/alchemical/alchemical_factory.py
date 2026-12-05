@@ -2,7 +2,7 @@
 
 import importlib
 import logging
-from typing import Dict, Union
+from typing import Any, Dict, Union
 
 from .alchemical_state import AlchemicalState
 from .strategies.base_strategy import AlchemicalStateCreationStrategy
@@ -68,7 +68,7 @@ class AlchemicalStateFactory:
             strategy = self.strategies[name] = getattr(module, class_name)()
         return strategy
 
-    def create_alchemical_state(self, strategy_name: str = "openff", *args, **kwargs) -> AlchemicalState:
+    def create_alchemical_state(self, strategy_name: str = "openff", *args: Any, **kwargs: Any) -> AlchemicalState:
         """
         Create an alchemical state for the given λ values.
 
@@ -76,6 +76,10 @@ class AlchemicalStateFactory:
         ----------
         strategy_name : str, default='openff'
             The name of the strategy to create the alchemical state.
+        *args : Any
+            Positional arguments for the ``create_alchemical_state`` method of the strategy.
+        **kwargs : Any
+            Keyword arguments for the ``create_alchemical_state`` method of the strategy.
 
         Returns
         -------

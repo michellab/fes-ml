@@ -1,7 +1,7 @@
 """Module for the ChargeScalingModification class."""
 
 import logging
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import openmm as _mm
 
@@ -22,7 +22,17 @@ class ChargeScalingModification(BaseModification):
 
     LAMBDA_PARAMETER = "lambda_electrostatics"
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """
+        Initialize the modification.
+
+        Parameters
+        ----------
+        *args : Any
+            Positional arguments for ``BaseModification.__init__``.
+        **kwargs : Any
+            Keyword arguments for ``BaseModification.__init__``.
+        """
         super().__init__(*args, **kwargs)
         self._uses_parameter = False
 
@@ -37,8 +47,8 @@ class ChargeScalingModification(BaseModification):
         alchemical_atoms: List[int],
         lambda_value: float,
         use_global_parameter: bool = True,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Scale the charges of the alchemical atoms in the System.
@@ -60,6 +70,10 @@ class ChargeScalingModification(BaseModification):
             platform; on CUDA, OpenMM's PME takes a different code path when offsets exist, which
             shifts energies by ~4e-4 kJ/mol (double) on a 5,000-atom box, 25-100x less than CUDA's
             own difference from the Reference platform.
+        *args : Any
+            Not used.
+        **kwargs : Any
+            Not used.
 
         Returns
         -------
