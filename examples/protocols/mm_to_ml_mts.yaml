@@ -1,0 +1,48 @@
+# MM to ML/MM correction of benzene in water, with multiple time stepping.
+#
+# MLCorrection adds lambda * (E_ML - E_MM) of benzene to the MM energy. The correction changes
+# slowly in time, so the integrator evaluates it once per time step of 2 fs. It evaluates the
+# other forces twice per time step, every 1 fs. ANI-2x is the most expensive force, so this
+# halves its cost. python/mts.py is the same run from Python.
+#
+# Needs: the ml extra, and a GPU.
+#
+# Check:    fes-ml validate mm_to_ml_mts.yaml
+# Run:      fes-ml run mm_to_ml_mts.yaml             (all windows, then MBAR)
+#           fes-ml run mm_to_ml_mts.yaml --window 3  (one window, one job per window)
+# Analyse:  fes-ml analyse mm_to_ml_mts.yaml
+schema_version: 2
+name: benzene_mts
+description: MM to ANI-2x correction of benzene in water, with multiple time stepping.
+
+system:
+  strategy: openff
+  ligand: {smiles: "c1ccccc1"}
+  solvent: {smiles: "O", count: 1000}
+  force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
+
+# 6 windows, from MM (0) to ML/MM (1).
+alchemical_groups:
+  ligand:
+    selection: ligand               # all atoms of benzene, the first molecule
+    modifications:
+      MLCorrection: {lambdas: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]}
+      MLPotential: {name: ani2x}    # no lambdas: MLCorrection uses it
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 2 fs                    # the outer time step
+  nonbonded: {method: pme, cutoff: 10 A}
+  mts:
+    slow: [MLCorrection]            # once per time step
+    inner_steps: 2                  # all other forces: twice per time step
+
+sampling:
+  minimisation: {max_iterations: 1000}
+  equilibration: {steps: 25_000}                                # 50 ps
+  production: {iterations: 1000, steps_per_iteration: 500}      # 1000 samples, 1 ps apart
+
+checkpoint: {every: 50}
+output: {directory: results/mm_to_ml_mts}
+analysis: {discard: 0, decorrelate: true}

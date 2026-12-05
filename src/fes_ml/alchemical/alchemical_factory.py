@@ -98,3 +98,4 @@ class AlchemicalStateFactory:
 alchemical_factory = AlchemicalStateFactory()
 alchemical_factory.register_strategy("sire", "fes_ml.alchemical.strategies.sire_strategy:SireCreationStrategy")
 alchemical_factory.register_strategy("openff", "fes_ml.alchemical.strategies.openff_strategy:OpenFFCreationStrategy")
+alchemical_factory.register_strategy("openmm", "fes_ml.alchemical.strategies.openmm_strategy:OpenMMCreationStrategy")

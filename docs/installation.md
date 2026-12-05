@@ -1,16 +1,17 @@
 # Installation
 
 fes-ml needs Python 3.10 or later. Its core (`import fes_ml`) needs only OpenMM, NumPy and
-networkx. The system builders, the potentials and the tools are optional extras. Install only
-the extras that you use.
+networkx. The core includes the openmm creation strategy, which reads Amber, GROMACS, CHARMM
+and PDB files. The other system builders, the potentials and the tools are optional extras.
+Install only the extras that you use.
 
 | Extra | Gives you | Packages |
 |---|---|---|
 | `openff` | the OpenFF creation strategy (the default), `CustomLJ` | `openff-toolkit`, `openff-interchange` |
-| `sire` | the Sire creation strategy (Amber files) | `sire` |
+| `sire` | the sire creation strategy (Amber files). Only this strategy needs Sire. | `sire` |
 | `ml` | `MLPotential`, `MLInterpolation`, `MLCorrection` | `openmm-ml`, `openmm-torch`, `torch`, `torchani` |
 | `emle` | `EMLEPotential` (electrostatic embedding) | `emle-engine`, `openmm-torch`, `torch` |
-| `protocol` | protocol files and the `fes-ml` command | `pyyaml` |
+| `protocol` | protocol files and the `fes-ml` command | `pyyaml`, `pydantic` |
 | `analysis` | MBAR and BAR | `pymbar` |
 | `viz` | plots | `matplotlib` |
 | `dev` | tests, linting, type checks | `pytest`, `ruff`, `mypy`, `pre-commit` |

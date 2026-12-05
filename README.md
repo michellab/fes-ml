@@ -84,14 +84,17 @@ print(result.free_energy(unit="kcal/mol"), result.uncertainty(unit="kcal/mol"))
 
 ## Features
 
+- Systems from Amber, GROMACS, CHARMM or PDB files (the `openmm` strategy), or from SMILES with
+  OpenFF. Sire is optional.
 - Decoupling of a solute from its environment, with softcore Lennard-Jones and charge scaling.
 - MM to ML/MM corrections: interpolation to an ML potential (ANI-2x, MACE-OFF23 and other
   openmm-ml models), or a delta-learning correction.
 - EMLE electrostatic embedding of the ML region, with PME, inside OpenMM.
 - Boresch restraints and absolute binding free energies, with the standard-state correction.
 - Two legs in one run, for hydration, transfer and binding free energies.
+- Lambda schedule presets, and selection of the alchemical atoms by residue name.
 - Independent windows (one job per window), Hamiltonian replica exchange, and non-equilibrium
-  switching.
+  switching. Multiple time stepping for ML forces.
 - Analysis with MBAR, BAR and Jarzynski's equality, with checks that the windows belong to one
   run.
 - Provenance records of each run (package versions, platform, integrator, forces), and restarts
@@ -105,9 +108,9 @@ micromamba activate fes-ml
 pip install -e .
 ```
 
-The core needs only OpenMM, NumPy and networkx. Sire, OpenFF, the ML packages and EMLE are
-optional extras, for example `pip install -e ".[openff,ml,protocol,analysis]"`. See
-[Installation](https://michellab.github.io/fes-ml/installation/).
+The core needs only OpenMM, NumPy and networkx, and reads Amber, GROMACS, CHARMM and PDB
+files. Sire, OpenFF, the ML packages and EMLE are optional extras, for example
+`pip install -e ".[openff,ml,protocol,analysis]"`. See [Installation](https://michellab.github.io/fes-ml/installation/).
 
 ## Learn more
 

@@ -1,18 +1,117 @@
 # Creation strategies
 
 A creation strategy builds the unmodified OpenMM System from your input. Then the modifications
-change it. To choose a strategy, give `strategy_name` to `create_alchemical_states`, and give
-the options of the strategy as keyword arguments to the same call. In a
-[protocol file](protocol.md), the strategy is `system.strategy`, and the `dynamics` section
-gives the common options for both strategies.
+change it. In a [protocol file](protocol.md), the strategy is `system.strategy`, and the
+`dynamics` section gives the common options of all strategies. In Python, give `strategy_name`
+to `create_alchemical_states`, and give the options of the strategy as keyword arguments to the
+same call.
 
-| `strategy_name` | Input | Extra |
+| Strategy | Input | Extra |
 |---|---|---|
-| `"openff"` (default) | SMILES or SDF files and a force field. Packmol builds the box. | `openff` |
-| `"sire"` | Amber topology and coordinates, or other files that Sire reads: `top_file`, `crd_file` | `sire` |
+| `openmm` | Topology and coordinate files: Amber, GROMACS, CHARMM, or PDB with OpenMM force fields | none |
+| `openff` (default) | SMILES or SDF files and a force field. Packmol builds the box. | `openff` |
+| `sire` | Amber topology and coordinates, or other files that Sire reads | `sire` |
+
+To start from files that you prepared, use the `openmm` strategy. Sire is optional: only the
+`sire` strategy needs it.
 
 Before 0.3.0, the default was `"sire"`. If you give `top_file` or `crd_file` without
 `strategy_name`, fes-ml stops with an error that tells you to give `strategy_name="sire"`.
+
+## OpenMM
+
+The openmm strategy reads the files with the readers of OpenMM. The extension of the topology
+file chooses the reader:
+
+| Format | Topology | Coordinates | Parameters |
+|---|---|---|---|
+| Amber | `.prm7`, `.parm7`, `.prmtop` | `.rst7`, `.inpcrd`, `.crd`, `.ncrst` | in the topology |
+| GROMACS | `.top` | `.gro` | in the topology, and the files it includes (`include_dir`) |
+| CHARMM | `.psf` | `.crd`, `.cor` or `.pdb` | `parameter_files` (`.prm`, `.rtf`, `.str`) |
+| PDB, PDBx | `.pdb`, `.cif` | the same file | `force_fields` (OpenMM XML files) |
+
+The box comes from the coordinates file. A system without a box has no periodic boundaries and
+no barostat.
+
+In a protocol file:
+
+```yaml
+system:
+  strategy: openmm
+  topology: system.prm7
+  coordinates: system.rst7
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 2 fs
+  nonbonded: {method: pme, cutoff: 10 A}
+```
+
+A PDB file needs OpenMM force fields, in `system.force_fields`. The coordinates are in the PDB
+file:
+
+```yaml
+system:
+  strategy: openmm
+  topology: system.pdb
+  force_fields: [amber14-all.xml, amber14/tip3p.xml]
+```
+
+The other options of the strategy go in `system.options`. For example, the include directory of
+a GROMACS topology, or the parameter files of CHARMM:
+
+```yaml
+system:
+  strategy: openmm
+  topology: system.psf
+  coordinates: system.crd
+  options:
+    parameter_files: [par_all36_cgenff.prm, top_all36_cgenff.rtf, toppar_water_ions.str]
+```
+
+In Python:
+
+```python
+import openmm.unit as unit
+
+fes.create_alchemical_states(
+    groups=[ligand],
+    strategy_name="openmm",
+    topology_file="system.prm7",
+    coordinates_file="system.rst7",
+    temperature=298.15 * unit.kelvin,
+    pressure=1.0 * unit.atmosphere,
+    timestep=2.0 * unit.femtosecond,
+    cutoff=1.0 * unit.nanometer,
+    constraints="h-bonds",
+)
+```
+
+These are the options, with their defaults:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `temperature`, `pressure` | `298.15 K`, `None` | `None` gives no barostat. |
+| `timestep`, `friction` | `1 fs`, `1 /ps` | Of the `LangevinMiddleIntegrator`. |
+| `nonbonded_method` | `"pme"` | `"pme"`, `"reaction-field"` or `"none"`. |
+| `cutoff` | `1 nm` | The nonbonded cutoff. |
+| `constraints` | `"h-bonds"` | `"h-bonds"` (and rigid water) or `"none"`. |
+| `dispersion_correction` | `True` | The long-range dispersion correction of the LJ terms. |
+| `ewald_error_tolerance` | `5e-4` | The error tolerance of PME. |
+| `hydrogen_mass` | `None` | Repartition the mass of the hydrogens to this value. |
+| `force_fields` | `None` | OpenMM XML files, for a PDB or PDBx topology. |
+| `parameter_files` | `None` | CHARMM parameter files, for a `.psf` topology. |
+| `include_dir` | `None` | The include directory of a GROMACS topology. |
+| `platform` | fastest | The name of an OpenMM platform, for example `"CUDA"`. |
+
+A plain number is in the units of OpenMM: K, bar, ps, nm, amu. In a protocol file,
+`ewald_error_tolerance`, `hydrogen_mass`, `parameter_files` and `include_dir` go in
+`system.options`.
+
+The dispersion correction is on by default. The protocol default of the sire strategy has it
+off. With the same settings, the two strategies give the same nonbonded energy for benzene in
+water. To turn it off in a protocol file, set `dynamics.nonbonded.dispersion_correction: false`.
 
 ## OpenFF
 
@@ -74,7 +173,8 @@ The OpenFF strategy uses the fastest OpenMM platform. To choose the GPU, set
 
 ## Sire
 
-The dynamics options follow the
+The sire strategy needs the `sire` extra. In a protocol file, give `strategy: sire`, with
+`topology` and `coordinates`. In Python, the dynamics options follow the
 [conventions of Sire](https://sire.openbiosim.org/cheatsheet/openmm.html#choosing-options):
 
 ```python
@@ -104,7 +204,7 @@ The results can depend on the Sire version that built the system. The
 
 ## EMLE
 
-`EMLEPotential` works with both strategies, and does not need Sire. See
+`EMLEPotential` works with all strategies, and does not need Sire. See
 [EMLE embedding](emle.md):
 
 ```python

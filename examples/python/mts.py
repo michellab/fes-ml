@@ -8,7 +8,7 @@ slowly in time, so the integrator evaluates it once per outer step of 2 fs. It e
 other forces twice per outer step, every 1 fs. ANI-2x is the most expensive force, so this
 halves its cost.
 
-Needs the ml extra, and a GPU. Protocol files do not support multiple time stepping yet.
+Needs the ml extra, and a GPU. The protocol file protocols/mm_to_ml_mts.yaml does the same run.
 """
 
 import glob

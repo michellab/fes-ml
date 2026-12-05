@@ -7,7 +7,7 @@ Each modification has one lambda value for each window, and its options. Most ru
 group, for example `ligand`.
 
 In a [protocol file](protocol.md), the groups are the `alchemical_groups` section. Each group
-has its `atoms` and its `modifications`:
+has its `atoms` (or a [selection](#atom-selections)) and its `modifications`:
 
 ```yaml
 alchemical_groups:
@@ -75,6 +75,38 @@ Rules:
 
 fes-ml checks the names of the modifications and the number of lambda values before it builds
 anything.
+
+## Atom selections
+
+In a protocol file, a group can give a `selection` in place of `atoms`. A group gives one of
+the two.
+
+| Selection | Strategy | Atoms |
+|---|---|---|
+| `ligand` | openff | All atoms of the ligand, hydrogens included. The openff strategy puts the ligand first, so these are atoms 0 to n - 1. |
+| `resname LIG` | openmm, sire | All atoms of the residues with this name. Give one or more names, for example `resname LIG COF`. The openmm strategy reads the name from any of its topology formats. The sire strategy reads it from an Amber topology. |
+
+```yaml
+alchemical_groups:
+  ligand:
+    selection: resname LIG
+    modifications:
+      ChargeScaling: {lambdas: [1.0, 0.5, 0.0, 0.0]}
+      LJSoftCore:    {lambdas: [1.0, 1.0, 1.0, 0.0]}
+```
+
+fes-ml reads the topology once, when it builds the groups. A selection that matches no atom
+gives an error.
+
+In Python, give the atoms. To find the atoms of a residue, read the topology with OpenMM:
+
+```python
+from fes_ml.alchemical.strategies.openmm_strategy import read_topology
+
+topology = read_topology("system.prm7")
+atoms = [atom.index for atom in topology.atoms() if atom.residue.name == "LIG"]
+ligand = Group("ligand", atoms=atoms)
+```
 
 ## Moving from fes-ml 0.4
 

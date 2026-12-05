@@ -24,7 +24,7 @@ NONBONDED_METHODS = ("pme", "reaction-field", "none")
 CONSTRAINTS = ("none", "h-bonds")
 PRODUCTION_METHODS = ("independent", "replica-exchange", "switching")
 DIRECTIONS = ("both", "forward", "reverse")
-STRATEGIES = ("openff", "sire")
+STRATEGIES = ("openff", "openmm", "sire")
 
 
 def _problem(message: str) -> PydanticCustomError:
@@ -237,13 +237,23 @@ SELECTION_PATTERN = r"ligand|resname(\s+[A-Za-z0-9_+-]+)+"
 def _check_selection(value: Any) -> None:
     """Raise if ``value`` is not null or a selection that fes-ml knows."""
     if value is not None and not (isinstance(value, str) and re.fullmatch(SELECTION_PATTERN, value.strip())):
-        raise _problem("use 'ligand' (openff) or 'resname' and residue names, such as 'resname LIG' (sire).")
+        raise _problem("use 'ligand' (openff) or 'resname' and residue names, such as 'resname LIG' (openmm, sire).")
 
 
 def _check_optional_atoms(value: Any) -> None:
     """Raise if ``value`` is not null, a list of atom indices or text with ranges."""
     if value is not None:
         _check_atoms(value)
+
+
+def _check_preset(value: Any) -> None:
+    """Raise if ``value`` is not null or a mapping with the name of a preset."""
+    from ..alchemical.presets import PRESETS
+
+    if value is None:
+        return
+    if not isinstance(value, dict) or value.get("name") not in PRESETS:
+        raise _problem(f"expected {{name: ..., <window counts>}} with a name of {sorted(PRESETS)}, such as {{name: decoupling}}.")
 
 
 def _check_names(value: Any) -> None:
@@ -254,7 +264,7 @@ def _check_names(value: Any) -> None:
 
 def _strategy_message(value: Any) -> str:
     """Return the error message of an unknown strategy."""
-    return f"{value!r} is not a strategy. Use 'openff' or 'sire'."
+    return f"{value!r} is not a strategy. Use 'openff', 'openmm' or 'sire'."
 
 
 def _production_message(value: Any) -> str:
@@ -281,6 +291,11 @@ Atoms = Annotated[
     WithJsonSchema({"anyOf": [{"type": "array", "items": _INT}, {"type": "string", "examples": ["0-11, 20"]}]}),
 ]
 Names = Annotated[Any, _keep(_check_names), WithJsonSchema({"type": "array", "items": {"type": "string"}, "minItems": 1})]
+Preset = Annotated[
+    Any,
+    _keep(_check_preset),
+    WithJsonSchema(_optional({"type": "object", "properties": {"name": {"enum": ["decoupling", "ml-interpolation"]}}, "required": ["name"]})),
+]
 OptionalAtoms = Annotated[
     Any,
     _keep(_check_optional_atoms),
@@ -336,11 +351,11 @@ class System(_Section):
     """How to build the system."""
 
     strategy: Strategy = Field("openff", description="The creation strategy.")
-    topology: Optional[str] = Field(None, description="sire: the topology file.")
-    coordinates: Optional[str] = Field(None, description="sire: the coordinates file.")
+    topology: Optional[str] = Field(None, description="openmm, sire: the topology file.")
+    coordinates: Optional[str] = Field(None, description="openmm, sire: the coordinates file.")
     ligand: Optional[Molecule] = Field(None, description="openff: the ligand.")
     solvent: Optional[Molecule] = Field(None, description="openff: the solvent and its count. Null for vacuum.")
-    force_fields: Any = Field(None, description="openff: the force fields.")
+    force_fields: Any = Field(None, description="openff: the force fields. openmm: OpenMM XML files, for a PDB or PDBx topology.")
     options: Dict[str, Any] = Field(default_factory=dict, description="Options passed to the strategy as they are.")
 
 
@@ -348,7 +363,8 @@ class AlchemicalGroup(_Section):
     """The atoms of an alchemical group, and its modifications."""
 
     atoms: OptionalAtoms = Field(None, description="Atom indices, such as '0-11, 20'.")
-    selection: Selection = Field(None, description="'ligand' (openff) or 'resname LIG' (sire), in place of atoms.")
+    selection: Selection = Field(None, description="'ligand' (openff) or 'resname LIG' (openmm, sire), in place of atoms.")
+    preset: Preset = Field(None, description="A lambda schedule preset, such as {name: decoupling, charge_windows: 4, vdw_windows: 8}.")
     modifications: Dict[str, Dict[str, Any]] = Field(
         default_factory=dict,
         description="{Name: {lambdas: [one value per window], option: value}}. Without lambdas, a modification only gets options.",

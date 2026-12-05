@@ -80,7 +80,7 @@ the modifications of the ligand:
 
 ```yaml
 system:
-  strategy: sire
+  strategy: openmm
   topology: solvent/ligand.prm7
   coordinates: solvent/ligand.rst7
 
@@ -107,6 +107,9 @@ legs:
 
 The leg keeps the modifications of the protocol and adds `BoreschRestraint`, because fes-ml
 updates the sections of a leg key by key.
+
+If the ligand has the same residue name in both files, give `selection: resname LIG` in place
+of `atoms` (see [selections](groups.md#atom-selections)). Then the complex leg needs no atoms.
 
 [`binding_boresch_template.yaml`](https://github.com/michellab/fes-ml/blob/main/examples/protocols/binding_boresch_template.yaml)
 is a complete template. You supply the input files.

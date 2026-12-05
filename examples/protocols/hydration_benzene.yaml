@@ -20,6 +20,8 @@ system:
   force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
 
 # 11 windows. Window 0 is the coupled solute. The charges go first, then the Lennard-Jones terms.
+# preset: {name: decoupling, charge_windows: 4, vdw_windows: 8} gives a similar schedule, in
+# place of the lambdas below (see Lambda schedules in the user guide).
 alchemical_groups:
   ligand:
     atoms: "0-11"                   # benzene is the first molecule
