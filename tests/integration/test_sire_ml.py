@@ -13,6 +13,8 @@ which is the definition of both MLInterpolation(L) and MLCorrection(L).
 import openmm.app as app
 import pytest
 
+from fes_ml import Group
+
 from ..reference import oracle
 from .helpers import alchemical_state, sire_base_system
 
@@ -29,8 +31,12 @@ def _reference(top, base, ligand, positions, box, lam, platform):
     return oracle.potential_energy(mixed, positions, platform, box, parameters={"lambda_interpolate": lam})
 
 
-def _energy_and_reference(top, crd, ligand, schedule, lam, platform, dynamics):
-    state = alchemical_state(top, crd, ligand, schedule, dynamics, modifications_kwargs={"MLPotential": {"name": MODEL}})
+def _ml_groups(ligand, modification, lam):
+    return [Group("default", ligand).add(modification, [lam]).add("MLPotential", name=MODEL)]
+
+
+def _energy_and_reference(top, crd, ligand, modification, lam, platform, dynamics):
+    state = alchemical_state(top, crd, _ml_groups(ligand, modification, lam), dynamics)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
     energy = oracle.potential_energy(state.system, positions, platform, box)
@@ -42,7 +48,7 @@ def _energy_and_reference(top, crd, ligand, schedule, lam, platform, dynamics):
 def test_ml_interpolation_matches_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme, lam):
     top, crd, ligand = benzene_water_files
 
-    energy, reference = _energy_and_reference(top, crd, ligand, {"MLInterpolation": [lam]}, lam, energy_platform, dynamics_pme)
+    energy, reference = _energy_and_reference(top, crd, ligand, "MLInterpolation", lam, energy_platform, dynamics_pme)
 
     assert energy == pytest.approx(reference, rel=1e-6, abs=1e-2)
 
@@ -51,7 +57,7 @@ def test_ml_interpolation_matches_openmm_ml(in_tmp_path, benzene_water_files, en
 def test_ml_correction_matches_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme, lam):
     top, crd, ligand = benzene_water_files
 
-    energy, reference = _energy_and_reference(top, crd, ligand, {"MLCorrection": [lam]}, lam, energy_platform, dynamics_pme)
+    energy, reference = _energy_and_reference(top, crd, ligand, "MLCorrection", lam, energy_platform, dynamics_pme)
 
     assert energy == pytest.approx(reference, rel=1e-6, abs=1e-2)
 
@@ -59,7 +65,7 @@ def test_ml_correction_matches_openmm_ml(in_tmp_path, benzene_water_files, energ
 def test_ml_interpolation_at_zero_is_pure_mm(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme):
     """Physical check that does not depend on openmm-ml: lambda = 0 is the original MM system."""
     top, crd, ligand = benzene_water_files
-    state = alchemical_state(top, crd, ligand, {"MLInterpolation": [0.0]}, dynamics_pme, modifications_kwargs={"MLPotential": {"name": MODEL}})
+    state = alchemical_state(top, crd, _ml_groups(ligand, "MLInterpolation", 0.0), dynamics_pme)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
 

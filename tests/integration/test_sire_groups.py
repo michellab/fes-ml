@@ -14,6 +14,8 @@ import openmm as mm
 import openmm.app as app
 import pytest
 
+from fes_ml import Group
+
 from ..reference import oracle
 from .helpers import alchemical_state, sire_base_system
 
@@ -25,14 +27,16 @@ ABS_TOL = 1e-3  # kJ/mol. ChargeScaling uses parameter offsets, for which OpenMM
 
 
 def _groups(ligand):
-    return {"benzene": ligand, "water": WATER}
+    return Group("benzene", ligand), Group("water", WATER)
 
 
 @pytest.mark.parametrize(("q_b", "lj_b", "q_w", "lj_w"), [(0.0, 0.5, 1.0, 1.0), (0.5, 0.3, 0.2, 0.6)])
 def test_two_group_decoupling_matches_reference(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme, q_b, lj_b, q_w, lj_w):
     top, crd, ligand = benzene_water_files
-    schedule = {"ChargeScaling:benzene": [q_b], "LJSoftCore:benzene": [lj_b], "ChargeScaling:water": [q_w], "LJSoftCore:water": [lj_w]}
-    state = alchemical_state(top, crd, _groups(ligand), schedule, dynamics_pme)
+    benzene, water = _groups(ligand)
+    benzene.add("ChargeScaling", [q_b]).add("LJSoftCore", [lj_b])
+    water.add("ChargeScaling", [q_w]).add("LJSoftCore", [lj_w])
+    state = alchemical_state(top, crd, [benzene, water], dynamics_pme)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
 
@@ -50,8 +54,10 @@ def test_two_ml_groups_match_openmm_ml(in_tmp_path, benzene_water_files, energy_
 
     top, crd, ligand = benzene_water_files
     lam_b, lam_w = 0.7, 0.4
-    schedule = {"MLInterpolation:benzene": [lam_b], "MLInterpolation:water": [lam_w]}
-    state = alchemical_state(top, crd, _groups(ligand), schedule, dynamics_pme, modifications_kwargs={"MLPotential": {"name": "ani2x"}})
+    benzene, water = _groups(ligand)
+    benzene.add("MLInterpolation", [lam_b]).add("MLPotential", name="ani2x")
+    water.add("MLInterpolation", [lam_w]).add("MLPotential", name="ani2x")
+    state = alchemical_state(top, crd, [benzene, water], dynamics_pme)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
 

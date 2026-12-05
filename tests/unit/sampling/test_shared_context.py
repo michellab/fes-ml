@@ -11,7 +11,7 @@ import openmm.unit as unit
 import pytest
 
 import fes_ml.fes as fes_module
-from fes_ml import FES
+from fes_ml import FES, Group
 from fes_ml.alchemical.alchemist import Alchemist
 from fes_ml.alchemical.modifications.base_modification import BaseModification
 from fes_ml.sampling import reduced_potentials
@@ -41,9 +41,12 @@ def toy_factory(monkeypatch, reference_platform):
     return built
 
 
-def _create(tmp_path, schedule=SCHEDULE, **kwargs):
+def _create(tmp_path, schedule=SCHEDULE, options=None, **kwargs):
+    ligand = Group("default", LIGAND)
+    for name, values in schedule.items():
+        ligand.add(name, values, **(options or {}).get(name, {}))
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
-    fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=LIGAND, **kwargs)
+    fes.create_alchemical_states(groups=[ligand], **kwargs)
     return fes
 
 
@@ -58,8 +61,8 @@ def test_one_system_for_all_windows(tmp_path, toy_factory):
 @pytest.mark.parametrize("charges_as_parameters", [True, False])
 def test_shared_energies_match_one_context_per_window(tmp_path, toy_factory, charges_as_parameters):
     shared = _create(tmp_path / "a", shared_context=True).alchemical_states
-    kwargs = {"ChargeScaling": {"use_global_parameter": True}} if charges_as_parameters else {}
-    separate = _create(tmp_path / "b", modifications_kwargs=kwargs).alchemical_states
+    options = {"ChargeScaling": {"use_global_parameter": True}} if charges_as_parameters else {}
+    separate = _create(tmp_path / "b", options=options).alchemical_states
     rng = np.random.default_rng(7)
     positions = (np.array(_positions().value_in_unit(unit.nanometer)) + rng.normal(0, 0.01, (7, 3))) * unit.nanometer
     box = [mm.Vec3(3, 0, 0), mm.Vec3(0, 3, 0), mm.Vec3(0, 0, 3)] * unit.nanometer
@@ -156,5 +159,5 @@ def fake_pair(monkeypatch):
 
 
 def test_inherited_lambda_built_in_is_rejected(tmp_path, toy_factory, fake_pair):
-    with pytest.raises(ValueError, match=r"FakeFollower:default \(λ from FakeSource\)"):
+    with pytest.raises(ValueError, match=r"FakeFollower:default \(λ from FakeSource(:default)?\)"):
         _create(tmp_path, {"FakeSource": [0.0, 1.0]}, shared_context=True)

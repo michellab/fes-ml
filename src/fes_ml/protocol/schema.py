@@ -19,7 +19,8 @@ import openmm as _mm
 import openmm.unit as _unit
 from pydantic import BaseModel, ValidationError
 
-from ..alchemical.groups import Group, schedule_from_groups
+from ..alchemical.groups import Group
+from ..alchemical.modifications.base_modification import ModificationName
 from . import models
 from .models import SCHEMA_VERSION, ProtocolModel
 
@@ -77,7 +78,8 @@ def _defaults(model: Type[BaseModel]) -> Dict[str, Any]:
     defaults: Dict[str, Any] = {}
     for name, info in model.model_fields.items():
         inner = _unwrap(info.annotation)
-        if isinstance(inner, type) and issubclass(inner, models._Section) and inner is not models.Molecule:
+        # A section without a default (None) is left out unless the file gives it
+        if isinstance(inner, type) and issubclass(inner, models._Section) and not (not info.is_required() and info.default is None):
             defaults[name] = _defaults(inner)
         elif info.is_required():
             defaults[name] = _REQUIRED
@@ -90,9 +92,7 @@ def _defaults(model: Type[BaseModel]) -> Dict[str, Any]:
 SCHEMA: Dict[str, Any] = _defaults(ProtocolModel)
 
 # Keys of the design draft that need features that do not exist yet
-_NOT_YET = {
-    "dynamics.mts": "multiple time stepping in protocol files (use fes_ml.MTS from Python)",
-}
+_NOT_YET: Dict[str, str] = {}
 
 _UNITS = {
     "temperature": {"K": _unit.kelvin},
@@ -162,17 +162,56 @@ class Protocol:
         """
         groups = []
         for name, data in self.data["alchemical_groups"].items():
-            group = Group(name, _atoms(data["atoms"], f"alchemical_groups.{name}.atoms"))
+            group = Group(name, self.group_atoms(name))
             for modification, entry in data["modifications"].items():
                 options = {key: copy.deepcopy(value) for key, value in (entry or {}).items() if key != "lambdas"}
                 group.add(modification, (entry or {}).get("lambdas"), **options)
             groups.append(group)
         return groups
 
+    def group_atoms(self, name: str) -> List[int]:
+        """
+        Return the atoms of an alchemical group, from its ``atoms`` or its ``selection``.
+
+        A selection reads the ligand or the topology file once; the atoms are kept.
+
+        Parameters
+        ----------
+        name : str
+            The name of the group.
+
+        Returns
+        -------
+        list of int
+            The atom indices.
+
+        Raises
+        ------
+        ProtocolError
+            If the selection cannot be resolved.
+        """
+        from .selection import SelectionError, select_atoms
+
+        group = self.data["alchemical_groups"][name]
+        if group.get("atoms") is not None:
+            return _atoms(group["atoms"], f"alchemical_groups.{name}.atoms")
+        cache: Dict[str, List[int]] = self.__dict__.setdefault("_selected", {})
+        if name not in cache:
+            try:
+                cache[name] = select_atoms(group["selection"].strip(), self.data["system"], self.resolve_path)
+            except SelectionError as error:
+                raise ProtocolError(f"alchemical_groups.{name}.selection: {error}") from error
+        return list(cache[name])
+
     @property
     def lambda_schedule(self) -> Dict[str, List[Optional[float]]]:
         """The lambda values of each modification with lambda values, keyed by its full name."""
-        return dict(schedule_from_groups(self.groups())[1])
+        return {
+            str(ModificationName(modification, group)): list(entry["lambdas"])
+            for group, data in self.data["alchemical_groups"].items()
+            for modification, entry in data["modifications"].items()
+            if isinstance(entry, dict) and entry.get("lambdas") is not None
+        }
 
     def window_dir(self, window: int) -> str:
         """
@@ -261,25 +300,64 @@ class Protocol:
 
     def integrator(self) -> _mm.Integrator:
         """
-        Return a LangevinMiddleIntegrator with the temperature, friction and time step of ``dynamics``.
+        Return the integrator of ``dynamics``.
 
+        It is a LangevinMiddleIntegrator, or an MTSLangevinIntegrator with ``dynamics.mts``.
         With ``sampling.seed``, the integrator has that random number seed. Window k of a run
         with one Context per window uses the seed plus k.
 
         Returns
         -------
         openmm.Integrator
-            A new LangevinMiddleIntegrator.
+            A new integrator.
         """
         dynamics = self.data["dynamics"]
-        integrator = _mm.LangevinMiddleIntegrator(
+        arguments = (
             quantity(dynamics["temperature"], "temperature"),
             quantity(dynamics["friction"], "rate"),
             quantity(dynamics["timestep"], "time"),
         )
+        if dynamics["mts"] is not None:
+            from openmm.mtsintegrator import MTSLangevinIntegrator
+
+            integrator = MTSLangevinIntegrator(*arguments, self._mts_groups())
+        else:
+            integrator = _mm.LangevinMiddleIntegrator(*arguments)
         if self.data["sampling"]["seed"] is not None:
             integrator.setRandomNumberSeed(self.data["sampling"]["seed"])
         return integrator
+
+    def set_force_groups(self, alchemical_states: List[Any]) -> None:
+        """
+        Put the forces of the slow modifications of ``dynamics.mts`` in force group 0.
+
+        The other forces go in force group 1, which the integrator runs ``inner_steps`` times per
+        time step. ``MLPotential`` and ``MLInterpolation`` also cover the forces of the ML model
+        that they add (named ``TorchForce`` or ``PythonForce``). Without ``dynamics.mts`` nothing
+        changes.
+
+        Parameters
+        ----------
+        alchemical_states : list of AlchemicalState
+            The states made from :meth:`create_kwargs`.
+        """
+        mts = self.data["dynamics"]["mts"]
+        if mts is None:
+            return
+        from ..alchemical.modifications.ml_base_modification import MLBaseModification
+        from ..sampling.mts import MTS
+
+        slow = set(mts["slow"])
+        if slow & {"MLPotential", "MLInterpolation"}:
+            slow.update(MLBaseModification.ML_FORCE_NAMES)
+        # Each force by its own name, so that kinds no state has are not reported as missing
+        names = {force.getName() for state in alchemical_states for force in state.system.getForces()}
+        force_group_dict = {name: 0 for name in names if ModificationName.parse(name)[0] in slow}
+        MTS(alchemical_states, groups=self._mts_groups()).set_force_groups(force_group_dict=force_group_dict)
+
+    def _mts_groups(self) -> List[Tuple[int, int]]:
+        """Return the force groups of ``dynamics.mts``: group 0 (slow) once, group 1 ``inner_steps`` times."""
+        return [(0, 1), (1, self.data["dynamics"]["mts"]["inner_steps"])]
 
     def create_kwargs(self) -> Dict[str, Any]:
         """
@@ -434,6 +512,13 @@ def _example(kind: str) -> str:
         An example value with its unit.
     """
     return {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps"}[kind]
+
+
+def _atoms_text(group: Dict[str, Any]) -> str:
+    """Return the atoms of a group for a summary: their number, or the selection."""
+    if group.get("atoms") is None:
+        return f"selection '{group.get('selection')}'"
+    return f"{len(_atoms(group['atoms'], ''))} atoms"
 
 
 def _atoms(value: Any, where: str) -> List[int]:
@@ -751,6 +836,11 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
     known = sorted(Alchemist._modification_factories)
     windows: Dict[int, str] = {}
     for name, group in groups.items():
+        selection = group.get("selection") if isinstance(group, dict) else None
+        if isinstance(selection, str) and selection.split()[:1] == ["ligand"] and system["strategy"] != "openff":
+            problems.append(f"alchemical_groups.{name}.selection: 'ligand' needs the openff strategy. With sire, use 'resname LIG'.")
+        if isinstance(selection, str) and selection.split()[:1] == ["resname"] and system["strategy"] != "sire":
+            problems.append(f"alchemical_groups.{name}.selection: 'resname' needs the sire strategy. With openff, use 'ligand'.")
         modifications = group.get("modifications") if isinstance(group, dict) else None
         for modification, entry in (modifications if isinstance(modifications, dict) else {}).items():
             where = f"alchemical_groups.{name}.modifications.{modification}"
@@ -769,6 +859,17 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
                 problems.append(f"{where}.lambdas: expected a list of numbers (or null), one per window.")
                 continue
             windows.setdefault(len(row), f"{name} {modification}")
+    mts = dynamics.get("mts")
+    if isinstance(mts, dict) and isinstance(mts.get("slow"), list):
+        used = {m for group in groups.values() if isinstance(group, dict) for m in (group.get("modifications") or {})}
+        for name in mts["slow"]:
+            if name in known and name != "MLPotential" and name not in used:
+                problems.append(f"dynamics.mts.slow: no alchemical group has the modification '{name}'. Use one of {sorted(used)}.")
+            elif name not in known:
+                close = difflib.get_close_matches(str(name), known, n=1)
+                problems.append(f"dynamics.mts.slow: unknown modification '{name}'." + (f" Did you mean '{close[0]}'?" if close else ""))
+        if dynamics["shared_context"]:
+            problems.append("dynamics.mts: multiple time stepping does not work with dynamics.shared_context yet. Remove one.")
     if groups and not windows:
         problems.append("alchemical_groups: give lambdas to at least one modification, for example LJSoftCore: {lambdas: [1.0, 0.0]}.")
     if len(windows) > 1:
@@ -863,7 +964,10 @@ def describe(protocol: Protocol) -> List[Tuple[str, str]]:
         ("name", data["name"]),
         ("strategy", data["system"]["strategy"]),
         ("windows", str(protocol.n_windows)),
-        *((f"group {group.name}", f"{len(group.atoms)} atoms: {', '.join(group.modifications)}") for group in protocol.groups()),
+        *(
+            (f"group {name}", f"{_atoms_text(group)}: {', '.join(group['modifications'])}")
+            for name, group in protocol.data["alchemical_groups"].items()
+        ),
         ("temperature", str(data["dynamics"]["temperature"])),
         ("production", sampling),
         ("output", protocol.output_dir),

@@ -81,6 +81,7 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
     sampling, checkpoint = protocol.data["sampling"], protocol.data["checkpoint"]
     fes = FES(output_prefix=protocol.window_prefix(windows[0]), checkpoint_frequency=checkpoint["every"], restart=False)
     fes.create_alchemical_states(**protocol.create_kwargs())
+    protocol.set_force_groups(fes.alchemical_states)
 
     for window in windows:
         os.makedirs(protocol.window_dir(window), exist_ok=True)
@@ -125,6 +126,7 @@ def _run_replica_exchange(protocol: Protocol) -> None:
     fes = FES(output_prefix=protocol.prefix, checkpoint_frequency=checkpoint["every"], restart=restart)
     restarted = bool(fes._U_kln)
     fes.create_alchemical_states(**protocol.create_kwargs())
+    protocol.set_force_groups(fes.alchemical_states)
     if restarted:
         logger.info(f"Restarting replica exchange from iteration {fes._iter}")
     else:
@@ -207,6 +209,7 @@ def _run_switching(protocol: Protocol, analyse: bool) -> Optional[Any]:
     else:
         fes = FES(output_prefix=protocol.prefix, checkpoint_frequency=0, restart=False)
         fes.create_alchemical_states(**protocol.create_kwargs())
+        protocol.set_force_groups(fes.alchemical_states)
         for direction in directions:
             window = 0 if direction == "forward" else protocol.n_windows - 1
             fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"], window=window)

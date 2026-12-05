@@ -5,17 +5,16 @@ from copy import deepcopy
 import openmm as mm
 
 
-def alchemical_state(top, crd, alchemical_atoms, lambda_schedule, dynamics_kwargs, strategy_name="sire", **kwargs):
-    """Build a single alchemical state with fes-ml (the code under test)."""
+def alchemical_state(top, crd, groups, dynamics_kwargs, strategy_name="sire", **kwargs):
+    """Build a single alchemical state of the alchemical groups with fes-ml (the code under test)."""
     from fes_ml import FES
 
     fes = FES(restart=False)
     states = fes.create_alchemical_states(
+        groups=groups,
         strategy_name=strategy_name,
         top_file=top,
         crd_file=crd,
-        alchemical_atoms=alchemical_atoms,
-        lambda_schedule=lambda_schedule,
         dynamics_kwargs=deepcopy(dynamics_kwargs),
         minimise_iterations=0,
         **kwargs,

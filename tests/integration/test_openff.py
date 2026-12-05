@@ -39,21 +39,31 @@ def _mdconfig():
     }
 
 
-def _openff_state(schedule, **kwargs):
-    from fes_ml import FES
+def _openff_state(schedule, options=None, **kwargs):
+    """
+    One window of ethanol, the group "default".
 
-    options = {
+    ``schedule`` gives the λ value of each modification, and ``options`` the options of each
+    modification by name. A modification with options only (such as MLPotential) has no λ value.
+    """
+    from fes_ml import FES, Group
+
+    options = options or {}
+    ethanol = Group("default", ETHANOL)
+    for name, value in schedule.items():
+        ethanol.add(name, [value], **options.get(name, {}))
+    for name, values in options.items():
+        if name not in schedule:
+            ethanol.add(name, **values)
+    arguments = {
         "strategy_name": "openff",
         "smiles_ligand": "CCO",
-        "alchemical_atoms": ETHANOL,
-        "lambda_schedule": schedule,
         "partial_charges_method": "gasteiger",  # independent of the conformer, so the reference can repeat it
         "forcefields": FORCEFIELDS,
         "write_system_xml": False,
         **kwargs,
     }
-    options["lambda_schedule"] = {name: [value] for name, value in schedule.items()}
-    return FES(restart=False).create_alchemical_states(**options)[0]
+    return FES(restart=False).create_alchemical_states(groups=[ethanol], **arguments)[0]
 
 
 def _ethanol():

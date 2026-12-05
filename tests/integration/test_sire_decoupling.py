@@ -8,6 +8,8 @@ fes-ml is only used to build the state under test.
 
 import pytest
 
+from fes_ml import Group
+
 from ..reference import oracle
 from .helpers import alchemical_state, sire_base_system
 
@@ -30,14 +32,14 @@ LAMBDAS = [
 ]
 
 
-def _schedule(lambda_q, lambda_lj):
-    return {"ChargeScaling": [lambda_q], "LJSoftCore": [lambda_lj]}
+def _groups(ligand, lambda_q, lambda_lj):
+    return [Group("default", ligand).add("ChargeScaling", lambda_q).add("LJSoftCore", lambda_lj)]
 
 
 @pytest.mark.parametrize(("lambda_q", "lambda_lj"), LAMBDAS)
 def test_pme_decoupling_matches_reference(in_tmp_path, benzene_water_files, energy_platform, dynamics_pme, lambda_q, lambda_lj):
     top, crd, ligand = benzene_water_files
-    state = alchemical_state(top, crd, ligand, _schedule(lambda_q, lambda_lj), dynamics_pme)
+    state = alchemical_state(top, crd, _groups(ligand, [lambda_q], [lambda_lj]), dynamics_pme)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
     energy = oracle.potential_energy(state.system, positions, energy_platform, box)
@@ -54,7 +56,7 @@ def test_gas_phase_energy_does_not_depend_on_lambda(in_tmp_path, benzene_gas_fil
     top, crd, ligand = benzene_gas_files
     dynamics = {**dynamics_pme, "cutoff_type": "no_cutoff"}
     dynamics.pop("cutoff")
-    state = alchemical_state(top, crd, ligand, _schedule(lambda_q, lambda_lj), dynamics)
+    state = alchemical_state(top, crd, _groups(ligand, [lambda_q], [lambda_lj]), dynamics)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
 
     base = sire_base_system(top, crd, dynamics)
@@ -68,7 +70,7 @@ def test_reference_resolves_small_lambda_changes(in_tmp_path, benzene_water_file
     """Guard against a vacuous comparison: a 0.05 change in lambda must exceed the tolerance by far."""
     top, crd, ligand = benzene_water_files
     base = sire_base_system(top, crd, dynamics_pme)
-    state = alchemical_state(top, crd, ligand, _schedule(0.5, 0.5), dynamics_pme)
+    state = alchemical_state(top, crd, _groups(ligand, [0.5], [0.5]), dynamics_pme)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
 
@@ -86,11 +88,10 @@ def test_shared_context_windows_match_reference(in_tmp_path, benzene_water_files
 
     top, crd, ligand = benzene_water_files
     windows = [(1.0, 1.0), (1.0, 0.5), (1.0, 0.0), (0.5, 0.0), (0.0, 0.0)]
-    schedule = {"ChargeScaling": [q for q, _ in windows], "LJSoftCore": [lj for _, lj in windows]}
+    groups = _groups(ligand, [q for q, _ in windows], [lj for _, lj in windows])
     states = FES(restart=False).create_alchemical_states(
+        groups=groups,
         strategy_name="sire",
-        lambda_schedule=schedule,
-        alchemical_atoms=ligand,
         top_file=top,
         crd_file=crd,
         dynamics_kwargs=deepcopy(dynamics_pme),
