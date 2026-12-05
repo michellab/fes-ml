@@ -63,7 +63,7 @@ tests:
 about:
   homepage: https://github.com/michellab/fes-ml
   summary: Alchemical free energy simulations with ML/MM potentials, on OpenMM.
-  license: GPL-3.0-only
+  license: MIT
   license_file: LICENSE.md
   documentation: https://github.com/michellab/fes-ml
   repository: https://github.com/michellab/fes-ml
