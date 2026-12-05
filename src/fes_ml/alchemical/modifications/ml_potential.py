@@ -88,7 +88,31 @@ def _openmm_ml_implementation(name: str, model_path: Optional[str]) -> Optional[
         impl = MLPotential(name=name, modelPath=model_path)._impl
     except Exception:  # an unknown name: openmm-ml reports it when the force is added
         return None
-    return OPENMM_ML_IMPLEMENTATIONS.get(type(impl).__name__)
+    implementation = OPENMM_ML_IMPLEMENTATIONS.get(type(impl).__name__)
+    if implementation is not None and not _python_torch_force():
+        # TorchScript cannot compile these models: openmm-ml runs them, through the CPU
+        global _told_about_openmm_ml
+        if not _told_about_openmm_ml:
+            logger.warning(
+                f"'{name}' runs with openmm-ml, which is several times slower: fes-ml runs it on the GPU only with "
+                "openmm-torch's PythonTorchForce. Build openmm-torch from GitHub "
+                "(dev-tools/build_openmm_torch.sh) to get it."
+            )
+            _told_about_openmm_ml = True
+        return None
+    return implementation
+
+
+_told_about_openmm_ml = False
+
+
+def _python_torch_force() -> bool:
+    """Return True if openmm-torch is installed and has PythonTorchForce."""
+    if not _has_module("openmmtorch"):
+        return False
+    from ..._torch.force import has_python_torch_force
+
+    return has_python_torch_force()
 
 
 def openmm_ml_computation(

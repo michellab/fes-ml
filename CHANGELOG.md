@@ -103,6 +103,12 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- `environment.yaml` has no Sire and no NNPOps: only the sire strategy needs Sire (`micromamba
+  install -c openbiosim sire`), and fes-ml does not use NNPOps. Without Sire, conda installs a
+  newer PyTorch. `dev-tools/build_openmm_torch.sh` builds openmm-torch from GitHub, for
+  `PythonTorchForce`.
+- Without openmm-torch's `PythonTorchForce` (openmm-torch 1.5), AceFF runs with openmm-ml, with a
+  warning. TorchScript cannot compile it.
 - MACE-OFF runs in single precision by default (`precision="double"` for double, as openmm-ml).
   It is about 3 times faster on GPUs with slow double precision, such as an RTX 4090.
 - The license is MIT. It was GPL-3.0.

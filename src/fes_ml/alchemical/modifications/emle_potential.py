@@ -289,6 +289,7 @@ class EMLEPotentialModification(BaseModification):
             models.ANINetworks.install(emle, atomic_numbers)
         else:
             # The precision of the MLPotential: single unless "double" is given
+            assert self.alchemical_context is not None  # combined_model needs it
             potential = self.alchemical_context.of_kind("MLPotential")[group]
             dtype = torch.float64 if potential.options.get("precision") == "double" else torch.float32
             emle = emle_models.MACEEMLE(emle_model=model, emle_method=method, mace_model=ml_model, dense_graph=True, dtype=dtype, **common)

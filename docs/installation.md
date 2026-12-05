@@ -22,8 +22,8 @@ openmm-ml.
 
 ## With conda or mamba
 
-Install Sire, OpenMM with CUDA, PyTorch and the OpenFF toolkit with conda or mamba. The
-environment file installs all the packages:
+Install OpenMM with CUDA, PyTorch and the OpenFF toolkit with conda or mamba. The
+environment file installs all the packages but Sire:
 
 ```bash
 micromamba env create -f environment.yaml
@@ -38,6 +38,30 @@ create the environment:
 ```bash
 CONDA_OVERRIDE_CUDA=12.9 micromamba env create -f environment.yaml
 ```
+
+Only the sire creation strategy needs Sire. Add it to the environment when you use that strategy:
+
+```bash
+micromamba install -n fes-ml -c openbiosim sire
+```
+
+Sire is built for older PyTorch versions than the newest, so conda may change PyTorch to fit it.
+
+### openmm-torch from GitHub
+
+fes-ml runs the ML potentials and EMLE as openmm-torch forces on the GPU. openmm-torch 1.5, on
+conda-forge and PyPI, runs them with TorchScript, which works for ANI and EMLE. Its
+`PythonTorchForce`, on GitHub but in no release yet, lets fes-ml use `torch.compile`, and run
+AceFF on the GPU: about 6 times faster than openmm-ml, which runs AceFF without it. To build it into the active
+environment:
+
+```bash
+bash dev-tools/build_openmm_torch.sh
+```
+
+It needs cmake, make, swig, a C++20 compiler and `nvcc` of the CUDA version of PyTorch. With
+PyTorch 2.13 or later, fes-ml also compiles AceFF with `torch.compile`; older versions give it a
+wrong energy, so fes-ml does not compile it there.
 
 ## With pip
 

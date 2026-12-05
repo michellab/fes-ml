@@ -108,9 +108,11 @@ micromamba activate fes-ml
 pip install -e .
 ```
 
-The core needs only OpenMM, NumPy and networkx, and reads Amber, GROMACS, CHARMM and PDB
-files. Sire, OpenFF, the ML packages and EMLE are optional extras, for example
-`pip install -e ".[openff,ml,protocol,analysis]"`. See [Installation](https://michellab.github.io/fes-ml/installation/).
+The core needs OpenMM, NumPy, networkx, h5py, PyYAML and pydantic, and reads Amber, GROMACS,
+CHARMM and PDB files. Sire, OpenFF, the ML packages and EMLE are optional extras, for example
+`pip install -e ".[openff,ml,analysis]"`. The environment has no Sire (only the sire strategy
+needs it). For the fastest ML forces, build openmm-torch from GitHub with
+`dev-tools/build_openmm_torch.sh`. See [Installation](https://michellab.github.io/fes-ml/installation/).
 
 ## Learn more
 

@@ -147,6 +147,25 @@ def test_aceff_runs_as_a_torch_force(in_tmp_path, benzene_water_files, sire_plat
     assert any(force.getName() == "TorchForce" for force in state.system.getForces())
 
 
+def test_aceff_runs_with_openmm_ml_without_python_torch_force(in_tmp_path, benzene_water_files, sire_platform, monkeypatch, caplog):
+    """With openmm-torch 1.5 (no PythonTorchForce), TorchScript cannot compile AceFF: openmm-ml runs it, with a warning."""
+    pytest.importorskip("torchmdnet")
+    from fes_ml.alchemical.modifications import ml_potential
+
+    from .helpers import Builder
+
+    monkeypatch.setattr(ml_potential, "_python_torch_force", lambda: False)
+    monkeypatch.setattr(ml_potential, "_told_about_openmm_ml", False)
+    with caplog.at_level("WARNING", logger=ml_potential.__name__):
+        assert ml_potential.torch_implementation("aceff-2.0", {}) is None
+        assert ml_potential.torch_implementation("aceff-2.0", {}) is None
+    assert caplog.text.count("PythonTorchForce") == 1  # once
+    top, crd, ligand = benzene_water_files
+    groups = [Group("default", ligand).add("MLInterpolation", [0.5]).add("MLPotential", name="aceff-2.0")]
+    state = Builder("openmm", sire_platform).state(top, crd, groups)
+    assert any(isinstance(force, mm.CustomCVForce) for force in state.system.getForces())  # openmm-ml's force, in the CV
+
+
 def test_aceff_keeps_a_coulomb_cutoff_that_is_asked_for(
     in_tmp_path, benzene_water_files, energy_platform, sire_platform, without_torch_compile
 ):
