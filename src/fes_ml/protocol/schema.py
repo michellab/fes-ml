@@ -19,6 +19,7 @@ import openmm as _mm
 import openmm.unit as _unit
 from pydantic import BaseModel, ValidationError
 
+from ..alchemical.groups import Group, schedule_from_groups
 from . import models
 from .models import SCHEMA_VERSION, ProtocolModel
 
@@ -90,7 +91,6 @@ SCHEMA: Dict[str, Any] = _defaults(ProtocolModel)
 
 # Keys of the design draft that need features that do not exist yet
 _NOT_YET = {
-    "lambda_schedule.preset": "lambda schedule presets",
     "dynamics.mts": "multiple time stepping in protocol files (use fes_ml.MTS from Python)",
 }
 
@@ -151,16 +151,28 @@ class Protocol:
         """The number of windows in the lambda schedule."""
         return len(next(iter(self.lambda_schedule.values())))
 
-    @property
-    def lambda_schedule(self) -> Dict[str, List[Optional[float]]]:
-        """The lambda values of each modification, without the ``windows`` entry."""
-        return {key: value for key, value in self.data["lambda_schedule"].items() if key != "windows"}
+    def groups(self) -> List[Group]:
+        """
+        Return the alchemical groups of the protocol, with their modifications.
+
+        Returns
+        -------
+        list of fes_ml.Group
+            One group per entry of ``alchemical_groups``, in the order of the file.
+        """
+        groups = []
+        for name, data in self.data["alchemical_groups"].items():
+            group = Group(name, _atoms(data["atoms"], f"alchemical_groups.{name}.atoms"))
+            for modification, entry in data["modifications"].items():
+                options = {key: copy.deepcopy(value) for key, value in (entry or {}).items() if key != "lambdas"}
+                group.add(modification, (entry or {}).get("lambdas"), **options)
+            groups.append(group)
+        return groups
 
     @property
-    def alchemical_atoms(self) -> Union[List[int], Dict[str, List[int]]]:
-        """The atoms of each alchemical group, or a list of atoms if there is only the ``default`` group."""
-        groups = {name: _atoms(group["atoms"], f"alchemical_groups.{name}.atoms") for name, group in self.data["alchemical_groups"].items()}
-        return groups["default"] if list(groups) == ["default"] else groups
+    def lambda_schedule(self) -> Dict[str, List[Optional[float]]]:
+        """The lambda values of each modification with lambda values, keyed by its full name."""
+        return dict(schedule_from_groups(self.groups())[1])
 
     def window_dir(self, window: int) -> str:
         """
@@ -276,15 +288,13 @@ class Protocol:
         Returns
         -------
         dict of str to Any
-            The keyword arguments: the strategy, schedule, groups, modification options, integrator,
-            the arguments of the strategy, and ``system.options``.
+            The keyword arguments: the strategy, the alchemical groups, the integrator, the
+            arguments of the strategy, and ``system.options``.
         """
         system, dynamics = self.data["system"], self.data["dynamics"]
         kwargs: Dict[str, Any] = {
             "strategy_name": system["strategy"],
-            "lambda_schedule": self.lambda_schedule,
-            "alchemical_atoms": self.alchemical_atoms,
-            "modifications_kwargs": copy.deepcopy(self.data["modifications"]) or None,
+            "groups": self.groups(),
             "integrator": self.integrator(),
         }
         if dynamics["shared_context"]:
@@ -560,6 +570,12 @@ def _validation_problems(data: Any) -> List[str]:
             if where in _NOT_YET:
                 problems.append(f"{where}: {_NOT_YET[where]} are not supported yet.")
                 continue
+            if where in ("lambda_schedule", "modifications"):
+                problems.append(
+                    f"{where}: not in protocol files since fes-ml 1.0. Give each modification under its group, with its lambdas and options:"
+                    " alchemical_groups: {ligand: {atoms: '0-11', modifications: {LJSoftCore: {lambdas: [1.0, 0.0]}}}}."
+                )
+                continue
             known = _known_keys(loc[:-1])
             close = difflib.get_close_matches(str(loc[-1]), known, n=1)
             hint = f" Did you mean '{close[0]}'?" if close else f" Known keys: {', '.join(known)}."
@@ -599,8 +615,12 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
         If the schema version is not supported, or the protocol has problems.
     """
     problems: List[str] = []
-    if isinstance(data, dict) and data.get("schema_version", SCHEMA_VERSION) != SCHEMA_VERSION:
-        raise ProtocolError(f"schema_version: this fes-ml reads version {SCHEMA_VERSION}, not {data.get('schema_version')}.")
+    version = data.get("schema_version", SCHEMA_VERSION) if isinstance(data, dict) else SCHEMA_VERSION
+    if version != SCHEMA_VERSION:
+        raise ProtocolError(
+            f"schema_version: this fes-ml reads version {SCHEMA_VERSION}, not {version}. In version 2 (fes-ml 1.0), each "
+            "modification is under its group, with its lambdas and options: see the 'Protocol files' page of the user guide."
+        )
     problems += _validation_problems(data)
     if not isinstance(data, dict):
         raise ProtocolError(f"{path or 'the protocol'}: expected a mapping of keys to values, such as the sections of the user guide.")
@@ -721,37 +741,40 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
         if dynamics["nonbonded"]["dispersion_correction"] is not None:
             problems.append("dynamics.nonbonded.dispersion_correction: the openff strategy takes it from the force field. Remove the key.")
 
-    # Groups and schedule
+    # Groups and their modifications
     groups = data.get("alchemical_groups")
     if isinstance(groups, dict) and not groups:
         problems.append("alchemical_groups: give at least one group, for example {ligand: {atoms: '0-11'}}.")
     groups = groups if isinstance(groups, dict) else {}
-    schedule = data.get("lambda_schedule")
-    schedule = schedule if isinstance(schedule, dict) else {}
-    if "preset" in schedule or "groups" in schedule:
-        problems.append(f"lambda_schedule.preset: {_NOT_YET['lambda_schedule.preset']} are not supported yet. Give the rows.")
-        schedule = {key: value for key, value in schedule.items() if key not in ("preset", "groups")}
-    rows = {key: value for key, value in schedule.items() if key != "windows"}
-    if "lambda_schedule" in data and not rows:
-        problems.append("lambda_schedule: give at least one modification.")
-    lengths = set()
-    for key, row in rows.items():
-        group = _group_of(key)
-        if group not in groups and groups:
-            problems.append(f"lambda_schedule.{key}: the group '{group}' is not in alchemical_groups.")
-        if not isinstance(row, list) or not all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)) for v in row):
-            problems.append(f"lambda_schedule.{key}: expected a list of numbers (or null).")
-            continue
-        lengths.add(len(row))
-    if len(lengths) > 1:
-        problems.append(f"lambda_schedule: the rows have different lengths {sorted(lengths)}.")
-    windows = schedule.get("windows")
-    if windows is not None and lengths and lengths != {windows}:
-        problems.append(f"lambda_schedule.windows: is {windows}, but the rows have {sorted(lengths)} values.")
-    modifications = data["modifications"] if isinstance(data["modifications"], dict) else {}
-    for key in modifications:
-        if _group_of(key) not in groups and groups:
-            problems.append(f"modifications.{key}: the group '{_group_of(key)}' is not in alchemical_groups.")
+    from ..alchemical.alchemist import Alchemist
+
+    known = sorted(Alchemist._modification_factories)
+    windows: Dict[int, str] = {}
+    for name, group in groups.items():
+        modifications = group.get("modifications") if isinstance(group, dict) else None
+        for modification, entry in (modifications if isinstance(modifications, dict) else {}).items():
+            where = f"alchemical_groups.{name}.modifications.{modification}"
+            if modification not in known:
+                close = difflib.get_close_matches(str(modification), known, n=1)
+                hint = f" Did you mean '{close[0]}'?" if close else f" Known modifications: {', '.join(known)}."
+                problems.append(f"{where}: unknown modification.{hint}")
+            if not isinstance(entry, dict) or "lambdas" not in entry:
+                continue
+            row = entry["lambdas"]
+            if (
+                not isinstance(row, list)
+                or not row
+                or not all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)) for v in row)
+            ):
+                problems.append(f"{where}.lambdas: expected a list of numbers (or null), one per window.")
+                continue
+            windows.setdefault(len(row), f"{name} {modification}")
+    if groups and not windows:
+        problems.append("alchemical_groups: give lambdas to at least one modification, for example LJSoftCore: {lambdas: [1.0, 0.0]}.")
+    if len(windows) > 1:
+        detail = ", ".join(f"{where}: {n}" for n, where in windows.items())
+        problems.append(f"alchemical_groups: the lambdas have different numbers of windows ({detail}).")
+    lengths = set(windows)
 
     # Dynamics
     if dynamics["nonbonded"]["method"] == "none" and dynamics["pressure"] is not None:
@@ -773,26 +796,9 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
         problems.append("sampling.switching.steps: used only by the switching method (sampling.production.method: switching).")
     n_windows = next(iter(lengths)) if len(lengths) == 1 else None
     if method == "switching" and n_windows is not None and n_windows < 2:
-        problems.append("lambda_schedule: the switching method needs at least two windows: the two end states.")
+        problems.append("alchemical_groups: the switching method needs at least two windows (two lambda values): the two end states.")
     if isinstance(selected, list) and n_windows is not None and any(isinstance(w, int) and (w < 0 or w >= n_windows) for w in selected):
         problems.append(f"execution.windows: the schedule has windows 0 to {n_windows - 1}.")
-
-
-def _group_of(key: str) -> str:
-    """
-    Return the alchemical group of a ``"Name:group"`` key.
-
-    Parameters
-    ----------
-    key : str
-        A key of the lambda schedule or of the modifications.
-
-    Returns
-    -------
-    str
-        The part after the first colon, or ``"default"`` if there is no colon.
-    """
-    return key.split(":", 1)[1] if ":" in key else "default"
 
 
 def load(path: str) -> Protocol:
@@ -856,8 +862,8 @@ def describe(protocol: Protocol) -> List[Tuple[str, str]]:
     return [
         ("name", data["name"]),
         ("strategy", data["system"]["strategy"]),
-        ("windows", f"{protocol.n_windows} ({', '.join(protocol.lambda_schedule)})"),
-        ("groups", ", ".join(f"{name}: {len(_atoms(g['atoms'], name))} atoms" for name, g in data["alchemical_groups"].items())),
+        ("windows", str(protocol.n_windows)),
+        *((f"group {group.name}", f"{len(group.atoms)} atoms: {', '.join(group.modifications)}") for group in protocol.groups()),
         ("temperature", str(data["dynamics"]["temperature"])),
         ("production", sampling),
         ("output", protocol.output_dir),

@@ -11,8 +11,21 @@ All notable changes to fes-ml are listed here.
   `MLPotential` now runs TorchANI itself, as a torch force. Free energies from ANI simulations
   change.
 
+### Removed
+
+- The `lambda_schedule`, `alchemical_atoms`, `modifications_kwargs` and `emle_kwargs` arguments of
+  `create_alchemical_states`. Give `groups=[fes_ml.Group(...)]`: each group holds its atoms and its
+  modifications, with their lambda values and options.
+- Protocol files of schema_version 1. In version 2, each modification is under its group.
+
 ### Added
 
+- Protocol files of schema_version 2 give each modification under its group, with its lambdas
+  and options (`alchemical_groups.<group>.modifications.<Name>: {lambdas: [...], ...}`), in place
+  of `lambda_schedule` and `modifications` with `"Name:group"` keys.
+- `fes_ml.Group`: an alchemical group holds its atoms and its modifications, each with its
+  lambda values and options. `FES.create_alchemical_states(groups=[...])` takes the groups, and
+  checks the names of the modifications and the number of windows before it builds anything.
 - Pydantic models define the protocol file format (`fes_ml.protocol.ProtocolModel`), and
   `fes-ml schema` prints its JSON Schema for editors. The `protocol` extra now needs pydantic.
 - A warning when an ML region of more than 50 atoms uses the dense features, which are much

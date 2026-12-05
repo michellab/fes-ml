@@ -7,6 +7,7 @@ import openmm as _mm
 import openmm.unit as _unit
 
 from ..alchemical import AlchemicalState
+from ..alchemical.modifications.base_modification import ModificationName
 from ..utils import is_number
 
 logger = logging.getLogger(__name__)
@@ -106,7 +107,9 @@ class MTS:
             List of alchemical states to set the force groups.
             If not provided, the alchemical states set in the object initialization are used.
         force_group_dict : dict, optional, default=None
-            Dictionary with the force group for each force.
+            The force group of each force. A key is the name of a modification, such as
+            ``"MLCorrection"``, which gives the group of its forces in every alchemical group, or
+            the name of one force. The name of a force wins over the name of a modification.
         set_reciprocal_space_force_groups: int, Optional, default=None
             Which group to set the reciprocal space force group to. By default, this is not set seperately.
 
@@ -143,9 +146,11 @@ class MTS:
 
             for force in state.system.getForces():
                 name = force.getName()
-                if name in force_group_dict:
-                    force.setForceGroup(force_group_dict[name])
-                    assigned_names.add(name)
+                kind = ModificationName.parse(name)[0]
+                key = name if name in force_group_dict else kind if kind in force_group_dict else None
+                if key is not None:
+                    force.setForceGroup(force_group_dict[key])
+                    assigned_names.add(key)
                 else:
                     force.setForceGroup(fastest_group)
 

@@ -1,7 +1,7 @@
 # Protocol files
 
-A protocol file describes a complete run in YAML: the system, the alchemical groups, the
-modifications, the lambda schedule, the dynamics, the sampling and the output. Use protocol
+A protocol file describes a complete run in YAML: the system, the alchemical groups with their
+modifications and lambda values, the dynamics, the sampling and the output. Use protocol
 files first. Use the [Python API](running.md) for the features that protocol files do not
 support yet.
 
@@ -29,6 +29,10 @@ errors while you type. Add this line at the top of a protocol file:
 # yaml-language-server: $schema=fes-ml-protocol.schema.json
 ```
 
+Version 1 files, with the sections `lambda_schedule` and `modifications`, still work, but they
+are deprecated. `fes-ml validate --resolved` prints them in the new form (see
+[the old form](groups.md#the-old-form-deprecated)).
+
 A protocol file gives the same arguments as the Python API. To see the arguments of
 `FES.create_alchemical_states` that a file gives, use
 `fes_ml.protocol.load(path).create_kwargs()`.
@@ -40,7 +44,7 @@ This file decouples benzene from water. The
 file for each task.
 
 ```yaml
-schema_version: 1
+schema_version: 2
 name: benzene
 
 system:
@@ -51,14 +55,13 @@ system:
 alchemical_groups:
   ligand:
     atoms: "0-11"                   # benzene is the first molecule
-
-modifications:
-  LJSoftCore:ligand: {include_attraction: true, include_repulsion: true}
-
-lambda_schedule:
-  windows: 11
-  ChargeScaling:ligand: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]
-  LJSoftCore:ligand:    [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+    modifications:                  # 11 windows: the charges first, then the LJ terms
+      ChargeScaling:
+        lambdas: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]
+      LJSoftCore:
+        lambdas: [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+        include_attraction: true
+        include_repulsion: true
 
 dynamics:
   temperature: 298.15 K
@@ -79,7 +82,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 
 | Key | Default | Meaning |
 |---|---|---|
-| `schema_version` | `1` | The version of the format. |
+| `schema_version` | `2` | The version of the format. fes-ml also reads version 1. |
 | `name` | `fes` | Names the output files. |
 | `description` | `""` | Free text. |
 | `system.strategy` | `openff` | `openff` or `sire` (see [strategies](strategies.md)). |
@@ -88,10 +91,10 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `system.solvent` | none (vacuum) | OpenFF: `{smiles: ..., count: n}` or `{sdf: path, count: n}`. |
 | `system.force_fields` | strategy default | OpenFF force field files. |
 | `system.options` | `{}` | Other options of the strategy, passed as they are. |
-| `alchemical_groups.<name>.atoms` | required | Atom indices: a list, or text such as `"0-11, 20"`. A single group named `default` gives a plain list of atoms. |
-| `modifications.<Name[:group]>` | `{}` | Options of a modification (see [schedules](schedules.md)). |
-| `lambda_schedule.<Name[:group]>` | required | One lambda value (or `null`) for each window. All rows have the same length. |
-| `lambda_schedule.windows` | | The number of windows. If you give it, fes-ml checks the rows against it. |
+| `alchemical_groups.<group>.atoms` | required | Atom indices: a list, or text such as `"0-11, 20"` (see [groups](groups.md)). |
+| `alchemical_groups.<group>.modifications.<Name>` | `{}` | A modification of the group, for example `LJSoftCore`: its lambda values and its options. |
+| `...modifications.<Name>.lambdas` | | One lambda value (or `null`) for each window. All modifications have the same number of values. At least one modification has them. Without them, the modification gets only options, for example `MLPotential: {name: ani2x}`. |
+| `...modifications.<Name>.<option>` | | An option of the modification (see [options](schedules.md#options)). |
 | `dynamics.temperature` | required | Temperature of the Langevin integrator. |
 | `dynamics.pressure` | `null` | Pressure of the barostat. `null` gives NVT. |
 | `dynamics.timestep`, `dynamics.friction` | `1 fs`, `1 /ps` | Of the `LangevinMiddleIntegrator`. |
@@ -196,8 +199,11 @@ window. It does not sample the windows between them. It needs `dynamics.shared_c
 and runs in one job. For example, MM to ML/MM and back:
 
 ```yaml
-lambda_schedule:
-  MLInterpolation:ligand: [0.0, 1.0]
+alchemical_groups:
+  ligand:
+    atoms: "0-11"
+    modifications:
+      MLInterpolation: {lambdas: [0.0, 1.0]}
 
 dynamics:
   temperature: 298.15 K

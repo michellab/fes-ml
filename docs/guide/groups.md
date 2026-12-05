@@ -2,32 +2,69 @@
 
 ## Groups
 
-A group is a named set of alchemical atoms with its own lambda values. Give the atoms of each
-group one time, as a dictionary. Then add the group name after a colon in the schedule keys:
+A group is a named set of alchemical atoms. It holds the modifications that change these atoms.
+Each modification has one lambda value for each window, and its options. Most runs have one
+group, for example `ligand`.
 
-```python
-alchemical_atoms = {
-    "ligand1": [1, 2, 3, 4, 5],
-    "ligand2": [20, 21, 22, 23, 24],
-    "cofactor": [40, 41, 42, 43],
-}
+In a [protocol file](protocol.md), the groups are the `alchemical_groups` section. Each group
+has its `atoms` and its `modifications`:
 
-lambda_schedule = {
-    "LJSoftCore:ligand1":    [1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0, 0.0],
-    "ChargeScaling:ligand1": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0],
-    "LJSoftCore:ligand2":    [1.0, 1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0],
-    "ChargeScaling:ligand2": [1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.33, 0.0],
-    "MLInterpolation:cofactor": [0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
-}
+```yaml
+alchemical_groups:
+  ligand1:
+    atoms: "1-5"
+    modifications:
+      LJSoftCore:    {lambdas: [1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0, 0.0]}
+      ChargeScaling: {lambdas: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0]}
+  ligand2:
+    atoms: "20-24"
+    modifications:
+      LJSoftCore:    {lambdas: [1.0, 1.0, 0.8, 0.6, 0.4, 0.2, 0.0,  0.0]}
+      ChargeScaling: {lambdas: [1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.33, 0.0]}
+  cofactor:
+    atoms: [40, 41, 42, 43]
+    modifications:
+      MLInterpolation: {lambdas: [0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0]}
+      MLPotential: {name: ani2x}
 ```
 
-In a [protocol file](protocol.md), the groups are the `alchemical_groups` section, and the keys
-are the same: `LJSoftCore:ligand1`.
+In Python, `fes_ml.Group` is a group. `add` gives it a modification, with the lambda values
+first and then the options as keyword arguments. `add` returns the group, so you can chain the
+calls. Give the groups to `create_alchemical_states`:
+
+```python
+from fes_ml import Group
+
+ligand1 = Group("ligand1", atoms="1-5")
+ligand1.add("LJSoftCore", [1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0, 0.0])
+ligand1.add("ChargeScaling", [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0])
+
+ligand2 = Group("ligand2", atoms="20-24")
+ligand2.add("LJSoftCore", [1.0, 1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0])
+ligand2.add("ChargeScaling", [1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.33, 0.0])
+
+cofactor = Group("cofactor", atoms=[40, 41, 42, 43])
+cofactor.add("MLInterpolation", [0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0]).add("MLPotential", name="ani2x")
+
+fes.create_alchemical_states(groups=[ligand1, ligand2, cofactor], strategy_name="openff", ...)
+```
+
+The atoms are a list of indices, or text with indices and ranges, such as `"0-11, 20"`. A range
+includes both ends.
+
+A modification without lambda values gets only options. Use this for a modification that
+another modification adds. For example, `MLInterpolation` and `MLCorrection` add `MLPotential`,
+and the `name` option of `MLPotential` selects the ML model.
 
 Rules:
 
-- A plain list of atoms is the `default` group. A schedule key without a group (`"LJSoftCore"`)
-  means `"LJSoftCore:default"`. You must declare each group that the schedule uses.
+- A group name has letters, digits, `_`, `.` and `-`. The name is part of the names of the
+  global parameters and the forces of its modifications, for example `lambda_sterics_ligand1`
+  and `LJSoftCore:ligand1`. A group named `default` gives global parameters without a suffix,
+  for example `lambda_sterics`.
+- A group has each modification at most one time.
+- All modifications with lambda values have the same number of values: one for each window.
+  `None` (`null` in YAML) in a window leaves the modification out of that window.
 - Two groups are identical or have no atoms in common. One kind of modification cannot act on
   the same atom in two groups.
 - The product of the lambda values of two decoupled groups scales the interactions between
@@ -35,7 +72,27 @@ Rules:
   `lambda_a * lambda_b`. The interactions with the rest of the system use the lambda of each
   group.
 - Each ML group has its own ML forces and its own global parameter, `lambda_interpolate_<group>`.
-- fes-ml looks up `modifications_kwargs` by `Name:group` first, then by `Name`.
+
+fes-ml checks the names of the modifications and the number of lambda values before it builds
+anything.
+
+## The old form (deprecated)
+
+Before groups held their modifications, a run gave three separate parts, with `"Name:group"`
+keys. They still work, but they are deprecated. Python gives a `DeprecationWarning`.
+
+| Old form | New form |
+|---|---|
+| `alchemical_atoms={"ligand": [0, 1, 2]}` | `Group("ligand", atoms=[0, 1, 2])` |
+| `lambda_schedule={"LJSoftCore:ligand": [1.0, 0.0]}` | `ligand.add("LJSoftCore", [1.0, 0.0])` |
+| `modifications_kwargs={"LJSoftCore:ligand": {"alpha": 0.5}}` | `ligand.add("LJSoftCore", [1.0, 0.0], alpha=0.5)` |
+| a plain list of atoms, and keys without a group (`"LJSoftCore"`) | the group `default` |
+| an options key without a group, for all groups | the options in each group |
+
+Protocol files of version 1 had the sections `lambda_schedule` and `modifications`, with the
+same `"Name:group"` keys. fes-ml still reads them: it moves each lambda row and its options under
+the modifications of the group. `fes-ml validate --resolved old.yaml` prints the file in the new
+form (`schema_version: 2`).
 
 ## Dependencies
 
@@ -47,16 +104,18 @@ Each modification class declares how it relates to other modifications:
 | `post_dependencies` | modifications to apply after this one. fes-ml adds them. |
 | `excludes` | modifications not to apply to this group, also if another modification requires them |
 | `phase` | the stage that orders modifications with no dependency between them |
-| `requires_lambda` | the modification needs a lambda value. If one is missing, fes-ml raises a `ValueError` before it applies a modification. |
+| `requires_lambda` | the modification needs lambda values. If they are missing, fes-ml raises a `ValueError` before it applies a modification. |
 | `inputs` | keyword arguments that the creation strategy gives, such as `topology` |
 
 A dependency belongs to the group of the modification that requires it, and acts on the same
-atoms. For example, `LJSoftCore:ligand1` requires `IntraMolecularNonBondedForces:ligand1`. If
-several modifications require a dependency with the same atoms, fes-ml applies it one time.
+atoms. For example, `LJSoftCore` in the group `ligand1` requires
+`IntraMolecularNonBondedForces` in the group `ligand1`. If several modifications require a
+dependency with the same atoms, fes-ml applies it one time. Do not add these dependencies to a
+group yourself.
 
 fes-ml applies the modifications in the topological order of this graph. The phase, then the
 name, decide between modifications with no order in the graph. So the result does not depend on
-the order of the schedule keys or on the group names:
+the order of the modifications or on the group names:
 
 | Phase | What happens |
 |---|---|
@@ -66,7 +125,7 @@ the order of the schedule keys or on the group names:
 | `INTERPOLATION` | combine forces |
 | `CLEANUP` | remove the terms that other modifications replaced |
 
-To see the graph for a schedule:
+To see the graph for the lambda values of one window:
 
 ```python
 from fes_ml.alchemical import Alchemist

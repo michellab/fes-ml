@@ -1,24 +1,38 @@
 # Lambda schedules and modifications
 
-A lambda schedule maps modification names to one value for each window. All rows have the same
-length.
+A modification changes the alchemical atoms of a [group](groups.md) between the end states. It
+has one lambda value for each window. Together, the lambda values of all modifications are the
+lambda schedule. All modifications have the same number of values.
 
-```python
-lambda_schedule = {
-    "ChargeScaling": [1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "LJSoftCore":    [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0],
-}
+In a [protocol file](protocol.md), the lambda values go under the modification, in its group:
+
+```yaml
+alchemical_groups:
+  ligand:
+    atoms: "0-11"
+    modifications:
+      ChargeScaling: {lambdas: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]}
+      LJSoftCore:    {lambdas: [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]}
 ```
 
-This schedule first turns off the charges of the alchemical atoms, in steps of a third. Then it
-turns off their Lennard-Jones interactions with the environment. Lambda = 1 is the fully
-interacting end state. In a [protocol file](protocol.md), the same schedule is the
-`lambda_schedule` section, with a group name after each modification name.
+In Python, they are the second argument of `Group.add`:
 
-fes-ml checks the schedule before it builds a state. These schedules raise a `ValueError`: an
-empty schedule, rows of different lengths, values that are not finite numbers, and a window
-where all values are `None`. A value outside [0, 1] gives a warning. `None` in a window leaves
-that modification out of that window.
+```python
+from fes_ml import Group
+
+ligand = Group("ligand", atoms="0-11")
+ligand.add("ChargeScaling", [1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+ligand.add("LJSoftCore", [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0])
+```
+
+This schedule has 11 windows. It first turns off the charges of the ligand, in steps of a third.
+Then it turns off their Lennard-Jones interactions with the environment. Lambda = 1 is the fully
+interacting end state.
+
+fes-ml checks the schedule before it builds a state. These schedules raise a `ValueError`: no
+modification with lambda values, modifications with different numbers of values, values that
+are not finite numbers, and a window where all values are `None`. A value outside [0, 1] gives a
+warning. `None` (`null` in YAML) in a window leaves that modification out of that window.
 
 ## Modifications
 
@@ -34,29 +48,36 @@ that modification out of that window.
 
 Decoupling keeps the intramolecular interactions of the alchemical region. It removes only the
 interactions with the rest of the system. fes-ml adds the modifications that these need, such as
-`IntraMolecularNonBondedForces`, by itself. Do not put them in the schedule (see
+`IntraMolecularNonBondedForces`, by itself. Do not add them to a group (see
 [dependencies](groups.md#dependencies)).
 
-The options of a modification go in `modifications_kwargs`, with the modification name as key:
+## Options
 
-```python
-fes.create_alchemical_states(
-    lambda_schedule=lambda_schedule,
-    alchemical_atoms=ligand,
-    modifications_kwargs={
-        "LJSoftCore": {"include_attraction": True, "include_repulsion": True},
-        "MLPotential": {"name": "ani2x"},
-    },
-    ...,
-)
+The options of a modification go next to its lambda values. In a protocol file:
+
+```yaml
+    modifications:
+      LJSoftCore:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+        include_attraction: true
+        include_repulsion: true
+      MLPotential: {name: ani2x}
 ```
 
-In a protocol file, they go in the `modifications` section. The options of each modification
-are the keyword arguments of its `apply` method. See the
+In Python, they are keyword arguments of `Group.add`:
+
+```python
+ligand.add("LJSoftCore", [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0],
+           include_attraction=True, include_repulsion=True)
+ligand.add("MLPotential", name="ani2x")
+```
+
+The options of each modification are the keyword arguments of its `apply` method. See the
 [modification reference](../api/modifications.md).
 
-`MLPotential` has no lambda. `MLInterpolation` and `MLCorrection` apply it to the same atoms,
-and its `name` option selects the model, for example `ani2x`, `ani1ccx` or `mace-off23-small`.
+`MLPotential` has no lambda values, only options. `MLInterpolation` and `MLCorrection` apply it
+to the same atoms, and its `name` option selects the model, for example `ani2x`, `ani1ccx` or
+`mace-off23-small`.
 
 ## Lambda as OpenMM global parameters
 
@@ -75,11 +96,12 @@ dynamics.
 | `BoreschRestraint` | `lambda_restraints` |
 | `EMLEPotential` | `lambda_emle` (or `lambda_interpolate`, without its own lambda) |
 
-For a named [group](groups.md), the name gets the suffix `_<group>`, for example
-`lambda_sterics_ligand`. `CustomLJ` builds its lambda into the System.
+The name gets the suffix `_<group>`, for example `lambda_sterics_ligand` for the
+[group](groups.md) `ligand`. The group `default` gives no suffix. `CustomLJ` builds its lambda
+into the System.
 
-`{"ChargeScaling": {"use_global_parameter": False}}` writes the scaled charges into the System
-instead. The two forms agree exactly on the Reference platform. On CUDA, the PME of OpenMM takes
-a different code path when parameter offsets exist. This shifts the energies by about 4e-4 kJ/mol
-(double precision, 5,000 atoms). On the same system, CUDA differs from the Reference platform by
-1e-2 to 6e-2 kJ/mol.
+The option `use_global_parameter: false` of `ChargeScaling` writes the scaled charges into the
+System instead. The two forms agree exactly on the Reference platform. On CUDA, the PME of
+OpenMM takes a different code path when parameter offsets exist. This shifts the energies by
+about 4e-4 kJ/mol (double precision, 5,000 atoms). On the same system, CUDA differs from the
+Reference platform by 1e-2 to 6e-2 kJ/mol.

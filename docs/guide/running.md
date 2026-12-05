@@ -7,10 +7,14 @@ script for each method on this page.
 `FES` creates the alchemical states, runs them, and writes checkpoints.
 
 ```python
-from fes_ml import FES
+from fes_ml import FES, Group
+
+ligand = Group("ligand", atoms="0-29")
+ligand.add("ChargeScaling", [1.0, 0.5, 0.0, 0.0, 0.0])
+ligand.add("LJSoftCore", [1.0, 1.0, 1.0, 0.5, 0.0])
 
 fes = FES(output_prefix="run", checkpoint_frequency=10)
-fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=ligand, strategy_name="sire",
+fes.create_alchemical_states(groups=[ligand], strategy_name="sire",
                              top_file="system.prm7", crd_file="system.rst7")
 fes.minimize(max_iterations=1000)
 fes.equilibrate(100_000)
@@ -26,9 +30,8 @@ U_kln = fes.run_production_batch(niterations=1000, nsteps=1000)
 - Each window also writes its samples to `<output_prefix>_window_<k>.h5`. To get the free energy
   from these files, see [Output files and analysis](analysis.md).
 
-The arguments of `create_alchemical_states` are the [lambda schedule](schedules.md), the
-alchemical atoms (a list, or [groups](groups.md)), the options of the modifications, and the
-options of the [creation strategy](strategies.md).
+The arguments of `create_alchemical_states` are the alchemical [groups](groups.md), each with
+its [modifications](schedules.md), and the options of the [creation strategy](strategies.md).
 
 ## One window per job
 
@@ -52,8 +55,8 @@ With `shared_context=True`, fes-ml builds one System and one OpenMM Context. Eac
 of values of the lambda global parameters.
 
 ```python
-fes.create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=ligand, strategy_name="sire",
-                             top_file="system.prm7", crd_file="system.rst7", shared_context=True)
+fes.create_alchemical_states(groups=[ligand], strategy_name="sire", top_file="system.prm7",
+                             crd_file="system.rst7", shared_context=True)
 ```
 
 fes-ml creates the System once, not once for each window. All windows use the GPU memory of one
@@ -62,7 +65,7 @@ coordinates and velocities: fes-ml saves and restores them when the Context chan
 
 Each lambda that changes between windows must be a global parameter (see
 [lambda as OpenMM global parameters](schedules.md#lambda-as-openmm-global-parameters)). `None` is
-not allowed in the schedule, because a modification that is not applied changes the System.
+not allowed in the lambda values, because a modification that is not applied changes the System.
 
 ## Replica exchange
 
@@ -114,10 +117,11 @@ back is reverse.
 A lambda change is a change of the global parameters, so the windows must share one Context:
 
 ```python
+ligand = Group("ligand", atoms="0-29").add("MLInterpolation", [0.0, 1.0])
+
 fes = FES(output_prefix="neq")
-fes.create_alchemical_states(lambda_schedule={"MLInterpolation": [0.0, 1.0]}, alchemical_atoms=ligand,
-                             strategy_name="sire", top_file="system.prm7", crd_file="system.rst7",
-                             shared_context=True)
+fes.create_alchemical_states(groups=[ligand], strategy_name="sire", top_file="system.prm7",
+                             crd_file="system.rst7", shared_context=True)
 for window in (0, 1):
     fes.minimize(window=window)
     fes.equilibrate(100_000, window=window)
@@ -166,11 +170,15 @@ mts = MTS()
 # Force group 0 runs once per outer step of 2 fs, force group 1 twice
 integrator = mts.create_integrator(dt=2.0 * unit.femtosecond, groups=[(0, 1), (1, 2)],
                                    temperature=298.15 * unit.kelvin)
-fes.create_alchemical_states(lambda_schedule={"MLCorrection": [0.0, 0.5, 1.0]}, ..., integrator=integrator)
+ligand = Group("ligand", atoms="0-29").add("MLCorrection", [0.0, 0.5, 1.0])
+fes.create_alchemical_states(groups=[ligand], ..., integrator=integrator)
 mts.set_force_groups(alchemical_states=fes.alchemical_states, force_group_dict={"MLCorrection": 0})
 ```
 
-`force_group_dict` maps force names to force groups. The other forces go in the fastest group.
+`force_group_dict` gives a force group to the forces of a modification, by the name of the
+modification. The forces of other modifications and of the force field go in the fastest group.
+To give one alchemical group its own force group, use the name of its force instead, for example
+`MLCorrection:ligand`.
 Protocol files do not support multiple time stepping yet. See the
 [API reference](../api/fes.md#fes_ml.sampling.mts.MTS).
 

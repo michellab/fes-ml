@@ -7,6 +7,7 @@ import openmm as _mm
 import openmm.unit as _unit
 
 from ..alchemical import AlchemicalState
+from ..alchemical.modifications.base_modification import ModificationName
 
 
 class SharedContext:
@@ -129,10 +130,10 @@ def _is_linear(force: _mm.Force, parameters: List[str]) -> bool:
     """
     if not parameters:
         return True
-    name = force.getName()
-    if name.split(":")[0] == "EMLEPotential":
+    kind = ModificationName.parse(force.getName())[0]
+    if kind == "EMLEPotential":
         return True
-    return name.split(":")[0] == "TorchForce" and all(parameter.startswith("lambda_interpolate") for parameter in parameters)
+    return kind == "TorchForce" and all(parameter.startswith("lambda_interpolate") for parameter in parameters)
 
 
 def _linear_groups(system: _mm.System) -> Optional[_LinearGroups]:

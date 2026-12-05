@@ -16,7 +16,7 @@
 # Run:      fes-ml run binding_boresch_template.yaml --window $SLURM_ARRAY_TASK_ID
 #           (see submit_windows.slurm; window k runs in both legs)
 # Analyse:  fes-ml analyse binding_boresch_template.yaml
-schema_version: 1
+schema_version: 2
 name: binding
 description: Absolute binding free energy with a Boresch restraint.
 
@@ -26,19 +26,18 @@ system:
   topology: solvent/ligand.prm7
   coordinates: solvent/ligand.rst7
 
+# 13 windows. The charges go first, then the Lennard-Jones terms. In the complex leg, the first
+# three windows turn the restraint on before the decoupling starts.
 alchemical_groups:
   ligand:
     atoms: "0-29"                   # the atoms of the ligand in solvent/ligand.prm7
-
-modifications:
-  LJSoftCore:ligand: {include_attraction: true, include_repulsion: true}
-
-# The charges go first, then the Lennard-Jones terms. In the complex leg, the first three
-# windows turn the restraint on before the decoupling starts.
-lambda_schedule:
-  windows: 13
-  ChargeScaling:ligand: [1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-  LJSoftCore:ligand:    [1.0, 1.0, 1.0, 1.0, 1.0,  1.0,  1.0, 0.8, 0.6, 0.4, 0.2, 0.1, 0.0]
+    modifications:
+      ChargeScaling:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      LJSoftCore:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 1.0,  1.0,  1.0, 0.8, 0.6, 0.4, 0.2, 0.1, 0.0]
+        include_attraction: true
+        include_repulsion: true
 
 dynamics:
   temperature: 298.15 K
@@ -66,8 +65,11 @@ legs:
     alchemical_groups:
       ligand:
         atoms: "4000-4029"          # the atoms of the ligand in complex/complex.prm7
-    lambda_schedule:
-      BoreschRestraint:ligand: [0.0, 0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-    # To choose the anchor atoms yourself, give them here (receptor P1, P2, P3; ligand L1, L2, L3):
-    # modifications:
-    #   BoreschRestraint:ligand: {receptor_anchors: [1500, 1498, 1520], ligand_anchors: [4005, 4006, 4010]}
+        # The leg adds the restraint. The ligand keeps ChargeScaling and LJSoftCore from above.
+        modifications:
+          BoreschRestraint:
+            lambdas: [0.0, 0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+            # To choose the anchor atoms yourself, give them here
+            # (receptor P1, P2, P3; ligand L1, L2, L3):
+            # receptor_anchors: [1500, 1498, 1520]
+            # ligand_anchors: [4005, 4006, 4010]

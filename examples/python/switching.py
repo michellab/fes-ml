@@ -15,7 +15,7 @@ import os
 
 import openmm.unit as unit
 
-from fes_ml import FES, analysis, config_logger
+from fes_ml import FES, Group, analysis, config_logger
 from fes_ml.io.output import read_switching
 
 OUTPUT = "switching"
@@ -24,17 +24,18 @@ SWITCHES = 100  # switches in each direction
 SWITCH_STEPS = 5000  # each switch takes 5 ps
 STEPS_BETWEEN = 2000  # 2 ps of equilibrium dynamics before each switch
 
-# Two windows: the end states. A switch changes lambda linearly from one to the other.
-LAMBDA_SCHEDULE = {"MLInterpolation": [0.0, 1.0]}
+# Benzene is atoms 0 to 11. Two windows: the end states. A switch changes lambda linearly from
+# one to the other. MLPotential has no lambda values: its name option selects the model.
+LIGAND = Group("ligand", atoms="0-11")
+LIGAND.add("MLInterpolation", [0.0, 1.0])
+LIGAND.add("MLPotential", name="ani2x")
 
 config_logger()
 os.makedirs(OUTPUT, exist_ok=True)
 
 fes = FES(output_prefix=os.path.join(OUTPUT, "benzene"), restart=False)
 fes.create_alchemical_states(
-    lambda_schedule=LAMBDA_SCHEDULE,
-    alchemical_atoms=list(range(12)),
-    modifications_kwargs={"MLPotential": {"name": "ani2x"}},
+    groups=[LIGAND],
     strategy_name="openff",
     smiles_ligand="c1ccccc1",
     smiles_solvent="O",

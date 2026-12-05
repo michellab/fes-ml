@@ -14,26 +14,24 @@ import os
 
 import openmm.unit as unit
 
-from fes_ml import FES, analysis, config_logger
+from fes_ml import FES, Group, analysis, config_logger
 
 OUTPUT = "replica_exchange"
 ITERATIONS = 1000  # samples in each window, and swap attempts
 STEPS_PER_ITERATION = 500  # 1 ps at 2 fs
 SEED = 1  # the random numbers of the swaps
 
-LAMBDA_SCHEDULE = {
-    "ChargeScaling": [1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "LJSoftCore": [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0],
-}
+# Benzene is atoms 0 to 11. The charges go first, then the Lennard-Jones terms.
+LIGAND = Group("ligand", atoms="0-11")
+LIGAND.add("ChargeScaling", [1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+LIGAND.add("LJSoftCore", [1.0, 1.0, 1.0, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0], include_attraction=True, include_repulsion=True)
 
 config_logger()
 os.makedirs(OUTPUT, exist_ok=True)
 
 fes = FES(output_prefix=os.path.join(OUTPUT, "benzene"), restart=False)
 fes.create_alchemical_states(
-    lambda_schedule=LAMBDA_SCHEDULE,
-    alchemical_atoms=list(range(12)),
-    modifications_kwargs={"LJSoftCore": {"include_attraction": True, "include_repulsion": True}},
+    groups=[LIGAND],
     strategy_name="openff",
     smiles_ligand="c1ccccc1",
     smiles_solvent="O",

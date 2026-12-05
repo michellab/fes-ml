@@ -21,9 +21,14 @@ The OpenFF strategy builds the system with the OpenFF toolkit and Interchange:
 ```python
 import openmm.unit as unit
 
+from fes_ml import Group
+
+ligand = Group("ligand", atoms="0-11")
+ligand.add("ChargeScaling", [1.0, 0.5, 0.0, 0.0, 0.0])
+ligand.add("LJSoftCore", [1.0, 1.0, 1.0, 0.5, 0.0])
+
 fes.create_alchemical_states(
-    lambda_schedule=schedule,
-    alchemical_atoms=list(range(12)),
+    groups=[ligand],
     strategy_name="openff",
     smiles_ligand="c1ccccc1",
     smiles_solvent="O",
@@ -86,8 +91,7 @@ dynamics_kwargs = {
 }
 
 fes.create_alchemical_states(
-    lambda_schedule=schedule,
-    alchemical_atoms=ligand,
+    groups=[ligand],
     strategy_name="sire",
     top_file="system.prm7",
     crd_file="system.rst7",
@@ -104,7 +108,7 @@ The results can depend on the Sire version that built the system. The
 [EMLE embedding](emle.md):
 
 ```python
-modifications_kwargs = {"EMLEPotential": {"method": "electrostatic"}}
+ligand.add("EMLEPotential", [0.0, 0.5, 1.0], method="electrostatic")
 ```
 
 The old `emle_kwargs` argument still works, but it is deprecated.

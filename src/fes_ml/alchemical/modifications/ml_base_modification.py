@@ -5,6 +5,7 @@ from typing import Any, List, Optional, Sequence, Tuple
 
 import openmm as _mm
 
+from .base_modification import ModificationName
 from .intramolecular import IntraMolecularBondedRemovalModification
 
 
@@ -52,7 +53,9 @@ class MLBaseModification:
     def ml_force_names(self) -> Tuple[str, ...]:
         """Names of this group's ML forces."""
         group = self.alchemical_group
-        return self.ML_FORCE_NAMES if self._is_default_group(group) else tuple(f"{name}:{group}" for name in self.ML_FORCE_NAMES)
+        if self._is_default_group(group):
+            return self.ML_FORCE_NAMES
+        return tuple(str(ModificationName(name, group)) for name in self.ML_FORCE_NAMES)
 
     @staticmethod
     def create_cv(

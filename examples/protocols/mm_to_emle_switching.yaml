@@ -12,7 +12,7 @@
 # Analyse:  fes-ml analyse mm_to_emle_switching.yaml
 #
 # The works are in results/mm_to_emle_switching/benzene_emle_switching.h5.
-schema_version: 1
+schema_version: 2
 name: benzene_emle
 description: MM to ANI-2x/EMLE correction of benzene in water, from switches.
 
@@ -22,19 +22,14 @@ system:
   solvent: {smiles: "O", count: 1000}
   force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
 
+# Two windows: the end states. A switch changes all lambda values together and linearly.
 alchemical_groups:
   ligand:
     atoms: "0-11"
-
-modifications:
-  MLPotential:ligand: {name: ani2x}
-  EMLEPotential:ligand: {method: electrostatic, electrostatics: pme}
-
-# Two windows: the end states. A switch changes all lambda values together and linearly.
-lambda_schedule:
-  windows: 2
-  MLInterpolation:ligand: [0.0, 1.0]
-  EMLEPotential:ligand:   [0.0, 1.0]
+    modifications:
+      MLInterpolation: {lambdas: [0.0, 1.0]}
+      EMLEPotential: {lambdas: [0.0, 1.0], method: electrostatic, electrostatics: pme}
+      MLPotential: {name: ani2x}    # no lambdas: MLInterpolation uses it
 
 dynamics:
   temperature: 298.15 K

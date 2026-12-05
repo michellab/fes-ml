@@ -38,14 +38,18 @@ Turn the restraint on first, with the ligand fully coupled. Then decouple the li
 restraint on:
 
 ```python
-lambda_schedule = {
-    "BoreschRestraint": [0.0, 0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-    "ChargeScaling":    [1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "LJSoftCore":       [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.8, 0.6, 0.4, 0.2, 0.1, 0.0],
-}
+from fes_ml import Group
+
+ligand = Group("ligand", atoms="4000-4029")
+ligand.add("BoreschRestraint", [0.0, 0.25, 0.5, 1.0, 1.0,  1.0,  1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+ligand.add("ChargeScaling",    [1.0, 1.0,  1.0, 1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+ligand.add("LJSoftCore",       [1.0, 1.0,  1.0, 1.0, 1.0,  1.0,  1.0, 0.8, 0.6, 0.4, 0.2, 0.1, 0.0])
 ```
 
-The solvent leg is the same schedule without `BoreschRestraint`.
+To choose the anchor atoms, give them as options:
+`ligand.add("BoreschRestraint", [...], receptor_anchors=[1500, 1498, 1520], ligand_anchors=[4005, 4006, 4010])`.
+
+The solvent leg is the same, without `BoreschRestraint`.
 
 ## Putting the legs together
 
@@ -71,7 +75,8 @@ make the error smaller.
 ## A protocol file
 
 A protocol file with two legs does the full calculation. The solvent leg is the protocol itself.
-The complex leg changes the input files and the atoms of the ligand, and adds the restraint row:
+The complex leg changes the input files and the atoms of the ligand, and adds the restraint to
+the modifications of the ligand:
 
 ```yaml
 system:
@@ -80,20 +85,28 @@ system:
   coordinates: solvent/ligand.rst7
 
 alchemical_groups:
-  ligand: {atoms: "0-29"}
-
-lambda_schedule:
-  ChargeScaling:ligand: [1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-  LJSoftCore:ligand:    [1.0, 1.0, 1.0, 1.0, 1.0,  1.0,  1.0, 0.8, 0.6, 0.4, 0.2, 0.1, 0.0]
+  ligand:
+    atoms: "0-29"
+    modifications:
+      ChargeScaling:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      LJSoftCore:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 1.0,  1.0,  1.0, 0.8, 0.6, 0.4, 0.2, 0.1, 0.0]
 
 legs:
   solvent: {}
   complex:
     system: {topology: complex/complex.prm7, coordinates: complex/complex.rst7}
-    alchemical_groups: {ligand: {atoms: "4000-4029"}}
-    lambda_schedule:
-      BoreschRestraint:ligand: [0.0, 0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    alchemical_groups:
+      ligand:
+        atoms: "4000-4029"
+        modifications:
+          BoreschRestraint:
+            lambdas: [0.0, 0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
 ```
+
+The leg keeps the modifications of the protocol and adds `BoreschRestraint`, because fes-ml
+updates the sections of a leg key by key.
 
 [`binding_boresch_template.yaml`](https://github.com/michellab/fes-ml/blob/main/examples/protocols/binding_boresch_template.yaml)
 is a complete template. You supply the input files.
