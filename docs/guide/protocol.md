@@ -2,8 +2,8 @@
 
 A protocol file describes a complete run in YAML: the system, the alchemical groups with their
 modifications and lambda values, the dynamics, the sampling and the output. Use protocol
-files first. Use the [Python API](running.md) for the features that protocol files do not
-support yet.
+files first. Use the [Python API](running.md) when you need more control, for example your own
+integrator or reporters.
 
 The `fes-ml` command checks and runs a protocol file. It needs the `protocol` extra (PyYAML and pydantic).
 
@@ -85,13 +85,15 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `schema_version` | `2` | The version of the format. fes-ml reads only version 2. |
 | `name` | `fes` | Names the output files. |
 | `description` | `""` | Free text. |
-| `system.strategy` | `openff` | `openff` or `sire` (see [strategies](strategies.md)). |
-| `system.topology`, `system.coordinates` | | Sire: Amber files, or other files that Sire reads. |
-| `system.ligand` | | OpenFF: `{smiles: ...}` or `{sdf: path}`. |
-| `system.solvent` | none (vacuum) | OpenFF: `{smiles: ..., count: n}` or `{sdf: path, count: n}`. |
-| `system.force_fields` | strategy default | OpenFF force field files. |
-| `system.options` | `{}` | Other options of the strategy, passed as they are. |
-| `alchemical_groups.<group>.atoms` | required | Atom indices: a list, or text such as `"0-11, 20"` (see [groups](groups.md)). |
+| `system.strategy` | `openff` | `openmm`, `openff` or `sire` (see [strategies](strategies.md)). |
+| `system.topology`, `system.coordinates` | | openmm: Amber, GROMACS, CHARMM, PDB or PDBx files (a PDB or PDBx file needs no coordinates). sire: Amber files, or other files that Sire reads. |
+| `system.ligand` | | openff: `{smiles: ...}` or `{sdf: path}`. |
+| `system.solvent` | none (vacuum) | openff: `{smiles: ..., count: n}` or `{sdf: path, count: n}`. |
+| `system.force_fields` | strategy default | openff: force field files. openmm: OpenMM XML files, only for a PDB or PDBx topology. |
+| `system.options` | `{}` | Other options of the strategy, passed as they are. For example, `include_dir` (GROMACS) or `parameter_files` (CHARMM) of the openmm strategy. |
+| `alchemical_groups.<group>.atoms` | | Atom indices: a list, or text such as `"0-11, 20"` (see [groups](groups.md)). Give `atoms` or `selection`. |
+| `alchemical_groups.<group>.selection` | | In place of `atoms`: `ligand` (openff: all atoms of the ligand), or `resname LIG` (openmm and sire: all atoms of the residues with these names). See [selections](groups.md#atom-selections). |
+| `alchemical_groups.<group>.preset` | | A lambda schedule preset, in place of the lambda values, for example `{name: decoupling, charge_windows: 4, vdw_windows: 8}` (see [presets](schedules.md#presets)). |
 | `alchemical_groups.<group>.modifications.<Name>` | `{}` | A modification of the group, for example `LJSoftCore`: its lambda values and its options. |
 | `...modifications.<Name>.lambdas` | | One lambda value (or `null`) for each window. All modifications have the same number of values. At least one modification has them. Without them, the modification gets only options, for example `MLPotential: {name: ani2x}`. |
 | `...modifications.<Name>.<option>` | | An option of the modification (see [options](schedules.md#options)). |
@@ -101,9 +103,11 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `dynamics.constraints` | `h-bonds` | `none` or `h-bonds`. |
 | `dynamics.nonbonded.method` | `pme` | `pme`, `reaction-field` or `none` (no periodic boundaries). |
 | `dynamics.nonbonded.cutoff` | `10 A` | With OpenFF, the LJ switch starts 1 A before the cutoff. |
-| `dynamics.nonbonded.dispersion_correction` | strategy default | Sire only. |
-| `dynamics.platform` | fastest | Sire only, for example `cuda`. With OpenFF, choose the GPU with `CUDA_VISIBLE_DEVICES`. |
+| `dynamics.nonbonded.dispersion_correction` | strategy default | openmm (default `true`) and sire (default off). |
+| `dynamics.platform` | fastest | openmm and sire. The OpenMM platform, for example `CUDA` (Sire also takes `cuda`). With openff, choose the GPU with `CUDA_VISIBLE_DEVICES`. |
 | `dynamics.shared_context` | `false` | Run all windows in one Context (see [running](running.md#one-context-for-all-windows)). |
+| `dynamics.mts.slow` | | Multiple time stepping: the modifications whose forces run once per time step, for example `[MLCorrection]` (see [below](#multiple-time-stepping)). |
+| `dynamics.mts.inner_steps` | `2` | How many times the other forces run in one time step. |
 | `sampling.minimisation.max_iterations` | `1000` | `0` minimises until the energy converges. |
 | `sampling.equilibration.steps` | `0` | Steps of equilibration of each window. |
 | `sampling.production.method` | `independent` | `independent`, `replica-exchange` or `switching` (see below). |
@@ -121,9 +125,52 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `legs` | `{}` | Two legs, each with its changes to the protocol (see below). |
 | `sampling.seed` | none | An integer from 1 makes the run reproducible: integrator, velocities and swaps. |
 
-Protocol files do not support lambda schedule presets, multiple time stepping and
-atom selections yet. fes-ml gives an error if a file uses them. For multiple time stepping, use
-`fes_ml.MTS` from [Python](running.md#multiple-time-stepping).
+## Start from your own files
+
+The openmm strategy reads topology and coordinate files: Amber, GROMACS, CHARMM, or PDB with
+OpenMM force fields (see [strategies](strategies.md#openmm)). A group can select the ligand by
+its residue name, and a preset can give the lambda values:
+
+```yaml
+system:
+  strategy: openmm
+  topology: ligand_in_water.prm7
+  coordinates: ligand_in_water.rst7
+
+alchemical_groups:
+  ligand:
+    selection: resname LIG            # all atoms of the residues named LIG
+    preset: {name: decoupling, charge_windows: 4, vdw_windows: 8}    # 11 windows
+    modifications:
+      LJSoftCore: {include_attraction: true}                         # options only
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 2 fs
+  nonbonded: {method: pme, cutoff: 10 A}
+```
+
+`fes-ml validate --resolved` shows the lambda values of the preset.
+
+## Multiple time stepping
+
+`dynamics.mts` runs the expensive forces, for example an ML correction, less often than the MM
+forces. `timestep` is the outer time step. The forces of the modifications in `slow` run once
+per time step. All other forces run `inner_steps` times per time step:
+
+```yaml
+dynamics:
+  temperature: 298.15 K
+  timestep: 2 fs                    # the outer time step
+  mts:
+    slow: [MLCorrection]            # once per time step
+    inner_steps: 2                  # all other forces: every 1 fs
+```
+
+`MLPotential` or `MLInterpolation` in `slow` also puts the forces of the ML model in the slow
+group. Multiple time stepping does not work with `dynamics.shared_context` yet. See
+[running](running.md#multiple-time-stepping) for the Python form.
 
 ## Output files
 

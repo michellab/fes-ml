@@ -220,6 +220,42 @@ class Group:
         self._options[modification] = dict(options)
         return self
 
+    def preset(self, name: str, options: Optional[Mapping[str, Mapping[str, Any]]] = None, **windows: int) -> "Group":
+        """
+        Add the modifications of a lambda schedule preset, with their λ values.
+
+        Parameters
+        ----------
+        name : str
+            The preset: "decoupling" (ChargeScaling, then LJSoftCore) or "ml-interpolation"
+            (MLInterpolation). See :mod:`fes_ml.alchemical.presets`.
+        options : mapping of str to mapping, optional, default=None
+            The options of the modifications of the preset, for example
+            ``{"LJSoftCore": {"include_attraction": True}}``.
+        **windows : int
+            The window counts of the preset, for example ``charge_windows=4, vdw_windows=8``.
+
+        Returns
+        -------
+        Group
+            This group, so that calls can be chained.
+
+        Raises
+        ------
+        ValueError
+            If the preset or an argument is not known, or an option names a modification that
+            the preset does not have.
+        """
+        from .presets import preset_lambdas
+
+        lambdas = preset_lambdas(name, **windows)
+        unknown = sorted(set(options or {}) - set(lambdas))
+        if unknown:
+            raise ValueError(f"Group '{self.name}': the preset {name!r} has no {', '.join(unknown)}. It has {', '.join(lambdas)}.")
+        for modification, values in lambdas.items():
+            self.add(modification, values, **dict((options or {}).get(modification, {})))
+        return self
+
     @property
     def modifications(self) -> List[str]:
         """The names of the modifications of the group, in the order they were added."""

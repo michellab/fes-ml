@@ -20,6 +20,21 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- The `openmm` creation strategy builds the system from files with the readers of OpenMM: Amber
+  (`.prm7` and `.rst7`), GROMACS (`.top` and `.gro`, with `include_dir`), CHARMM (`.psf` and
+  `.crd` or `.pdb`, with `parameter_files`), and PDB or PDBx with OpenMM force fields
+  (`force_fields`). It does not need Sire. In protocol files: `system.strategy: openmm`. It has
+  the dispersion correction on by default (`dynamics.nonbonded.dispersion_correction`).
+- Multiple time stepping in protocol files: `dynamics.mts: {slow: [MLCorrection], inner_steps: 2}`.
+  The forces of the `slow` modifications run once per `timestep`, and the other forces
+  `inner_steps` times.
+- Atom selections in protocol files: a group gives `selection` in place of `atoms`.
+  `selection: ligand` (openff strategy) selects the ligand, and `selection: resname LIG`
+  (openmm and sire strategies) the residues with these names.
+- Lambda schedule presets: `decoupling` (`ChargeScaling`, then `LJSoftCore`) and
+  `ml-interpolation` (`MLInterpolation`). In Python, `Group.preset("decoupling",
+  charge_windows=4, vdw_windows=8)`. In protocol files, `preset: {name: decoupling, ...}` under a
+  group. `fes-ml validate --resolved` shows the lambda values.
 - Protocol files of schema_version 2 give each modification under its group, with its lambdas
   and options (`alchemical_groups.<group>.modifications.<Name>: {lambdas: [...], ...}`), in place
   of `lambda_schedule` and `modifications` with `"Name:group"` keys.
@@ -62,6 +77,10 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- `MTS.set_force_groups(force_group_dict=...)` takes the names of modifications, such as
+  `{"MLCorrection": 0}`, for their forces in every group. The name of one force, such as
+  `"MLCorrection:ligand"`, still works and wins over the name of a modification.
+- The examples and the user guide use the `openmm` strategy for Amber files, in place of `sire`.
 - New examples: protocol files in `examples/protocols/` for each task, and short Python scripts
   in `examples/python/`. The README and the user guide start from protocol files.
 - Modules are grouped in packages: `fes_ml.sampling` (shared Context, replica exchange,

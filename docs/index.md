@@ -54,7 +54,8 @@ fes-ml analyse benzene.yaml
 The result is the free energy of the decoupled state minus that of the coupled state. The
 [examples](https://github.com/michellab/fes-ml/tree/main/examples) have a protocol file for
 each task: a hydration free energy with two legs, an MM to ML/MM correction with EMLE, the same
-with non-equilibrium switching, replica exchange, and a binding free energy template.
+with non-equilibrium switching, replica exchange, multiple time stepping, and a binding free
+energy template.
 
 ## Python API
 
@@ -90,16 +91,19 @@ print(result.free_energy(unit="kcal/mol"), result.uncertainty(unit="kcal/mol"))
 - [Installation](installation.md): the extras that each feature needs.
 - [Protocol files](guide/protocol.md): describe a run in YAML, and run it with `fes-ml`.
 - [Running simulations](guide/running.md): the Python API, one window per job, one Context for
-  all windows, replica exchange, non-equilibrium switching, restarts and provenance.
+  all windows, replica exchange, non-equilibrium switching, multiple time stepping, restarts
+  and provenance.
 - [Output files and analysis](guide/analysis.md): window files, MBAR, two legs, BAR and
   Jarzynski.
-- [Lambda schedules and modifications](guide/schedules.md): what each modification does.
+- [Lambda schedules and modifications](guide/schedules.md): what each modification does, and
+  schedule presets.
 - [EMLE embedding](guide/emle.md): electrostatic embedding of the ML region.
 - [Binding free energies](guide/binding.md): Boresch restraints and the standard-state
   correction.
-- [Creation strategies](guide/strategies.md): build the system with OpenFF or Sire.
-- [Alchemical groups and dependencies](guide/groups.md): the atoms that change, and several
-  regions in one run.
+- [Creation strategies](guide/strategies.md): build the system from Amber, GROMACS, CHARMM or
+  PDB files, from SMILES with OpenFF, or with Sire.
+- [Alchemical groups and dependencies](guide/groups.md): the atoms that change, atom
+  selections, and several regions in one run.
 - [Writing a modification](guide/extending.md): add your own.
 - [Logging](guide/logging.md).
 - [API reference](api/fes.md).

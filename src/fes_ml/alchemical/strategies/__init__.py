@@ -1,8 +1,8 @@
 """
 Alchemical state creation strategies.
 
-``SireCreationStrategy`` and ``OpenFFCreationStrategy`` are imported on first access, so that
-Sire and OpenFF are only needed by the strategy that uses them.
+``OpenMMCreationStrategy``, ``SireCreationStrategy`` and ``OpenFFCreationStrategy`` are imported on
+first access, so that Sire and OpenFF are only needed by the strategy that uses them.
 """
 
 import importlib
@@ -13,9 +13,10 @@ from .base_strategy import AlchemicalStateCreationStrategy
 _LAZY = {
     "SireCreationStrategy": ".sire_strategy",
     "OpenFFCreationStrategy": ".openff_strategy",
+    "OpenMMCreationStrategy": ".openmm_strategy",
 }
 
-__all__ = ["OpenFFCreationStrategy", "SireCreationStrategy", "AlchemicalStateCreationStrategy"]
+__all__ = ["OpenFFCreationStrategy", "OpenMMCreationStrategy", "SireCreationStrategy", "AlchemicalStateCreationStrategy"]
 
 
 def __getattr__(name: str) -> Any:

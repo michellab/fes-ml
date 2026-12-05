@@ -100,3 +100,19 @@ def test_the_arguments_of_fes_ml_0_4_are_refused(created, removed):
     with pytest.raises(TypeError, match="Give groups"):
         fes.create_alchemical_states({"LJSoftCore": [1.0, 0.0]}, [0, 1])  # the positional form of 0.4
     assert not calls
+
+
+def test_presets_give_the_lambdas_of_common_transformations():
+    ligand = Group("ligand", atoms="0-11").preset("decoupling", charge_windows=3, vdw_windows=3, options={"LJSoftCore": {"alpha": 0.5}})
+    assert ligand.lambdas("ChargeScaling") == [1.0, 0.5, 0.0, 0.0, 0.0]
+    assert ligand.lambdas("LJSoftCore") == [1.0, 1.0, 1.0, 0.5, 0.0]
+    assert ligand.options("LJSoftCore") == {"alpha": 0.5}
+    assert Group("g", [0]).preset("ml-interpolation", windows=3).lambdas("MLInterpolation") == [0.0, 0.5, 1.0]
+    for build, message in (
+        (lambda: Group("g", [0]).preset("anihilation"), "unknown preset"),
+        (lambda: Group("g", [0]).preset("decoupling", windows=3), "unexpected keyword"),
+        (lambda: Group("g", [0]).preset("decoupling", vdw_windows=1), "2 or more windows"),
+        (lambda: Group("g", [0]).preset("decoupling", options={"MLPotential": {}}), "has no MLPotential"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            build()

@@ -4,7 +4,8 @@
 #   - solvent/ligand.prm7, solvent/ligand.rst7:   the ligand in a box of water;
 #   - complex/complex.prm7, complex/complex.rst7: the protein-ligand complex in a box of water;
 #   - the atoms of the ligand in each file.
-# Use equilibrated structures. fes-ml chooses the anchor atoms of the restraint from the
+# The openmm strategy reads the Amber files. It also reads GROMACS, CHARMM and PDB files (see
+# Creation strategies in the user guide). Use equilibrated structures. fes-ml chooses the anchor atoms of the restraint from the
 # starting structure of the complex.
 #
 # The protocol decouples the ligand in two legs: in solvent and in the complex. In the complex,
@@ -22,7 +23,7 @@ description: Absolute binding free energy with a Boresch restraint.
 
 # The solvent leg. The complex leg changes the files and the atoms below.
 system:
-  strategy: sire
+  strategy: openmm
   topology: solvent/ligand.prm7
   coordinates: solvent/ligand.rst7
 
@@ -31,6 +32,7 @@ system:
 alchemical_groups:
   ligand:
     atoms: "0-29"                   # the atoms of the ligand in solvent/ligand.prm7
+    # Or, in place of atoms here and in the complex leg: selection: resname LIG
     modifications:
       ChargeScaling:
         lambdas: [1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -44,7 +46,7 @@ dynamics:
   pressure: 1 atm
   timestep: 2 fs
   nonbonded: {method: pme, cutoff: 10 A, dispersion_correction: true}
-  platform: cuda
+  platform: CUDA                    # the name of an OpenMM platform
 
 sampling:
   minimisation: {max_iterations: 1000}

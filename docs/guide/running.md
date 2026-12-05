@@ -14,8 +14,8 @@ ligand.add("ChargeScaling", [1.0, 0.5, 0.0, 0.0, 0.0])
 ligand.add("LJSoftCore", [1.0, 1.0, 1.0, 0.5, 0.0])
 
 fes = FES(output_prefix="run", checkpoint_frequency=10)
-fes.create_alchemical_states(groups=[ligand], strategy_name="sire",
-                             top_file="system.prm7", crd_file="system.rst7")
+fes.create_alchemical_states(groups=[ligand], strategy_name="openmm",
+                             topology_file="system.prm7", coordinates_file="system.rst7")
 fes.minimize(max_iterations=1000)
 fes.equilibrate(100_000)
 U_kln = fes.run_production_batch(niterations=1000, nsteps=1000)
@@ -55,8 +55,8 @@ With `shared_context=True`, fes-ml builds one System and one OpenMM Context. Eac
 of values of the lambda global parameters.
 
 ```python
-fes.create_alchemical_states(groups=[ligand], strategy_name="sire", top_file="system.prm7",
-                             crd_file="system.rst7", shared_context=True)
+fes.create_alchemical_states(groups=[ligand], strategy_name="openmm", topology_file="system.prm7",
+                             coordinates_file="system.rst7", shared_context=True)
 ```
 
 fes-ml creates the System once, not once for each window. All windows use the GPU memory of one
@@ -120,8 +120,8 @@ A lambda change is a change of the global parameters, so the windows must share 
 ligand = Group("ligand", atoms="0-29").add("MLInterpolation", [0.0, 1.0])
 
 fes = FES(output_prefix="neq")
-fes.create_alchemical_states(groups=[ligand], strategy_name="sire", top_file="system.prm7",
-                             crd_file="system.rst7", shared_context=True)
+fes.create_alchemical_states(groups=[ligand], strategy_name="openmm", topology_file="system.prm7",
+                             coordinates_file="system.rst7", shared_context=True)
 for window in (0, 1):
     fes.minimize(window=window)
     fes.equilibrate(100_000, window=window)
@@ -159,8 +159,20 @@ In a [protocol file](protocol.md#non-equilibrium-switching), set
 
 ## Multiple time stepping
 
-`fes_ml.MTS` makes a multiple time step integrator. It evaluates the expensive forces, for
-example an ML correction, less often than the MM forces. Create the integrator, give it to
+A multiple time step integrator evaluates the expensive forces, for example an ML correction,
+less often than the MM forces. In a [protocol file](protocol.md#multiple-time-stepping), give
+`dynamics.mts`. `timestep` is the outer time step:
+
+```yaml
+dynamics:
+  temperature: 298.15 K
+  timestep: 2 fs
+  mts:
+    slow: [MLCorrection]            # once per time step of 2 fs
+    inner_steps: 2                  # all other forces: twice per time step
+```
+
+In Python, `fes_ml.MTS` makes the integrator. Create the integrator, give it to
 `create_alchemical_states`, then put the forces in their groups:
 
 ```python
@@ -178,8 +190,9 @@ mts.set_force_groups(alchemical_states=fes.alchemical_states, force_group_dict={
 `force_group_dict` gives a force group to the forces of a modification, by the name of the
 modification. The forces of other modifications and of the force field go in the fastest group.
 To give one alchemical group its own force group, use the name of its force instead, for example
-`MLCorrection:ligand`.
-Protocol files do not support multiple time stepping yet. See the
+`MLCorrection:ligand`. The name of a force wins over the name of a modification.
+
+In a protocol file, `dynamics.mts` does not work with `dynamics.shared_context` yet. See the
 [API reference](../api/fes.md#fes_ml.sampling.mts.MTS).
 
 ## Checkpoints and restarts

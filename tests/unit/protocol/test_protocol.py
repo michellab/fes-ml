@@ -460,7 +460,7 @@ def test_a_group_gives_atoms_or_a_selection():
     assert "give one of atoms or selection" in _problems(both)
     assert "use 'ligand' (openff)" in _problems(_selecting(SIRE, "name C1"))
     assert "'ligand' needs the openff strategy" in _problems(_selecting(SIRE, "ligand"))
-    assert "'resname' needs the sire strategy" in _problems(_selecting(OPENFF, "resname LIG"))
+    assert "'resname' reads a topology file, which openff does not have" in _problems(_selecting(OPENFF, "resname LIG"))
 
 
 def test_ligand_selects_every_atom_of_the_openff_ligand():
@@ -483,3 +483,20 @@ def test_resname_selects_residues_of_an_amber_topology(tmp_path):
         select_atoms("resname LIG", {**system, "topology": str(tmp_path / "missing.prm7")}, str)
     with pytest.raises(SelectionError, match="Amber topologies"):
         select_atoms("resname LIG", {**system, "topology": str(tmp_path / "x.gro")}, str)
+
+
+def test_a_preset_gives_the_lambdas_of_a_group():
+    data = _with(SIRE, "alchemical_groups.ligand.modifications", {"LJSoftCore": {"include_attraction": True}})
+    data["alchemical_groups"]["ligand"]["preset"] = {"name": "decoupling", "charge_windows": 2, "vdw_windows": 3}
+    proto = protocol.check(data)
+    assert proto.lambda_schedule == {"ChargeScaling:ligand": [1.0, 0.0, 0.0, 0.0], "LJSoftCore:ligand": [1.0, 1.0, 0.5, 0.0]}
+    assert proto.groups()[0].options("LJSoftCore") == {"include_attraction": True}
+    resolved = yaml.safe_load(proto.to_yaml())
+    assert "preset" not in resolved["alchemical_groups"]["ligand"] and protocol.check(resolved).lambda_schedule == proto.lambda_schedule
+
+    data["alchemical_groups"]["ligand"]["modifications"]["LJSoftCore"]["lambdas"] = [1.0, 0.0]
+    assert "the preset gives them" in _problems(data)
+    data["alchemical_groups"]["ligand"]["preset"] = {"name": "decouple"}
+    assert "with a name of ['decoupling', 'ml-interpolation']" in _problems(data)
+    data["alchemical_groups"]["ligand"]["preset"] = {"name": "decoupling", "windows": 3}
+    assert "preset: preset 'decoupling'" in _problems(data)

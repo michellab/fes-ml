@@ -377,7 +377,8 @@ class Protocol:
         }
         if dynamics["shared_context"]:
             kwargs["shared_context"] = True
-        kwargs.update(self._sire_kwargs() if system["strategy"] == "sire" else self._openff_kwargs())
+        builders = {"sire": self._sire_kwargs, "openff": self._openff_kwargs, "openmm": self._openmm_kwargs}
+        kwargs.update(builders[system["strategy"]]())
         kwargs.update(copy.deepcopy(system["options"]))
         return kwargs
 
@@ -413,6 +414,39 @@ class Protocol:
             "crd_file": self.resolve_path(system["coordinates"]),
             "dynamics_kwargs": dynamics_kwargs,
         }
+
+    def _openmm_kwargs(self) -> Dict[str, Any]:
+        """
+        Return the arguments of the openmm strategy for this protocol.
+
+        Returns
+        -------
+        dict of str to Any
+            The files, and the settings of ``dynamics``.
+        """
+        system, dynamics = self.data["system"], self.data["dynamics"]
+        nonbonded = dynamics["nonbonded"]
+        kwargs: Dict[str, Any] = {
+            "topology_file": self.resolve_path(system["topology"]),
+            "coordinates_file": self.resolve_path(system["coordinates"]),
+            "temperature": quantity(dynamics["temperature"], "temperature"),
+            "pressure": None if dynamics["pressure"] is None else quantity(dynamics["pressure"], "pressure"),
+            "timestep": quantity(dynamics["timestep"], "time"),
+            "friction": quantity(dynamics["friction"], "rate"),
+            "nonbonded_method": nonbonded["method"],
+            "cutoff": quantity(nonbonded["cutoff"], "length"),
+            "constraints": dynamics["constraints"],
+            "dispersion_correction": nonbonded["dispersion_correction"] is not False,
+            "platform": dynamics["platform"],
+        }
+        if system["force_fields"] is not None:
+            kwargs["force_fields"] = [self._force_field_path(name) for name in system["force_fields"]]
+        return kwargs
+
+    def _force_field_path(self, name: str) -> str:
+        """Return a force field file next to the protocol, or the name for one that OpenMM has."""
+        path = str(self.resolve_path(name))
+        return path if os.path.exists(path) else name
 
     def _openff_kwargs(self) -> Dict[str, Any]:
         """
@@ -710,6 +744,7 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
     if not isinstance(data, dict):
         raise ProtocolError(f"{path or 'the protocol'}: expected a mapping of keys to values, such as the sections of the user guide.")
     merged = _fill(SCHEMA, data)
+    _expand_presets(merged, problems)
     try:
         _check_values(merged, problems)
     except (KeyError, TypeError, AttributeError, StopIteration):
@@ -719,6 +754,44 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
         source = f"{path}: " if path else ""
         raise ProtocolError(f"{source}{len(problems)} problem(s) in the protocol:\n" + "\n".join(f"  - {problem}" for problem in problems))
     return Protocol(merged, path, _legs(data, merged, path))
+
+
+def _expand_presets(data: Dict[str, Any], problems: List[str]) -> None:
+    """
+    Replace the preset of each group by the λ values of its modifications.
+
+    A modification of the preset that the group also lists gets its options from there. The
+    resolved protocol has the λ values in place of the preset.
+
+    Parameters
+    ----------
+    data : dict of str to Any
+        The protocol, with its defaults. It is changed in place.
+    problems : list of str
+        The list of problems. A problem found here is appended to it.
+    """
+    from ..alchemical.presets import preset_lambdas
+
+    groups = data.get("alchemical_groups")
+    for name, group in groups.items() if isinstance(groups, dict) else []:
+        if not isinstance(group, dict) or not isinstance(group.get("preset"), dict):
+            continue
+        preset = dict(group.pop("preset"))
+        where = f"alchemical_groups.{name}"
+        try:
+            lambdas = preset_lambdas(str(preset.pop("name", None)), **preset)
+        except ValueError as error:
+            problems.append(f"{where}.preset: {error}")
+            continue
+        modifications = group.get("modifications")
+        modifications = modifications if isinstance(modifications, dict) else {}
+        for modification, values in lambdas.items():
+            entry = modifications.get(modification) or {}
+            if isinstance(entry, dict) and "lambdas" in entry:
+                problems.append(f"{where}.modifications.{modification}.lambdas: the preset gives them. Remove them, or the preset.")
+                continue
+            modifications[modification] = {"lambdas": values, **(entry if isinstance(entry, dict) else {})}
+        group["modifications"] = modifications
 
 
 def _legs(data: Dict[str, Any], merged: Dict[str, Any], path: Optional[str]) -> Dict[str, Protocol]:
@@ -806,7 +879,22 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
 
     # System: what each strategy needs and uses
     strategy = system["strategy"]
-    if strategy == "sire":
+    if strategy == "openmm":
+        if not system["topology"]:
+            problems.append("system.topology: required by the openmm strategy (Amber, GROMACS, CHARMM, PDB or PDBx).")
+        pdb = str(system["topology"] or "").lower().endswith((".pdb", ".cif", ".pdbx"))
+        if not pdb and not system["coordinates"]:
+            problems.append("system.coordinates: required by the openmm strategy, except for a PDB or PDBx topology.")
+        if pdb and not system["force_fields"]:
+            problems.append(
+                "system.force_fields: a PDB or PDBx topology needs OpenMM force fields, such as [amber14-all.xml, amber14/tip3p.xml]."
+            )
+        if not pdb and system["force_fields"] is not None:
+            problems.append("system.force_fields: only a PDB or PDBx topology uses them. The other files hold their parameters.")
+        for key in ("ligand", "solvent"):
+            if system[key] is not None:
+                problems.append(f"system.{key}: used only by the openff strategy.")
+    elif strategy == "sire":
         for key in ("topology", "coordinates"):
             if not system[key]:
                 problems.append(f"system.{key}: required by the sire strategy.")
@@ -816,7 +904,7 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
     elif strategy == "openff":
         for key in ("topology", "coordinates"):
             if system[key] is not None:
-                problems.append(f"system.{key}: used only by the sire strategy.")
+                problems.append(f"system.{key}: used only by the openmm and sire strategies.")
         if system["ligand"] is None:
             problems.append("system.ligand: required by the openff strategy, for example {smiles: 'c1ccccc1'}.")
         if dynamics["platform"] is not None:
@@ -838,9 +926,9 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
     for name, group in groups.items():
         selection = group.get("selection") if isinstance(group, dict) else None
         if isinstance(selection, str) and selection.split()[:1] == ["ligand"] and system["strategy"] != "openff":
-            problems.append(f"alchemical_groups.{name}.selection: 'ligand' needs the openff strategy. With sire, use 'resname LIG'.")
-        if isinstance(selection, str) and selection.split()[:1] == ["resname"] and system["strategy"] != "sire":
-            problems.append(f"alchemical_groups.{name}.selection: 'resname' needs the sire strategy. With openff, use 'ligand'.")
+            problems.append(f"alchemical_groups.{name}.selection: 'ligand' needs the openff strategy. Otherwise, use 'resname LIG'.")
+        if isinstance(selection, str) and selection.split()[:1] == ["resname"] and system["strategy"] == "openff":
+            problems.append(f"alchemical_groups.{name}.selection: 'resname' reads a topology file, which openff does not have. Use 'ligand'.")
         modifications = group.get("modifications") if isinstance(group, dict) else None
         for modification, entry in (modifications if isinstance(modifications, dict) else {}).items():
             where = f"alchemical_groups.{name}.modifications.{modification}"

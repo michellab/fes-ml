@@ -34,6 +34,46 @@ modification with lambda values, modifications with different numbers of values,
 are not finite numbers, and a window where all values are `None`. A value outside [0, 1] gives a
 warning. `None` (`null` in YAML) in a window leaves that modification out of that window.
 
+## Presets
+
+A preset gives the lambda values of a common schedule. In a protocol file, give `preset` under
+the group, in place of the lambda values:
+
+```yaml
+alchemical_groups:
+  ligand:
+    atoms: "0-11"
+    preset: {name: decoupling, charge_windows: 4, vdw_windows: 8}
+    modifications:
+      LJSoftCore: {include_attraction: true, include_repulsion: true}   # options, no lambdas
+```
+
+In Python, use `Group.preset`. Its `options` give the options of the modifications:
+
+```python
+ligand = Group("ligand", atoms="0-11")
+ligand.preset("decoupling", charge_windows=4, vdw_windows=8,
+              options={"LJSoftCore": {"include_attraction": True, "include_repulsion": True}})
+```
+
+| Preset | Modifications | Windows |
+|---|---|---|
+| `decoupling` | `ChargeScaling` from 1 to 0, then `LJSoftCore` from 1 to 0, each in equal steps | `charge_windows` (default 4) + `vdw_windows` (default 8) - 1. The window where the charges reach 0 is the first window of `LJSoftCore`. |
+| `ml-interpolation` | `MLInterpolation` from 0 (MM) to 1 (ML/MM) in equal steps | `windows` (default 6) |
+
+The window counts include both ends. For example, `decoupling` with the default counts gives
+11 windows:
+
+```
+ChargeScaling: [1.0, 0.6667, 0.3333, 0.0, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0]
+LJSoftCore:    [1.0, 1.0,    1.0,    1.0, 0.8571, 0.7143, 0.5714, 0.4286, 0.2857, 0.1429, 0.0]
+```
+
+A modification of the preset can have options in the group, but not lambda values. To see the
+lambda values of a protocol file, run `fes-ml validate --resolved`: it shows the lambda values
+in place of the preset. Other modifications of the group, for example `MLPotential` with
+`ml-interpolation`, go in `modifications` as usual.
+
 ## Modifications
 
 | Name | Lambda = 1 | Lambda = 0 | Needs |
