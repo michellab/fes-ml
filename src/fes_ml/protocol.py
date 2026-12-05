@@ -94,6 +94,7 @@ _UNITS = {
 
 _NONBONDED_METHODS = ("pme", "reaction-field", "none")
 _CONSTRAINTS = ("none", "h-bonds")
+_PRODUCTION_METHODS = ("independent", "replica-exchange")
 
 
 @dataclass
@@ -185,6 +186,16 @@ class Protocol:
         """
         return os.path.join(self.window_dir(window), self.data["name"])
 
+    @property
+    def replica_exchange(self) -> bool:
+        """Whether the production runs all windows together, with replica exchange."""
+        return bool(self.data["sampling"]["production"]["method"] == "replica-exchange")
+
+    @property
+    def prefix(self) -> str:
+        """The output prefix of a replica-exchange run: the protocol name in the output directory."""
+        return os.path.join(self.output_dir, self.data["name"])
+
     def window_files(self) -> List[str]:
         """
         Return the output files of the windows that exist.
@@ -195,6 +206,8 @@ class Protocol:
             The sorted paths of the window output files in the output directory.
         """
         pattern = os.path.join(self.output_dir, "window_*", f"{self.data['name']}_window_*.h5")
+        if self.replica_exchange:
+            pattern = f"{self.prefix}_window_*.h5"
         return sorted(glob.glob(pattern))
 
     def windows(self) -> List[int]:
@@ -703,8 +716,10 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
 
     # Sampling, execution, checkpoint, output, analysis
     production = sampling["production"]
-    if production["method"] != "independent":
-        problems.append(f"sampling.production.method: {production['method']!r} is not supported yet. Use 'independent'.")
+    if production["method"] not in _PRODUCTION_METHODS:
+        problems.append(f"sampling.production.method: {production['method']!r} is not supported yet. Use one of {list(_PRODUCTION_METHODS)}.")
+    elif production["method"] == "replica-exchange" and data["execution"]["windows"] != "all":
+        problems.append("execution.windows: replica exchange runs all windows together. Use 'all'.")
     _check_int(production["iterations"], "sampling.production.iterations", problems, minimum=1)
     _check_int(production["steps_per_iteration"], "sampling.production.steps_per_iteration", problems, minimum=1)
     _check_int(sampling["minimisation"]["max_iterations"], "sampling.minimisation.max_iterations", problems, minimum=0)
@@ -845,7 +860,9 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
 
     Each window runs in ``<output.directory>/window_<k>/``, with its own checkpoint, window output
     file and trajectory, so that windows can also run as separate jobs. The states are created
-    once. ``resolved.yaml`` in the output directory records the protocol with every default.
+    once. ``resolved.yaml`` in the output directory records the protocol with every default. With
+    the production method ``replica-exchange``, all windows run together in one job instead (see
+    ``FES.run_replica_exchange``), and their files are in the output directory.
 
     Parameters
     ----------
@@ -876,11 +893,17 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
     bad = [w for w in windows if not 0 <= w < protocol.n_windows]
     if bad:
         raise ProtocolError(f"Windows {bad} are not in the schedule (0 to {protocol.n_windows - 1}).")
+    if protocol.replica_exchange and sorted(windows) != list(range(protocol.n_windows)):
+        raise ProtocolError("Replica exchange runs all windows together: do not select windows.")
     os.makedirs(protocol.output_dir, exist_ok=True)
     resolved = os.path.join(protocol.output_dir, "resolved.yaml")
     with open(resolved, "w") as handle:
         handle.write(f"# Written by fes-ml {__version__} from {protocol.path or 'a protocol'}, with every default.\n")
         handle.write(protocol.to_yaml())
+
+    if protocol.replica_exchange:
+        _run_replica_exchange(protocol)
+        return analyse_protocol(protocol) if analyse else None
 
     sampling, checkpoint = protocol.data["sampling"], protocol.data["checkpoint"]
     fes = FES(output_prefix=protocol.window_prefix(windows[0]), checkpoint_frequency=checkpoint["every"], restart=False)
@@ -907,6 +930,43 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
     if analyse and len(protocol.window_files()) == protocol.n_windows:
         return analyse_protocol(protocol)
     return None
+
+
+def _run_replica_exchange(protocol: Protocol) -> None:
+    """
+    Run all windows of a protocol together, with replica exchange.
+
+    The checkpoint, the window output files, the provenance and the swap statistics are written in
+    the output directory, with the protocol name as prefix. Trajectories go to the window
+    directories. A rerun continues from the checkpoint.
+
+    Parameters
+    ----------
+    protocol : Protocol
+        The protocol to run. Its production method is ``replica-exchange``.
+    """
+    from .fes import FES
+
+    sampling, checkpoint = protocol.data["sampling"], protocol.data["checkpoint"]
+    restart = checkpoint["restart"] and os.path.exists(f"{protocol.prefix}.pickle")
+    fes = FES(output_prefix=protocol.prefix, checkpoint_frequency=checkpoint["every"], restart=restart)
+    restarted = bool(fes._U_kln)
+    fes.create_alchemical_states(**protocol.create_kwargs())
+    if restarted:
+        logger.info(f"Restarting replica exchange from iteration {fes._iter}")
+    else:
+        fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"])
+        if sampling["equilibration"]["steps"]:
+            fes.equilibrate(sampling["equilibration"]["steps"])
+    if protocol.data["output"]["trajectory_every"]:
+        for window in range(protocol.n_windows):
+            os.makedirs(protocol.window_dir(window), exist_ok=True)
+    production = sampling["production"]
+    fes.run_replica_exchange(
+        production["iterations"],
+        production["steps_per_iteration"],
+        reporters=_trajectory_reporters(protocol, append=restarted),
+    )
 
 
 def _window_complete(protocol: Protocol, window: int) -> bool:
@@ -1086,7 +1146,8 @@ def describe(protocol: Protocol) -> List[Tuple[str, str]]:
         ("temperature", str(data["dynamics"]["temperature"])),
         (
             "production",
-            f"{data['sampling']['production']['iterations']} x {data['sampling']['production']['steps_per_iteration']} steps per window",
+            f"{data['sampling']['production']['iterations']} x {data['sampling']['production']['steps_per_iteration']} steps per window"
+            + (", replica exchange" if protocol.replica_exchange else ""),
         ),
         ("output", protocol.output_dir),
     ]

@@ -47,6 +47,40 @@ velocities: they are saved and restored when the Context switches window. Every 
 between windows must be a global parameter (see [λ schedules](schedules.md#as-openmm-global-parameters)),
 and `None` is not allowed in the schedule, since leaving a modification out changes the System.
 
+## Replica exchange
+
+`run_replica_exchange` runs all windows together and swaps configurations between neighbour
+windows (Hamiltonian replica exchange), so that each window can reach configurations found at other
+λ values. Sampling then converges faster when a window has slow degrees of freedom.
+
+```python
+U_kln = fes.run_replica_exchange(niterations=1000, nsteps=1000, seed=1)
+print(fes.acceptance_rates)  # one rate for each pair of neighbour windows
+```
+
+At each iteration, every window runs `nsteps` steps, and its configuration is evaluated in every
+state, as for MBAR. Then fes-ml tries swaps between neighbour windows: the pairs (0, 1), (2, 3), ...
+at even iterations and (1, 2), (3, 4), ... at odd ones. A swap of windows *i* and *j* is accepted
+with the Metropolis probability min(1, exp(-Δ)), with Δ = u_i(x_j) + u_j(x_i) - u_i(x_i) - u_j(x_j)
+in the reduced potentials that were just computed, so swaps cost no extra energy evaluations. An
+accepted swap exchanges the positions, velocities and box of the two windows.
+
+- The samples of window *k* are always taken at the λ of window *k*, whichever replica is there.
+  The window files are the same as without swaps, and the [analysis](analysis.md) is the same.
+- `<output_prefix>_replica_exchange.json` has, for each pair of neighbour windows, the swaps tried,
+  the swaps accepted and the acceptance rate, and the replica now in each window. Rates near 0
+  mean that two windows overlap too little: add a window between them.
+- The checkpoint holds the configuration of every window, the swap statistics and the state of
+  the random numbers of the swaps. A restart continues the run from the last checkpoint; with a
+  deterministic integrator it gives the same samples as a run without a stop. `seed` sets the
+  random numbers of the swaps (not those of the integrator).
+- Windows with one shared Context (`shared_context=True`) and windows with their own Contexts both
+  work. All windows must have the same temperature. A reporter of window *k* sees the
+  configurations sampled at window *k*.
+- All windows run in one process, so replica exchange does not spread windows over jobs.
+
+In a [protocol file](protocol.md), set `sampling.production.method: replica-exchange`.
+
 ## Checkpoints and restarts
 
 Every `checkpoint_frequency` iterations, `FES` writes `<output_prefix>.pickle` and the OpenMM state

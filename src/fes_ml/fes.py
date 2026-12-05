@@ -1,13 +1,15 @@
 """Free Energy Simulation (FES) module."""
 
+import json
 import logging
 import math
 import os
 import warnings
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy as _deepcopy
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
+import numpy as np
 import openmm as _mm
 import openmm.unit as _unit
 
@@ -16,7 +18,7 @@ from .alchemical import AlchemicalState, alchemical_factory as alchemical_factor
 from .alchemical.alchemist import Alchemist
 from .alchemical.modifications.base_modification import ModificationName
 from .checkpoint import Checkpoint, box_to_nm, box_vectors, positions_to_nm
-from .sampling import SharedContext, reduced_potentials, thermal_energy
+from .sampling import SharedContext, exchange_probability, reduced_potentials, thermal_energy
 from .utils import is_number
 
 logger = logging.getLogger(__name__)
@@ -79,6 +81,16 @@ class FES:
         Potential energies sampled at a single state k and evaluated at all states l.
     _U_kln : list of list of list float
         Potential energies sampled at a all states k and evaluated at all states l.
+    _configurations : list of tuple of numpy.ndarray
+        Replica exchange: the positions (nm), velocities (nm/ps) and box (nm) of each window.
+    _replicas : list of int
+        Replica exchange: the replica in each window.
+    _exchange_attempts : list of int
+        Replica exchange: the swaps tried between windows k and k + 1, for each k.
+    _exchange_accepted : list of int
+        Replica exchange: the swaps accepted between windows k and k + 1, for each k.
+    _exchange_rng : numpy.random.Generator
+        Replica exchange: the random numbers of the swaps.
     _create_alchemical_states_args : tuple
         Arguments to recreate the alchemical states upon deserialization.
     _create_alchemical_states_kwargs : dict
@@ -133,6 +145,11 @@ class FES:
         self._pbc: Optional[Any] = None
         self._U_kl: Optional[List[List[float]]] = None
         self._U_kln: Optional[List[List[List[float]]]] = None
+        self._configurations: Optional[List[Tuple[np.ndarray, np.ndarray, np.ndarray]]] = None
+        self._replicas: Optional[List[int]] = None
+        self._exchange_attempts: Optional[List[int]] = None
+        self._exchange_accepted: Optional[List[int]] = None
+        self._exchange_rng: Optional[np.random.Generator] = None
 
         # Variables to recreate the alchemical states
         self._lambda_schedule: Dict[str, List[Union[float, None]]] = None
@@ -207,6 +224,13 @@ class FES:
             output_prefix=self.output_prefix,
             checkpoint_frequency=self.checkpoint_frequency,
             provenance=self._provenance,
+            replica_positions_nm=None if self._configurations is None else np.array([c[0] for c in self._configurations]),
+            replica_velocities=None if self._configurations is None else np.array([c[1] for c in self._configurations]),
+            replica_box_nm=None if self._configurations is None else np.array([c[2] for c in self._configurations]),
+            replicas=self._replicas,
+            exchange_attempts=self._exchange_attempts,
+            exchange_accepted=self._exchange_accepted,
+            exchange_rng=None if self._exchange_rng is None else self._exchange_rng.bit_generator.state,
         )
 
     def _apply_checkpoint(self, checkpoint: Checkpoint) -> None:
@@ -235,6 +259,16 @@ class FES:
         if checkpoint.checkpoint_frequency is not None:
             self.checkpoint_frequency = checkpoint.checkpoint_frequency
         self._provenance = list(checkpoint.provenance or [])
+        self._configurations = None
+        if checkpoint.replica_positions_nm is not None:
+            self._configurations = list(zip(checkpoint.replica_positions_nm, checkpoint.replica_velocities, checkpoint.replica_box_nm))
+        self._replicas = checkpoint.replicas
+        self._exchange_attempts = checkpoint.exchange_attempts
+        self._exchange_accepted = checkpoint.exchange_accepted
+        self._exchange_rng = None
+        if checkpoint.exchange_rng is not None:
+            self._exchange_rng = np.random.default_rng()
+            self._exchange_rng.bit_generator.state = checkpoint.exchange_rng
 
     def _load_state(self, recreate_alchemical_states: bool) -> None:
         """
@@ -292,7 +326,7 @@ class FES:
         self._provenance = [*self.provenance, record]
         provenance.write(self._provenance, self.provenance_file)
 
-    def _window_writer(self, window: Optional[int], kT: _unit.Quantity) -> Any:
+    def _window_writer(self, window: Optional[int], kT: _unit.Quantity, samples: Optional[List[List[float]]] = None) -> Any:
         """
         Return the writer of the output file of ``window``, or one that writes nothing.
 
@@ -304,6 +338,8 @@ class FES:
             The index of the window. None writes nothing.
         kT : openmm.unit.Quantity
             The molar thermal energy of the window, for the temperature in the file.
+        samples : list of list of float, optional
+            The samples of the window in the checkpoint, in every state. The default is ``_U_kl``.
 
         Returns
         -------
@@ -314,13 +350,14 @@ class FES:
             return _NoWindowFile()
         path = output.window_file(self.output_prefix, window)
         temperature = (kT / (_unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB)).value_in_unit(_unit.kelvin)
-        done = len(self._U_kl[0]) if self._U_kl else 0  # samples in the checkpoint
+        samples = self._U_kl if samples is None else samples
+        done = len(samples[0]) if samples else 0  # samples in the checkpoint
         labels = [str(state) for state in self.alchemical_states]
         resume = done > 0 and os.path.exists(path)
         writer = output.WindowWriter(path, window, temperature, labels, self._lambda_schedule, keep_samples=done if resume else None)
         if done and not resume:
             # A checkpoint from a run without a window file: write its samples first
-            for sample in zip(*self._U_kl):
+            for sample in zip(*samples):
                 writer.add_sample(sample)
         for record in self.provenance if not resume else self.provenance[-1:]:
             if record.get("settings", {}).get("window") == window:
@@ -961,6 +998,8 @@ class FES:
         """
         if self.alchemical_states is None:
             raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        if self._configurations is not None:
+            raise RuntimeError("The checkpoint is from run_replica_exchange: continue it with run_replica_exchange.")
         # Resume from the last checkpoint
         if not self._U_kln:
             self._alc_id = 0
@@ -973,5 +1012,197 @@ class FES:
             self._alc_id = alc_id + 1
             self._iter = 0
             self._save_state()
+
+        return self._U_kln
+
+    @property
+    def replica_exchange_file(self) -> str:
+        """The JSON file with the swap statistics of :meth:`run_replica_exchange`."""
+        return f"{self.output_prefix}_replica_exchange.json"
+
+    @property
+    def acceptance_rates(self) -> List[Optional[float]]:
+        """The fraction of the swaps between windows k and k + 1 that were accepted, for each k (None before the first try)."""
+        attempts, accepted = self._exchange_attempts or [], self._exchange_accepted or []
+        return [n_accepted / n_attempts if n_attempts else None for n_accepted, n_attempts in zip(accepted, attempts)]
+
+    def _write_exchange_statistics(self) -> None:
+        """Write the swap statistics of the replica exchange to :attr:`replica_exchange_file`."""
+        attempts = self._exchange_attempts or []
+        statistics = {
+            "iterations": self._iter,
+            "pairs": [[k, k + 1] for k in range(len(attempts))],
+            "attempts": attempts,
+            "accepted": self._exchange_accepted,
+            "acceptance_rates": self.acceptance_rates,
+            "replicas": self._replicas,
+        }
+        with open(self.replica_exchange_file, "w") as handle:
+            json.dump(statistics, handle, indent=1)
+
+    @staticmethod
+    def _configuration(alchemical_state: AlchemicalState) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Return the configuration that the Context of a window holds.
+
+        Parameters
+        ----------
+        alchemical_state : AlchemicalState
+            The state of the window. It is activated first.
+
+        Returns
+        -------
+        tuple of numpy.ndarray
+            The positions (nm), the velocities (nm/ps) and the box vectors (nm, one per row).
+        """
+        alchemical_state.activate()
+        state = alchemical_state.context.getState(getPositions=True, getVelocities=True)
+        positions = state.getPositions(asNumpy=True).value_in_unit(_unit.nanometer)
+        velocities = state.getVelocities(asNumpy=True).value_in_unit(_unit.nanometer / _unit.picosecond)
+        return np.array(positions), np.array(velocities), box_to_nm(state.getPeriodicBoxVectors())
+
+    @staticmethod
+    def _set_configuration(alchemical_state: AlchemicalState, configuration: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
+        """
+        Activate a window and give its Context a configuration.
+
+        Parameters
+        ----------
+        alchemical_state : AlchemicalState
+            The state of the window.
+        configuration : tuple of numpy.ndarray
+            The positions (nm), the velocities (nm/ps) and the box vectors (nm, one per row).
+        """
+        positions, velocities, box = configuration
+        alchemical_state.activate()
+        alchemical_state.context.setPeriodicBoxVectors(*box_vectors(box))
+        alchemical_state.context.setPositions(positions)
+        alchemical_state.context.setVelocities(velocities)
+
+    def _exchange(self, u_kl: List[List[float]], iteration: int) -> None:
+        """
+        Try swaps between neighbour windows, and swap the configurations of the accepted pairs.
+
+        The pairs (0, 1), (2, 3), ... are tried at even iterations, and (1, 2), (3, 4), ... at odd
+        ones, so that no window is in two pairs.
+
+        Parameters
+        ----------
+        u_kl : list of list of float
+            ``u_kl[k][l]`` is the reduced potential of the configuration of window k in state l.
+        iteration : int
+            The index of the iteration.
+        """
+        assert self._configurations is not None and self._replicas is not None and self._exchange_rng is not None
+        assert self._exchange_attempts is not None and self._exchange_accepted is not None
+        for first in range(iteration % 2, len(u_kl) - 1, 2):
+            second = first + 1
+            self._exchange_attempts[first] += 1
+            if self._exchange_rng.random() < exchange_probability(u_kl, first, second):
+                self._exchange_accepted[first] += 1
+                configurations, replicas = self._configurations, self._replicas
+                configurations[first], configurations[second] = configurations[second], configurations[first]
+                replicas[first], replicas[second] = replicas[second], replicas[first]
+
+    def run_replica_exchange(
+        self, niterations: int, nsteps: int, reporters: Reporters = None, seed: Optional[int] = None
+    ) -> List[List[List[float]]]:
+        """
+        Run all windows together, with swaps of configurations between neighbour windows.
+
+        At each iteration, every window runs ``nsteps`` steps and its configuration is evaluated in
+        every state, as in :meth:`run_production_batch`. Then swaps between neighbour windows are
+        tried, with Metropolis acceptance on these reduced potentials. A swap exchanges the
+        positions, velocities and box of two windows. The samples of a window are always taken at
+        the λ of that window, so its output file is analysed as without swaps. The swap statistics
+        are in :attr:`acceptance_rates` and in :attr:`replica_exchange_file`.
+
+        Windows that share a Context (``shared_context=True``) and windows with their own Context
+        both work. All windows must have the same temperature.
+
+        Parameters
+        ----------
+        niterations : int
+            Number of iterations to run.
+        nsteps : int
+            Number of steps of each window per iteration.
+        reporters : list of OpenMM reporters, or function, optional, default=None
+            Reporters for the simulation. A list goes to every window. A function gets the
+            window index and gives the reporters of that window. A window's reporters see the
+            configurations sampled at that window, from whichever replica.
+        seed : int, optional, default=None
+            The seed of the random numbers of the swaps. A restart continues the random numbers of
+            the checkpoint.
+
+        Returns
+        -------
+        u_kln : list of list of list float
+            ``u_kln[k][l][n]`` is the reduced potential of sample n of window k in state l.
+
+        Raises
+        ------
+        RuntimeError
+            If the states have not been created, or the checkpoint is from :meth:`run_production_batch`.
+        ValueError
+            If the windows have different temperatures.
+        """
+        if self.alchemical_states is None:
+            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        states = self.alchemical_states
+        kT = thermal_energy(states[0])
+        if any(abs(thermal_energy(alc) / kT - 1.0) > 1e-12 for alc in states):
+            raise ValueError("Replica exchange needs the same temperature in every window.")
+
+        if not self._U_kln:
+            self._iter = 0
+            self._U_kln = [[[] for _ in states] for _ in states]
+            self._configurations = [self._configuration(alc) for alc in states]
+            self._replicas = list(range(len(states)))
+            self._exchange_attempts = [0] * (len(states) - 1)
+            self._exchange_accepted = [0] * (len(states) - 1)
+            self._exchange_rng = np.random.default_rng(seed)
+        elif self._configurations is None:
+            raise RuntimeError("The checkpoint is from run_production_batch: continue it with run_production_batch.")
+        configurations = self._configurations
+
+        logger.info(f"Starting replica exchange of {len(states)} windows at iteration {self._iter} of {niterations}")
+        attached = [list(reporters(window)) if callable(reporters) else list(reporters or []) for window in range(len(states))]
+        with ExitStack() as stack:
+            writers = []
+            for window, alc in enumerate(states):
+                self._record_provenance(alc, window, niterations=niterations, nsteps=nsteps, first_iteration=self._iter, replica_exchange=True)
+                writers.append(stack.enter_context(self._window_writer(window, kT, self._U_kln[window])))
+
+            for iteration in range(self._iter, niterations):
+                logger.info(f"Replica exchange iteration {iteration + 1} / {niterations}")
+                u_kl = []
+                for window, alc in enumerate(states):
+                    self._set_configuration(alc, configurations[window])
+                    with self._reporters_attached(alc, attached[window]):
+                        alc.simulation.step(nsteps)
+                    configurations[window] = self._configuration(alc)
+
+                    # Reduced potential of this configuration in every state
+                    positions, _, box = configurations[window]
+                    sample = reduced_potentials(states, positions, box_vectors(box), kT)
+                    for alc_id, energy in enumerate(sample):
+                        self._U_kln[window][alc_id].append(energy)
+                    writers[window].add_sample(sample)
+                    u_kl.append(sample)
+                self._exchange(u_kl, iteration)
+
+                # Save the checkpoint
+                if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
+                    self._iter = iteration + 1
+                    self._save_state()
+                    self._write_exchange_statistics()
+
+        # Each window keeps its configuration, as after run_production_batch
+        for alc, configuration in zip(states, configurations):
+            self._set_configuration(alc, configuration)
+        self._iter = max(self._iter, niterations)
+        self._save_state()
+        self._write_exchange_statistics()
+        logger.info(f"Acceptance rates of the swaps between neighbour windows: {self.acceptance_rates}")
 
         return self._U_kln

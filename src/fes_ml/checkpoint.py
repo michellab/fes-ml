@@ -24,7 +24,7 @@ FORMAT = 2
 class Checkpoint:
     """Everything needed to resume a run."""
 
-    iteration: Optional[int] = None  # next iteration of the window being sampled
+    iteration: Optional[int] = None  # next iteration of the window being sampled (of all windows in replica exchange)
     window: Optional[int] = None  # next window of run_production_batch
     u_kl: Optional[List[List[float]]] = None  # window being sampled: reduced potentials in every state
     u_kln: Optional[List[List[List[float]]]] = None  # finished windows
@@ -42,6 +42,14 @@ class Checkpoint:
     checkpoint_frequency: Optional[int] = None
     # Provenance records (fes_ml.provenance), one for each start or restart of a window
     provenance: Optional[List[Dict[str, Any]]] = None
+    # Replica exchange (FES.run_replica_exchange): u_kln holds the samples of all windows
+    replica_positions_nm: Optional[np.ndarray] = None  # windows x atoms x 3
+    replica_velocities: Optional[np.ndarray] = None  # windows x atoms x 3, in nm/ps
+    replica_box_nm: Optional[np.ndarray] = None  # windows x 3 x 3
+    replicas: Optional[List[int]] = None  # the replica in each window
+    exchange_attempts: Optional[List[int]] = None  # one count per pair of neighbour windows
+    exchange_accepted: Optional[List[int]] = None
+    exchange_rng: Optional[Dict[str, Any]] = None  # state of the NumPy bit generator of the swaps
 
     def save(self, path: str) -> None:
         """

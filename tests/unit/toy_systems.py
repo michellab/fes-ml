@@ -50,8 +50,8 @@ def distance(positions) -> float:
     return float(np.linalg.norm(xyz[1] - xyz[0]))
 
 
-def toy_alchemical_state(system: mm.System, platform: mm.Platform, positions, modifications=None, temperature: float = 300.0):
-    """Wrap a toy system in an AlchemicalState without going through any fes-ml strategy."""
+def toy_alchemical_state(system: mm.System, platform: mm.Platform, positions, modifications=None, temperature: float = 300.0, integrator=None):
+    """Wrap a toy system in an AlchemicalState without going through any fes-ml strategy (default: a seeded Langevin integrator)."""
     import openmm.app as app
 
     from fes_ml.alchemical import AlchemicalState
@@ -62,8 +62,9 @@ def toy_alchemical_state(system: mm.System, platform: mm.Platform, positions, mo
     for i in range(system.getNumParticles()):
         topology.addAtom(f"C{i}", app.element.carbon, residue)
 
-    integrator = mm.LangevinMiddleIntegrator(temperature * unit.kelvin, 1.0 / unit.picosecond, 0.001 * unit.picoseconds)
-    integrator.setRandomNumberSeed(2026)
+    if integrator is None:
+        integrator = mm.LangevinMiddleIntegrator(temperature * unit.kelvin, 1.0 / unit.picosecond, 0.001 * unit.picoseconds)
+        integrator.setRandomNumberSeed(2026)
     simulation = app.Simulation(topology, system, integrator, platform)
     simulation.context.setPositions(positions)
     simulation.context.setVelocitiesToTemperature(temperature * unit.kelvin, 2026)
