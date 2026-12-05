@@ -1,0 +1,116 @@
+"""
+ML/MM states of benzene in water, checked against openmm-ml.
+
+Reference: ``openmmml.MLPotential.createMixedSystem(..., interpolate=True)`` applied to
+the unmodified MM system of the strategy (openmm or sire). Its energy at lambda_interpolate = L is
+
+    E(L) = E_MM - E_MM(ligand internal) + L * E_ML + (1 - L) * E_MM(ligand internal)
+         = E_MM + L * (E_ML - E_MM(ligand internal))
+
+which is the definition of both MLInterpolation(L) and MLCorrection(L).
+"""
+
+import openmm.app as app
+import pytest
+
+from fes_ml import Group
+
+from ..reference import oracle
+
+pytestmark = [pytest.mark.slow, pytest.mark.requires_ml]
+
+MODEL = "ani2x"
+
+
+def _reference(top, base, ligand, positions, box, lam, platform, model=MODEL):
+    from openmmml import MLPotential
+
+    topology = app.AmberPrmtopFile(top).topology
+    mixed = MLPotential(model).createMixedSystem(topology, base, ligand, interpolate=True)
+    return oracle.potential_energy(mixed, positions, platform, box, parameters={"lambda_interpolate": lam})
+
+
+def _ml_groups(ligand, modification, lam):
+    return [Group("default", ligand).add(modification, [lam]).add("MLPotential", name=MODEL)]
+
+
+def _energy_and_reference(top, crd, ligand, modification, lam, platform, build):
+    state = build.state(top, crd, _ml_groups(ligand, modification, lam))
+    positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
+    box = state.context.getState().getPeriodicBoxVectors()
+    energy = oracle.potential_energy(state.system, positions, platform, box)
+    reference = _reference(top, build.base(top, crd), ligand, positions, box, lam, platform)
+    return energy, reference
+
+
+@pytest.mark.parametrize("lam", [0.0, 0.5, 1.0])
+def test_ml_interpolation_matches_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, build, lam):
+    top, crd, ligand = benzene_water_files
+
+    energy, reference = _energy_and_reference(top, crd, ligand, "MLInterpolation", lam, energy_platform, build)
+
+    assert energy == pytest.approx(reference, rel=1e-6, abs=1e-2)
+
+
+@pytest.mark.parametrize("lam", [0.5, 1.0])
+def test_ml_correction_matches_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, build, lam):
+    top, crd, ligand = benzene_water_files
+
+    energy, reference = _energy_and_reference(top, crd, ligand, "MLCorrection", lam, energy_platform, build)
+
+    assert energy == pytest.approx(reference, rel=1e-6, abs=1e-2)
+
+
+def test_ml_interpolation_at_zero_is_pure_mm(in_tmp_path, benzene_water_files, energy_platform, build):
+    """Physical check that does not depend on openmm-ml: lambda = 0 is the original MM system."""
+    top, crd, ligand = benzene_water_files
+    state = build.state(top, crd, _ml_groups(ligand, "MLInterpolation", 0.0))
+    positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
+    box = state.context.getState().getPeriodicBoxVectors()
+
+    base = build.base(top, crd)
+
+    assert oracle.potential_energy(state.system, positions, energy_platform, box) == pytest.approx(
+        oracle.potential_energy(base, positions, energy_platform, box), rel=1e-6, abs=1e-2
+    )
+
+
+def _interpolation_matches_openmm_ml(top, crd, ligand, model, lam, platform, build, rel=1e-6, abs=1e-2):
+    groups = [Group("default", ligand).add("MLInterpolation", [lam]).add("MLPotential", name=model)]
+    state = build.state(top, crd, groups)
+    positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
+    box = state.context.getState().getPeriodicBoxVectors()
+    reference = _reference(top, build.base(top, crd), ligand, positions, box, lam, platform, model)
+    assert oracle.potential_energy(state.system, positions, platform, box) == pytest.approx(reference, rel=rel, abs=abs)
+    return state
+
+
+@pytest.mark.parametrize("model", ["ani1ccx", "mace-off23-small"])
+def test_other_models_match_openmm_ml(in_tmp_path, benzene_water_files, energy_platform, sire_platform, model):
+    """ANI-1ccx (run by fes-ml with TorchANI) and MACE-OFF (run by fes-ml with emle-engine)."""
+    if model.startswith("mace"):
+        pytest.importorskip("mace")
+        pytest.importorskip("emle.models")
+    from .helpers import Builder
+
+    top, crd, ligand = benzene_water_files
+    # MACE runs in float32 on both sides, with different kernels
+    tolerance = {"rel": 1e-6, "abs": 0.05} if model.startswith("mace") else {}
+    _interpolation_matches_openmm_ml(top, crd, ligand, model, 0.5, energy_platform, Builder("openmm", sire_platform), **tolerance)
+
+
+def test_models_that_openmm_ml_runs_go_in_a_custom_cv_force(in_tmp_path, benzene_water_files, energy_platform, sire_platform, monkeypatch):
+    """A model that fes-ml does not run itself (here MACE-OFF, as without emle-engine) runs through openmm-ml."""
+    import openmm as mm
+
+    pytest.importorskip("mace")
+    from fes_ml.alchemical.modifications import ml_potential
+
+    from .helpers import Builder
+
+    monkeypatch.setattr(ml_potential, "torch_implementation", lambda name, options: None)
+    top, crd, ligand = benzene_water_files
+    state = _interpolation_matches_openmm_ml(
+        top, crd, ligand, "mace-off23-small", 0.5, energy_platform, Builder("openmm", sire_platform), abs=0.05
+    )
+    assert any(isinstance(force, mm.CustomCVForce) for force in state.system.getForces())

@@ -59,8 +59,8 @@ class ModificationName(str):
             If the base name is empty, or a part has a colon.
         """
         if group is None:
-            base, _, group = str(name).partition(":")
-            group = group or cls.DEFAULT_GROUP
+            base, given = cls.parse(name)
+            group = given or cls.DEFAULT_GROUP
         else:
             base = str(name)
         if not base or ":" in base or ":" in group:
@@ -68,6 +68,28 @@ class ModificationName(str):
         obj = super().__new__(cls, f"{base}:{group}")
         obj.base, obj.group = base, group
         return obj
+
+    @staticmethod
+    def parse(text: str) -> Tuple[str, Optional[str]]:
+        """
+        Split a stored name, ``"Name"`` or ``"Name:group"``, without checks.
+
+        This is the only place that reads the text form. Users give groups with
+        :class:`fes_ml.Group`; the text form is how names are stored in files and in the names
+        of OpenMM forces.
+
+        Parameters
+        ----------
+        text : str
+            The stored name. Anything after the first colon is the group.
+
+        Returns
+        -------
+        tuple of (str, str or None)
+            The base name, and the group or None if the text has none.
+        """
+        base, colon, group = str(text).partition(":")
+        return base, group if colon else None
 
 
 @dataclass(frozen=True)
@@ -207,7 +229,7 @@ class BaseModification(ABC):
             uses the class NAME.
         """
         modification_name = modification_name or self.NAME
-        if modification_name.count(":") > 1:
+        if ":" in (ModificationName.parse(modification_name)[1] or ""):
             raise ValueError(
                 f"Invalid modification_name '{modification_name}': it may contain at most one ':' to indicate the alchemical group."
             )
@@ -371,6 +393,7 @@ class BaseModification(ABC):
         List[openmm.Force]
             List of forces whose names end with the specified alchemical group.
         """
+        # OpenMM force names end with ":group"; copies of forces add to the start of the name
         return [force for force in system.getForces() if force.getName().endswith(f":{group}")]
 
     @property
@@ -383,9 +406,7 @@ class BaseModification(ABC):
         str
             The suffix part after ':' if present, empty string otherwise.
         """
-        if ":" in self.modification_name:
-            return self.modification_name.split(":", 1)[1]
-        return ""
+        return ModificationName.parse(self.modification_name)[1] or ""
 
 
 class BaseModificationFactory(ABC):

@@ -15,6 +15,8 @@ import openmm as mm
 import openmm.unit as unit
 import pytest
 
+from fes_ml import Group
+
 from ..reference import oracle
 from .helpers import alchemical_state, sire_base_system
 
@@ -65,7 +67,7 @@ def test_sire_background_correction_matches_nonbonded_correction(in_tmp_path, be
 @pytest.mark.parametrize(("lambda_q", "lambda_lj"), [(1.0, 1.0), (0.0, 1.0), (0.0, 0.5), (0.0, 0.0)])
 def test_dispersion_correction_follows_lambda(in_tmp_path, benzene_water_files, energy_platform, dynamics_lrc, lambda_q, lambda_lj):
     top, crd, ligand = benzene_water_files
-    state = alchemical_state(top, crd, ligand, {"ChargeScaling": [lambda_q], "LJSoftCore": [lambda_lj]}, dynamics_lrc)
+    state = alchemical_state(top, crd, [Group("default", ligand).add("ChargeScaling", [lambda_q]).add("LJSoftCore", [lambda_lj])], dynamics_lrc)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
 
@@ -78,7 +80,7 @@ def test_dispersion_correction_follows_lambda(in_tmp_path, benzene_water_files, 
 def test_context_keeps_dispersion_correction(in_tmp_path, benzene_water_files, energy_platform, dynamics_lrc):
     """The state's own context (not just its System) must include the correction: an earlier version lost it."""
     top, crd, ligand = benzene_water_files
-    state = alchemical_state(top, crd, ligand, {"ChargeScaling": [1.0], "LJSoftCore": [1.0]}, dynamics_lrc)
+    state = alchemical_state(top, crd, [Group("default", ligand).add("ChargeScaling", [1.0]).add("LJSoftCore", [1.0])], dynamics_lrc)
     positions = state.context.getState(getPositions=True).getPositions(asNumpy=True)
     box = state.context.getState().getPeriodicBoxVectors()
     context_energy = state.context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)

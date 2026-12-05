@@ -9,7 +9,7 @@ each subclass is one signature. They are in their own module, which imports torc
 imports torch only for them.
 """
 
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import torch
 
@@ -125,6 +125,162 @@ class EMLEVacuumEnergy(torch.nn.Module):
         energy = self.model(self.atomic_numbers, self.no_charges, xyz, self.no_positions)[0].sum()
         result: torch.Tensor = energy.to(torch.float64) * self.hartree_to_kj_mol
         return result
+
+
+class _MemberLayer(torch.nn.Module):
+    """
+    One linear layer of the networks of one element, for every ensemble member at once.
+
+    Parameters
+    ----------
+    layers : list of torch.nn.Linear
+        The layer of each ensemble member.
+    """
+
+    weight: torch.Tensor
+    bias: torch.Tensor
+
+    def __init__(self, layers: List[torch.nn.Linear]) -> None:
+        """Stack the weights of the members (see the class docstring for the parameters)."""
+        super().__init__()
+        self.register_buffer("weight", torch.stack([layer.weight.detach().T for layer in layers]).contiguous())
+        self.register_buffer("bias", torch.stack([layer.bias.detach() for layer in layers]).unsqueeze(1).contiguous())
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the output for ``x``, of shape (members, atoms, features)."""
+        return torch.baddbmm(self.bias, x, self.weight)
+
+
+class _ElementNetworks(torch.nn.Module):
+    """
+    The networks of one element, for every ensemble member, applied to the atoms of that element.
+
+    The first layer, which has most of the weights, is a single matrix product with the members
+    side by side. A batch of a few atoms is then wide enough to use the GPU well.
+
+    Parameters
+    ----------
+    networks : list of torch.nn.Module
+        The TorchANI network of the element of each ensemble member.
+    start : int
+        The index of the first atom of the element, in the atoms sorted by element.
+    count : int
+        The number of atoms of the element.
+    """
+
+    first_weight: torch.Tensor
+    first_bias: torch.Tensor
+
+    def __init__(self, networks: List[Any], start: int, count: int) -> None:
+        """Lay out the weights (see the class docstring for the parameters)."""
+        super().__init__()
+        self.start = start
+        self.count = count
+        self.members = len(networks)
+        first = [network.layers[0] for network in networks]
+        self.register_buffer("first_weight", torch.cat([layer.weight.detach().T for layer in first], dim=1).contiguous())
+        self.register_buffer("first_bias", torch.cat([layer.bias.detach() for layer in first]))
+        hidden = len(networks[0].layers)
+        self.layers = torch.nn.ModuleList(
+            [_MemberLayer([network.layers[i] for network in networks]) for i in range(1, hidden)]
+            + [_MemberLayer([network.final_layer for network in networks])]
+        )
+
+    def forward(self, aev: torch.Tensor) -> torch.Tensor:
+        """Return the energy in Hartree of the atoms of the element, from all AEVs sorted by element."""
+        x = aev.narrow(0, self.start, self.count)
+        h = torch.nn.functional.celu(torch.addmm(self.first_bias, x, self.first_weight), alpha=0.1)
+        h = h.view(self.count, self.members, -1).transpose(0, 1)
+        last = len(self.layers) - 1
+        for i, layer in enumerate(self.layers):
+            h = layer(h)
+            if i < last:
+                h = torch.nn.functional.celu(h, alpha=0.1)
+        return h.sum() / self.members
+
+
+class ANINetworks(torch.nn.Module):
+    """
+    The atomic networks of an ANI model, for a fixed molecule, in place of emle-engine's.
+
+    emle-engine evaluates the network of every element for every atom, as one stack of weights.
+    For a small molecule the matrix products are then too narrow to use the GPU. This module
+    evaluates each element's networks only for the atoms of that element, and takes the same
+    arguments, so it replaces ``model._networks`` of an emle-engine ANI2xEMLE model. That makes
+    the energy and forces of ANI-2x about 1.5 times faster on a GPU, for the same result.
+
+    Parameters
+    ----------
+    networks : torch.nn.Module
+        TorchANI's atomic networks of the model: an ensemble, or one member.
+    element_indices : list of int
+        The element index of each ML atom, in TorchANI's order of the elements of the model.
+    """
+
+    order: torch.Tensor
+
+    def __init__(self, networks: Any, element_indices: List[int]) -> None:
+        """Group the networks by element (see the class docstring for the parameters)."""
+        super().__init__()
+        if hasattr(networks, "members"):
+            members = [networks.members[i] for i in networks.active_members_idxs]
+        else:
+            members = [networks]
+        for member in members:
+            for network in member.atomics.values():
+                if type(network.activation).__name__ != "TightCELU":
+                    raise ValueError("Only ANI networks with CELU activations are supported")
+        indices = torch.tensor(element_indices, dtype=torch.long)
+        self.register_buffer("order", torch.argsort(indices, stable=True))
+        groups = []
+        start = 0
+        for element in sorted(set(element_indices)):
+            count = element_indices.count(element)
+            groups.append(_ElementNetworks([list(member.atomics.values())[element] for member in members], start, count))
+            start += count
+        self.groups = torch.nn.ModuleList(groups)
+
+    def forward(self, elem_idxs: torch.Tensor, aev: torch.Tensor) -> torch.Tensor:
+        """
+        Return the energy in Hartree, without the self energies, as emle-engine's networks.
+
+        Parameters
+        ----------
+        elem_idxs : torch.Tensor
+            The element indices, of shape (1, atoms). They are those given to the constructor.
+        aev : torch.Tensor
+            The atomic environment vectors, of shape (1, atoms, features).
+
+        Returns
+        -------
+        torch.Tensor
+            The energy, of shape (1,).
+        """
+        sorted_aev = aev[0].index_select(0, self.order)
+        energy = torch.zeros((), dtype=aev.dtype, device=aev.device)
+        for group in self.groups:
+            energy = energy + group(sorted_aev)
+        return energy.unsqueeze(0)
+
+    @classmethod
+    def install(cls, model: Any, atomic_numbers: List[int]) -> None:
+        """
+        Put the networks of the molecule with ``atomic_numbers`` in an emle-engine ANI2xEMLE ``model``.
+
+        Parameters
+        ----------
+        model : torch.nn.Module
+            An ANI2xEMLE model. Without ``dense_aev`` or ``use_fused_ops`` it runs TorchANI, and
+            is left as it is.
+        atomic_numbers : list of int
+            The atomic numbers of the ML atoms, in the order the model is given them.
+        """
+        if not model._capturable:
+            return
+        conversion = model._ani2x._species_converter.conv_tensor.cpu()
+        element_indices = [int(conversion[z]) for z in atomic_numbers]
+        device = model._elem_idx_map.device
+        model._networks = cls(model._ani2x._neural_networks, element_indices).to(device)
 
 
 class _MLForce(torch.nn.Module):

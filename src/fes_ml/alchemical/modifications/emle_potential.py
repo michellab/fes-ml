@@ -207,7 +207,7 @@ class EMLEPotentialModification(BaseModification):
         import torch
 
         from ..._torch import models
-        from ..._torch.force import TORCH_FORCE_GROUP, fused_ops_available, make_torch_force
+        from ..._torch.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
 
         self._check_options(kwargs)
         if topology is None:
@@ -266,6 +266,7 @@ class EMLEPotentialModification(BaseModification):
             fused_ops = fused_ops_available(torch_device)
         if dense_aev is None:
             dense_aev = not fused_ops
+        check_dense_aev(dense_aev, len(alchemical_atoms))
         options: dict = {"electrostatics": electrostatics}
         if electrostatics == "pme":
             options.update(pme_cutoff=_angstrom(pme_cutoff), pme_tolerance=pme_tolerance)
@@ -285,6 +286,7 @@ class EMLEPotentialModification(BaseModification):
             emle = emle_models.EMLE(model=model, method=method, **common)
         elif ml_model == "ani2x":
             emle = emle_models.ANI2xEMLE(emle_model=model, emle_method=method, **common)
+            models.ANINetworks.install(emle, atomic_numbers)
         else:
             emle = emle_models.MACEEMLE(emle_model=model, emle_method=method, mace_model=ml_model, dense_graph=True, **common)
 

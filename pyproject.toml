@@ -1,16 +1,18 @@
 [build-system]
-requires = ["setuptools>=42", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "fes_ml"
 description = "A package to run hybrid ML/MM free energy simulations."
+license = "MIT"
+license-files = ["LICENSE.md"]
 requires-python = ">=3.10"
 keywords = ["free energy simulations", "free energy", "force field", "machine learning", "openmm"]
 authors = [{name = "Joao Morado", email = "jmorado@ed.ac.uk"}]
 maintainers = [{name = "Joao Morado", email = "jmorado@ed.ac.uk"}]
 classifiers = [
-  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Science/Research",
   "Intended Audience :: Developers",
   "Topic :: Scientific/Engineering :: Chemistry",
@@ -30,6 +32,8 @@ dependencies = [
   "numpy",
   "networkx",
   "h5py",
+  "pyyaml",
+  "pydantic>=2",
 ]
 
 [project.scripts]
@@ -40,9 +44,6 @@ fes-ml-analyse = "fes_ml.cli.analyse:main"
 file = "README.md"
 content-type = "text/markdown"
 
-[project.license]
-file = "LICENSE.md"
-content-type = "text/markdown"
 
 [project.optional-dependencies]
 sire = ["sire"]
@@ -51,8 +52,8 @@ ml = ["openmm-ml", "openmm-torch", "torch", "torchani"]
 emle = ["emle-engine", "openmm-torch", "torch"]
 viz = ["matplotlib"]
 analysis = ["pymbar"]
-protocol = ["pyyaml"]
-tests = ["pytest", "pytest-cov"]
+protocol = []  # protocol files need no extra since fes-ml 1.0; kept so that old install commands work
+tests = ["pytest", "pytest-cov", "parmed", "scipy"]
 dev = ["pytest", "pytest-cov", "ruff", "mypy", "pre-commit"]
 docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 
@@ -70,9 +71,12 @@ MLInterpolation = "fes_ml.alchemical.modifications.ml_interpolation:MLInterpolat
 MLCorrection = "fes_ml.alchemical.modifications.ml_correction:MLCorrectionModification"
 EMLEPotential = "fes_ml.alchemical.modifications.emle_potential:EMLEPotentialModification"
 CustomLJ = "fes_ml.alchemical.modifications.custom_lj:CustomLJModification"
+BoreschRestraint = "fes_ml.alchemical.modifications.boresch_restraint:BoreschRestraintModification"
 
 [tool.coverage.run]
 source = ['src/fes_ml']
+# Some tests run fes-ml in a subprocess (the shared CUDA context must come before PyTorch's)
+patch = ["subprocess"]
 
 [tool.setuptools.dynamic]
 version = {attr = "fes_ml.__version__"}
@@ -111,15 +115,11 @@ warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
-# Lenient start (Phase 4): tighten module by module.
+# Lenient start: tighten module by module.
 ignore_missing_imports = true
 implicit_optional = true
 files = ["src/fes_ml"]
-
-[[tool.mypy.overrides]]
-# Not yet clean; remove a module from this list once mypy passes on it.
-module = ["fes_ml.fes", "fes_ml.alchemical.strategies.openff_strategy"]
-ignore_errors = true
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

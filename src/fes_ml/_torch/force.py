@@ -63,17 +63,16 @@ def make_torch_force(
         A ``TorchForce`` or a ``PythonTorchForce``.
     """
     import openmmtorch
-    import torch
 
     if torch_force not in TORCH_FORCES:
         raise ValueError(f"torch_force must be one of {TORCH_FORCES}, not {torch_force!r}.")
     on_cuda = _device(module).type == "cuda"
-    has_python_force = hasattr(openmmtorch, "PythonTorchForce")
+    has_python_force = has_python_torch_force()
     if torch_force == "auto" and has_python_force:
         torch_force = "compile"
 
     if torch_force in ("auto", "torchscript"):
-        force = openmmtorch.TorchForce(torch.jit.script(module))
+        force = _torchscript_force(module, asked=torch_force == "torchscript")
         for name, default in parameters:
             force.addGlobalParameter(name, float(default))
         force.setProperty("useCUDAGraphs", "true" if cuda_graph and on_cuda else "false")
@@ -88,6 +87,66 @@ def make_torch_force(
     python_force = openmmtorch.PythonTorchForce(computation, {name: float(default) for name, default in parameters})
     python_force.setUsesPeriodicBoundaryConditions(periodic)
     return python_force
+
+
+def has_python_torch_force() -> bool:
+    """Return True if openmm-torch has ``PythonTorchForce`` (built from GitHub; release 1.5.1 does not)."""
+    import openmmtorch
+
+    return hasattr(openmmtorch, "PythonTorchForce")
+
+
+_told_about_torchscript = False
+
+
+def _torchscript_force(module: Any, asked: bool) -> Any:
+    """
+    Return a ``TorchForce`` of ``module``, compiled with TorchScript.
+
+    PyTorch deprecates TorchScript. fes-ml uses it only when openmm-torch has no
+    ``PythonTorchForce`` (release 1.5.1) or when ``torch_force="torchscript"`` is asked for, so
+    PyTorch's warning is replaced by one log message that says what to do.
+
+    Parameters
+    ----------
+    module : torch.nn.Module
+        The module.
+    asked : bool
+        ``torch_force="torchscript"`` was given (no message then).
+
+    Returns
+    -------
+    openmmtorch.TorchForce
+        The force, without global parameters.
+
+    Raises
+    ------
+    RuntimeError
+        If this PyTorch cannot compile the module with TorchScript.
+    """
+    import warnings
+
+    import openmmtorch
+    import torch
+
+    global _told_about_torchscript
+    if not asked and not _told_about_torchscript:
+        logger.info(
+            "openmm-torch has no PythonTorchForce, so the ML forces use TorchScript, which PyTorch deprecates. "
+            "Install openmm-torch with PythonTorchForce (from GitHub) to run them with torch.compile."
+        )
+        _told_about_torchscript = True
+    with warnings.catch_warnings():
+        # torch.jit.script and torch.jit.save (in the TorchForce constructor) warn that TorchScript is deprecated
+        warnings.filterwarnings("ignore", message=r".*torch\.jit\..* is deprecated", category=DeprecationWarning)
+        try:
+            scripted = torch.jit.script(module)
+        except Exception as error:
+            raise RuntimeError(
+                f"TorchScript cannot compile the ML force ({type(error).__name__}: {str(error)[:300]}). "
+                "Install openmm-torch with PythonTorchForce (from GitHub) and use torch_force='compile'."
+            ) from error
+        return openmmtorch.TorchForce(scripted)
 
 
 def _device(module: Any) -> Any:
@@ -380,6 +439,30 @@ def _allow_recompiles(limit: int = 256) -> None:
     for name in ("recompile_limit", "cache_size_limit", "accumulated_recompile_limit", "accumulated_cache_size_limit"):
         if hasattr(config, name) and getattr(config, name) < limit:
             setattr(config, name, limit)
+
+
+# Above this number of ML atoms the dense features are much slower than the fused operators: on an
+# RTX 4090, 3 times at 100 atoms and 20 times at 300 atoms (the same at 22 atoms)
+DENSE_AEV_MAX_ATOMS = 50
+
+
+def check_dense_aev(dense_aev: bool, n_atoms: int) -> None:
+    """
+    Warn if the dense features are used for a large ML region.
+
+    Parameters
+    ----------
+    dense_aev : bool
+        Whether the model uses emle-engine's dense features.
+    n_atoms : int
+        The number of ML atoms.
+    """
+    if dense_aev and n_atoms > DENSE_AEV_MAX_ATOMS:
+        logger.warning(
+            f"The ML region has {n_atoms} atoms and uses the dense features, whose cost grows with the cube of "
+            "the number of atoms. The fused operators are much faster: install a CUDA toolkit that matches "
+            "PyTorch and set CUDA_HOME, so that they compile."
+        )
 
 
 def fused_ops_available(device: Any) -> bool:

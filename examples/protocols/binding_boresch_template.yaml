@@ -1,0 +1,77 @@
+# Template: absolute binding free energy of a ligand, with a Boresch restraint.
+#
+# This template does not run as it is. Supply the input files and the atom indices:
+#   - solvent/ligand.prm7, solvent/ligand.rst7:   the ligand in a box of water;
+#   - complex/complex.prm7, complex/complex.rst7: the protein-ligand complex in a box of water;
+#   - the atoms of the ligand in each file.
+# The openmm strategy reads the Amber files. It also reads GROMACS, CHARMM and PDB files (see
+# Creation strategies in the user guide). Use equilibrated structures. fes-ml chooses the anchor atoms of the restraint from the
+# starting structure of the complex.
+#
+# The protocol decouples the ligand in two legs: in solvent and in the complex. In the complex,
+# the restraint holds the decoupled ligand in the binding site. The result is the solvent leg
+# minus the complex leg, with the standard-state correction of the restraint in the complex leg.
+# This is the standard binding free energy.
+#
+# Check:    fes-ml validate binding_boresch_template.yaml
+# Run:      fes-ml run binding_boresch_template.yaml --window $SLURM_ARRAY_TASK_ID
+#           (see submit_windows.slurm; window k runs in both legs)
+# Analyse:  fes-ml analyse binding_boresch_template.yaml
+schema_version: 2
+name: binding
+description: Absolute binding free energy with a Boresch restraint.
+
+# The solvent leg. The complex leg changes the files and the atoms below.
+system:
+  strategy: openmm
+  topology: solvent/ligand.prm7
+  coordinates: solvent/ligand.rst7
+
+# 13 windows. The charges go first, then the Lennard-Jones terms. In the complex leg, the first
+# three windows turn the restraint on before the decoupling starts.
+alchemical_groups:
+  ligand:
+    atoms: "0-29"                   # the atoms of the ligand in solvent/ligand.prm7
+    # Or, in place of atoms here and in the complex leg: selection: resname LIG
+    modifications:
+      ChargeScaling:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      LJSoftCore:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 1.0,  1.0,  1.0, 0.8, 0.6, 0.4, 0.2, 0.1, 0.0]
+        include_attraction: true
+        include_repulsion: true
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 2 fs
+  nonbonded: {method: pme, cutoff: 10 A, dispersion_correction: true}
+  platform: CUDA                    # the name of an OpenMM platform
+
+sampling:
+  minimisation: {max_iterations: 1000}
+  equilibration: {steps: 100_000}
+  production: {iterations: 2000, steps_per_iteration: 500}
+
+checkpoint: {every: 50}
+output: {directory: results/binding}
+analysis: {discard: 0, decorrelate: true}
+
+# The solvent leg goes first and the complex leg second.
+legs:
+  solvent: {}
+  complex:
+    system:
+      topology: complex/complex.prm7
+      coordinates: complex/complex.rst7
+    alchemical_groups:
+      ligand:
+        atoms: "4000-4029"          # the atoms of the ligand in complex/complex.prm7
+        # The leg adds the restraint. The ligand keeps ChargeScaling and LJSoftCore from above.
+        modifications:
+          BoreschRestraint:
+            lambdas: [0.0, 0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+            # To choose the anchor atoms yourself, give them here
+            # (receptor P1, P2, P3; ligand L1, L2, L3):
+            # receptor_anchors: [1500, 1498, 1520]
+            # ligand_anchors: [4005, 4006, 4010]

@@ -18,4 +18,6 @@
 
 ::: fes_ml.alchemical.modifications.custom_lj.CustomLJModification
 
+::: fes_ml.alchemical.modifications.boresch_restraint.BoreschRestraintModification
+
 ::: fes_ml.alchemical.modifications.intramolecular

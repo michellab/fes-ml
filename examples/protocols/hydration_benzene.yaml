@@ -1,0 +1,58 @@
+# Hydration free energy of benzene, with MM.
+#
+# The protocol decouples benzene in two legs: in vacuum and in water. The result is the vacuum
+# leg minus the water leg, which is the hydration free energy.
+#
+# Check:    fes-ml validate hydration_benzene.yaml
+# Run:      fes-ml run hydration_benzene.yaml             (all windows of both legs, then MBAR)
+#           fes-ml run hydration_benzene.yaml --window 3  (window 3 of both legs, one job per window)
+# Analyse:  fes-ml analyse hydration_benzene.yaml
+#
+# The result is in results/hydration/result.json.
+schema_version: 2
+name: benzene
+description: Hydration free energy of benzene (OpenFF 2.0, TIP3P).
+
+system:
+  strategy: openff
+  ligand: {smiles: "c1ccccc1"}
+  solvent: {smiles: "O", count: 1000}
+  force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
+
+# 11 windows. Window 0 is the coupled solute. The charges go first, then the Lennard-Jones terms.
+# preset: {name: decoupling, charge_windows: 4, vdw_windows: 8} gives a similar schedule, in
+# place of the lambdas below (see Lambda schedules in the user guide).
+alchemical_groups:
+  ligand:
+    atoms: "0-11"                   # benzene is the first molecule
+    modifications:
+      ChargeScaling:
+        lambdas: [1.0, 0.66, 0.33, 0.0, 0.0,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]
+      LJSoftCore:
+        lambdas: [1.0, 1.0,  1.0,  1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]
+        include_attraction: true
+        include_repulsion: true
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 2 fs
+  nonbonded: {method: pme, cutoff: 10 A}
+
+sampling:
+  minimisation: {max_iterations: 1000}
+  equilibration: {steps: 50_000}                                 # 100 ps
+  production: {iterations: 1000, steps_per_iteration: 500}      # 1000 samples, 1 ps apart
+
+checkpoint: {every: 50}
+output: {directory: results/hydration}
+analysis: {discard: 0, decorrelate: true}
+
+# Each leg is the protocol above with these changes. Each leg writes to its own directory in
+# output.directory. The vacuum leg removes the water, the barostat and the periodic boundaries.
+# Decoupling keeps the intramolecular interactions, so the vacuum leg is close to zero.
+legs:
+  vacuum:
+    system: {solvent: null}
+    dynamics: {pressure: null, nonbonded: {method: none}}
+  water: {}

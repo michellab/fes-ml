@@ -77,6 +77,7 @@ class LJSoftCoreModification(BaseModification):
         """
         forces = {force.__class__.__name__: force for force in system.getForces()}
         nb_force = forces["NonbondedForce"]
+        self._check_vdw_layout(system, alchemical_atoms)
 
         if not include_repulsion and not include_attraction:
             raise ValueError("At least one of include_repulsion or include_attraction must be True.")
@@ -136,6 +137,39 @@ class LJSoftCoreModification(BaseModification):
         return system
 
     LAMBDA_PARAMETER = "lambda_sterics"
+
+    @classmethod
+    def _check_vdw_layout(cls, system: _mm.System, alchemical_atoms: List[int]) -> None:
+        """
+        Refuse a System whose vdW interactions of the alchemical atoms are not all in the NonbondedForce.
+
+        LJSoftCore turns off the LJ terms of the NonbondedForce only. Force fields with other vdW
+        forms (OpenFF's non-LJ potentials, CHARMM's NBFIX) put them in a CustomNonbondedForce,
+        whose interactions would stay on without an error.
+
+        Parameters
+        ----------
+        system : openmm.System
+            The System.
+        alchemical_atoms : list of int
+            The indices of the alchemical atoms.
+
+        Raises
+        ------
+        ValueError
+            If a CustomNonbondedForce that fes-ml did not add acts on the alchemical atoms.
+        """
+        atoms = set(alchemical_atoms)
+        for force in system.getForces():
+            if not isinstance(force, _mm.CustomNonbondedForce) or force.getName().startswith(cls.NAME):
+                continue
+            groups = [force.getInteractionGroupParameters(i) for i in range(force.getNumInteractionGroups())]
+            if groups and not any(atoms & set(set1) or atoms & set(set2) for set1, set2 in groups):
+                continue
+            raise ValueError(
+                f"The CustomNonbondedForce '{force.getName()}' ({force.getEnergyFunction()[:80]}) acts on the alchemical atoms. "
+                "LJSoftCore only decouples the LJ terms of the NonbondedForce, so it cannot decouple this force field."
+            )
 
     @staticmethod
     def _find_softcore_force(system: _mm.System, name: str) -> Optional[_mm.CustomNonbondedForce]:

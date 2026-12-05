@@ -1,15 +1,16 @@
 """fes_ml base package."""
 
-__version__ = "0.4.0"
+__version__ = "1.0.0"
 __author__ = "Joao Morado"
 
-from . import provenance
 from ._torch import cuda as _cuda
+from .alchemical.groups import Group
 from .fes import FES
-from .log import config_logger
-from .mts import MTS
+from .io import provenance
+from .io.log import config_logger
+from .sampling.mts import MTS
 
-__all__ = ["FES", "MTS", "config_logger", "provenance", "share_cuda_context"]
+__all__ = ["FES", "MTS", "Group", "config_logger", "provenance", "share_cuda_context"]
 
 
 def share_cuda_context() -> bool:

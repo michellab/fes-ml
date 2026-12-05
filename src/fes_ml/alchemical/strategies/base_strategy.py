@@ -40,7 +40,8 @@ class BaseSystem:
     alchemical_atoms: AlchemicalAtoms  # as given to the Alchemist: a list, or {group: atoms}
     work_dir: str
     created_work_dir: bool
-    # Inputs that modifications may declare in ``inputs``, computed only when a planned modification needs them
+    # Inputs that modifications may declare in ``inputs``, beyond ``topology`` and ``positions``,
+    # which every strategy provides; computed only when a planned modification needs them
     inputs: Dict[str, InputProvider] = field(default_factory=dict)
     simulation_topology: Optional[_app.Topology] = None  # for the Simulation; defaults to ``topology``
     platform: Optional[_mm.Platform] = None
@@ -221,7 +222,13 @@ class AlchemicalStateCreationStrategy(ABC):
 
         modifications_kwargs = deepcopy(modifications_kwargs) or {}
         planned = self._planned_modifications(lambda_schedule, base.alchemical_atoms, modifications_kwargs)
-        self._provide_inputs(planned, modifications_kwargs, base.inputs, groups, all_atoms)
+        # Every strategy provides the topology and positions; strategies add their own inputs
+        providers: Dict[str, InputProvider] = {
+            "topology": lambda group, atoms: base.topology,
+            "positions": lambda group, atoms: base.positions,
+            **base.inputs,
+        }
+        self._provide_inputs(planned, modifications_kwargs, providers, groups, all_atoms)
         self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
 
         integrator = deepcopy(integrator)
@@ -229,10 +236,13 @@ class AlchemicalStateCreationStrategy(ABC):
         simulation = _app.Simulation(simulation_topology, base.system, integrator, base.platform)
         simulation.context.setPositions(base.positions)
         if base.set_velocities:
+            # With a seed in the integrator, the velocities are reproducible too
+            seed = integrator.getRandomNumberSeed() if hasattr(integrator, "getRandomNumberSeed") else 0
+            seed_args = (seed,) if seed else ()
             try:
-                simulation.context.setVelocitiesToTemperature(integrator.getTemperature())
+                simulation.context.setVelocitiesToTemperature(integrator.getTemperature(), *seed_args)
             except AttributeError:
-                simulation.context.setVelocitiesToTemperature(base.velocities_temperature)
+                simulation.context.setVelocitiesToTemperature(base.velocities_temperature, *seed_args)
         self._report_energy_decomposition(simulation.context, base.system)
 
         state = AlchemicalState(

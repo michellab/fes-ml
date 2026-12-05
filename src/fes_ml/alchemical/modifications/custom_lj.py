@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, List, Union
 import openmm as _mm
 import openmm.unit as _unit
 
-from .base_modification import BaseModification, Phase
+from .base_modification import BaseModification, ModificationName, Phase
 from .lj_softcore import LJSoftCoreModification
 
 if TYPE_CHECKING:
@@ -86,7 +86,7 @@ class CustomLJModification(BaseModification):
         # Find the related LJSoftCore force based on instance naming
         alchemical_group = self.alchemical_group
         group_forces = self.find_forces_by_group(system, self.alchemical_group)
-        custom_nb_forces = [force for force in group_forces if force.getName() == f"LJSoftCore:{alchemical_group}"]
+        custom_nb_forces = [force for force in group_forces if ModificationName.parse(force.getName()) == ("LJSoftCore", alchemical_group)]
         if not custom_nb_forces:
             raise ValueError(f"Attempting to modify LJ parameters but no LJSoftCore force found for alchemical group '{alchemical_group}'")
         custom_nb_force = custom_nb_forces[0]
