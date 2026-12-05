@@ -69,6 +69,8 @@ SCHEMA: Dict[str, Any] = {
         "minimisation": {"max_iterations": 1000},
         "equilibration": {"steps": 0},
         "production": {"method": "independent", "iterations": _REQUIRED, "steps_per_iteration": _REQUIRED},
+        # production.method "switching": non-equilibrium switches between the end states
+        "switching": {"steps": None, "directions": "both"},
     },
     "execution": {"windows": "all"},
     "checkpoint": {"every": 10, "restart": True},
@@ -94,7 +96,8 @@ _UNITS = {
 
 _NONBONDED_METHODS = ("pme", "reaction-field", "none")
 _CONSTRAINTS = ("none", "h-bonds")
-_PRODUCTION_METHODS = ("independent", "replica-exchange")
+_PRODUCTION_METHODS = ("independent", "replica-exchange", "switching")
+_DIRECTIONS = {"both": ("forward", "reverse"), "forward": ("forward",), "reverse": ("reverse",)}
 
 
 @dataclass
@@ -193,7 +196,7 @@ class Protocol:
 
     @property
     def prefix(self) -> str:
-        """The output prefix of a replica-exchange run: the protocol name in the output directory."""
+        """The output prefix of a replica-exchange or switching run: the protocol name in the output directory."""
         return os.path.join(self.output_dir, self.data["name"])
 
     def window_files(self) -> List[str]:
@@ -722,6 +725,22 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
         problems.append("execution.windows: replica exchange runs all windows together. Use 'all'.")
     _check_int(production["iterations"], "sampling.production.iterations", problems, minimum=1)
     _check_int(production["steps_per_iteration"], "sampling.production.steps_per_iteration", problems, minimum=1)
+    switching = sampling["switching"]
+    if production["method"] == "switching":
+        if switching["steps"] is None:
+            problems.append("sampling.switching.steps: required by the switching method: the number of steps of each switch.")
+        else:
+            _check_int(switching["steps"], "sampling.switching.steps", problems, minimum=1)
+        if switching["directions"] not in _DIRECTIONS:
+            problems.append(f"sampling.switching.directions: use one of {list(_DIRECTIONS)}.")
+        if dynamics["shared_context"] is not True:
+            problems.append("dynamics.shared_context: the switching method needs true: a switch changes the parameters of one Context.")
+        if data["execution"]["windows"] != "all":
+            problems.append("execution.windows: the switching method runs all windows in one job. Use 'all'.")
+        if data.get("legs"):
+            problems.append("legs: the switching method does not combine legs yet. Run each leg as its own protocol.")
+    elif switching["steps"] is not None:
+        problems.append("sampling.switching.steps: used only by the switching method (sampling.production.method: switching).")
     _check_int(sampling["minimisation"]["max_iterations"], "sampling.minimisation.max_iterations", problems, minimum=0)
     _check_int(sampling["equilibration"]["steps"], "sampling.equilibration.steps", problems, minimum=0)
     _check_int(data["checkpoint"]["every"], "checkpoint.every", problems, minimum=0)
@@ -729,6 +748,8 @@ def _check_values(data: Dict[str, Any], problems: List[str]) -> None:
     _check_int(data["analysis"]["discard"], "analysis.discard", problems, minimum=0)
     selected = data["execution"]["windows"]
     n_windows = next(iter(lengths)) if len(lengths) == 1 else None
+    if production["method"] == "switching" and n_windows is not None and n_windows < 2:
+        problems.append("lambda_schedule: the switching method needs at least two windows: the two end states.")
     if selected != "all":
         if not isinstance(selected, list) or not all(isinstance(w, int) and not isinstance(w, bool) for w in selected):
             problems.append("execution.windows: use 'all' or a list of window indices.")
@@ -864,6 +885,9 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
     the production method ``replica-exchange``, all windows run together in one job instead (see
     ``FES.run_replica_exchange``), and their files are in the output directory.
 
+    With ``sampling.production.method: switching``, the run is one job instead: it equilibrates the
+    end states and runs non-equilibrium switches between them (see :func:`_run_switching`).
+
     Parameters
     ----------
     protocol : Protocol
@@ -876,9 +900,10 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
 
     Returns
     -------
-    MBARResult, LegsResult or None
+    MBARResult, LegsResult, NEQResult or None
         The analysis, if it ran. For a protocol with legs, a LegsResult, the first leg minus the
-        second, also written to ``result.json`` in the output directory.
+        second, also written to ``result.json`` in the output directory. For a switching run, a
+        NEQResult.
     """
     from . import __version__
     from .fes import FES
@@ -895,6 +920,9 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
         raise ProtocolError(f"Windows {bad} are not in the schedule (0 to {protocol.n_windows - 1}).")
     if protocol.replica_exchange and sorted(windows) != list(range(protocol.n_windows)):
         raise ProtocolError("Replica exchange runs all windows together: do not select windows.")
+    switching = protocol.data["sampling"]["production"]["method"] == "switching"
+    if switching and sorted(windows) != list(range(protocol.n_windows)):
+        raise ProtocolError("The switching method runs all windows in one job: do not select windows.")
     os.makedirs(protocol.output_dir, exist_ok=True)
     resolved = os.path.join(protocol.output_dir, "resolved.yaml")
     with open(resolved, "w") as handle:
@@ -904,6 +932,8 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
     if protocol.replica_exchange:
         _run_replica_exchange(protocol)
         return analyse_protocol(protocol) if analyse else None
+    if switching:
+        return _run_switching(protocol, analyse)
 
     sampling, checkpoint = protocol.data["sampling"], protocol.data["checkpoint"]
     fes = FES(output_prefix=protocol.window_prefix(windows[0]), checkpoint_frequency=checkpoint["every"], restart=False)
@@ -993,6 +1023,54 @@ def _window_complete(protocol: Protocol, window: int) -> bool:
     return bool(read_window(path).u_kn.shape[1] >= protocol.data["sampling"]["production"]["iterations"])
 
 
+def _run_switching(protocol: Protocol, analyse: bool) -> Optional[Any]:
+    """
+    Run the non-equilibrium switches of a protocol, in one job.
+
+    The end states that start switches are minimised and equilibrated, then
+    :meth:`fes_ml.FES.run_switching` runs ``sampling.production.iterations`` switches of
+    ``sampling.switching.steps`` steps in each direction, with
+    ``sampling.production.steps_per_iteration`` steps of equilibrium dynamics before each. The
+    works go to ``<output.directory>/<name>_switching.h5``. There are no checkpoints: a rerun skips
+    a complete run, and starts an incomplete one again.
+
+    Parameters
+    ----------
+    protocol : Protocol
+        The protocol to run.
+    analyse : bool
+        Compute the free energies and write ``result.json`` to the output directory.
+
+    Returns
+    -------
+    NEQResult or None
+        The analysis, if it ran.
+    """
+    from .fes import FES
+    from .output import read_switching, switching_file
+
+    sampling = protocol.data["sampling"]
+    production, switching = sampling["production"], sampling["switching"]
+    directions = _DIRECTIONS[switching["directions"]]
+    path = switching_file(protocol.prefix)
+    done = os.path.exists(path) and protocol.data["checkpoint"]["restart"]
+    if done:
+        data = read_switching(path)
+        done = all(getattr(data, f"{d}_work").size >= production["iterations"] for d in directions)
+    if done:
+        logger.info(f"{path} is complete: not run again")
+    else:
+        fes = FES(output_prefix=protocol.prefix, checkpoint_frequency=0, restart=False)
+        fes.create_alchemical_states(**protocol.create_kwargs())
+        for direction in directions:
+            window = 0 if direction == "forward" else protocol.n_windows - 1
+            fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"], window=window)
+            if sampling["equilibration"]["steps"]:
+                fes.equilibrate(sampling["equilibration"]["steps"], window=window)
+        fes.run_switching(production["iterations"], switching["steps"], production["steps_per_iteration"], directions)
+    return analyse_protocol(protocol) if analyse else None
+
+
 def _select_window(fes: Any, prefix: str, restart: bool) -> bool:
     """
     Point ``fes`` at the files of one window, and load its checkpoint.
@@ -1067,6 +1145,8 @@ def analyse_protocol(protocol: Protocol) -> Any:
     """
     Compute the free energies of a protocol run with MBAR, and write ``result.json``.
 
+    A switching run gives the free energies from its works instead (:func:`fes_ml.analysis.neq`).
+
     Parameters
     ----------
     protocol : Protocol
@@ -1074,17 +1154,22 @@ def analyse_protocol(protocol: Protocol) -> Any:
 
     Returns
     -------
-    MBARResult or LegsResult
+    MBARResult, LegsResult or NEQResult
         The result of the analysis. For a protocol with legs, a LegsResult: the first leg minus
-        the second.
+        the second. For a switching run, a NEQResult.
     """
     from . import analysis
+    from .output import read_switching, switching_file
 
     if protocol.legs:
         return _combine_legs(protocol, [analyse_protocol(leg) for leg in protocol.legs.values()])
     settings = protocol.data["analysis"]
-    windows = analysis.load_windows(protocol.window_files())
-    result = analysis.mbar(windows, discard=settings["discard"], decorrelate=settings["decorrelate"])
+    if protocol.data["sampling"]["production"]["method"] == "switching":
+        data = read_switching(switching_file(protocol.prefix))
+        result: Any = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K)
+    else:
+        windows = analysis.load_windows(protocol.window_files())
+        result = analysis.mbar(windows, discard=settings["discard"], decorrelate=settings["decorrelate"])
     with open(os.path.join(protocol.output_dir, "result.json"), "w") as handle:
         json.dump(result.summary(), handle, indent=1)
     logger.info(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
@@ -1138,16 +1223,21 @@ def describe(protocol: Protocol) -> List[Tuple[str, str]]:
         for name, leg in protocol.legs.items():
             rows += [(f"{name}: {key}", value) for key, value in describe(leg) if key != "name"]
         return [("name", data["name"]), *rows]
+    production, switching = data["sampling"]["production"], data["sampling"]["switching"]
+    if production["method"] == "switching":
+        sampling = (
+            f"{production['iterations']} switches of {switching['steps']} steps ({switching['directions']}),"
+            f" {production['steps_per_iteration']} steps before each"
+        )
+    else:
+        sampling = f"{production['iterations']} x {production['steps_per_iteration']} steps per window"
+        sampling += ", replica exchange" if protocol.replica_exchange else ""
     return [
         ("name", data["name"]),
         ("strategy", data["system"]["strategy"]),
         ("windows", f"{protocol.n_windows} ({', '.join(protocol.lambda_schedule)})"),
         ("groups", ", ".join(f"{name}: {len(_atoms(g['atoms'], name))} atoms" for name, g in data["alchemical_groups"].items())),
         ("temperature", str(data["dynamics"]["temperature"])),
-        (
-            "production",
-            f"{data['sampling']['production']['iterations']} x {data['sampling']['production']['steps_per_iteration']} steps per window"
-            + (", replica exchange" if protocol.replica_exchange else ""),
-        ),
+        ("production", sampling),
         ("output", protocol.output_dir),
     ]

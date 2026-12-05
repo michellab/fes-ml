@@ -86,9 +86,11 @@ Quantities are text with a unit: `298.15 K`; `1 fs` or `0.002 ps`; `10 A` or `1 
 | `dynamics.shared_context` | `false` | Run all windows in one Context (see [running](running.md)). |
 | `sampling.minimisation.max_iterations` | `1000` | `0` minimises until it converges. |
 | `sampling.equilibration.steps` | `0` | Steps of equilibration of each window. |
-| `sampling.production.method` | `independent` | `independent`: each window runs on its own. `replica-exchange`: all windows run together, with swaps (see [replica exchange](running.md#replica-exchange)). |
-| `sampling.production.iterations` | required | Samples per window. |
-| `sampling.production.steps_per_iteration` | required | Steps between samples. |
+| `sampling.production.method` | `independent` | `independent`: each window runs on its own. `replica-exchange`: all windows run together, with swaps (see [replica exchange](running.md#replica-exchange)). `switching`: non-equilibrium switches (see below). |
+| `sampling.production.iterations` | required | Samples per window. With `switching`: switches in each direction. |
+| `sampling.production.steps_per_iteration` | required | Steps between samples. With `switching`: equilibrium steps before each switch. |
+| `sampling.switching.steps` | | With `switching`: the steps of each switch. |
+| `sampling.switching.directions` | `both` | With `switching`: `both`, `forward` or `reverse`. |
 | `execution.windows` | `all` | The windows that `fes-ml run` runs: `all`, or a list. |
 | `checkpoint.every` | `10` | Iterations between checkpoints. `0` turns them off. |
 | `checkpoint.restart` | `true` | Continue windows from their checkpoints, and skip complete windows. |
@@ -97,9 +99,8 @@ Quantities are text with a unit: `298.15 K`; `1 fs` or `0.002 ps`; `10 A` or `1 
 | `analysis.discard`, `analysis.decorrelate` | `0`, `true` | Sample selection for MBAR (see [analysis](analysis.md)). |
 | `legs` | `{}` | Two legs, each with its changes to the protocol (see below). |
 
-Lambda schedule presets, random seeds, multiple time stepping, non-equilibrium switching and
-atom selections are not supported in protocol files yet. fes-ml gives an error if a file uses
-them.
+Lambda schedule presets, random seeds, multiple time stepping and atom selections are not
+supported in protocol files yet. fes-ml gives an error if a file uses them.
 
 ## Output
 
@@ -148,3 +149,31 @@ legs:
 For a binding free energy, put the solvent leg first and the complex second (see
 [binding](binding.md)); the standard-state correction of the restraint is added to the complex
 leg. `fes-ml run` and `--window k` run window k of both legs, so a Slurm array runs both legs.
+
+## Non-equilibrium switching
+
+With `sampling.production.method: switching`, `fes-ml run` runs
+[non-equilibrium switches](running.md#non-equilibrium-switching) between the first and the last
+window instead of sampling each window. It needs `dynamics.shared_context: true`, and runs in one
+job. For example, MM to ML/MM and back:
+
+```yaml
+lambda_schedule:
+  MLInterpolation:ligand: [0.0, 1.0]
+
+dynamics:
+  temperature: 298.15 K
+  shared_context: true
+
+sampling:
+  equilibration: {steps: 100_000}               # of each end state
+  production: {method: switching, iterations: 100, steps_per_iteration: 2_000}
+  switching: {steps: 5_000, directions: both}
+```
+
+The run minimises and equilibrates the end states that start switches, then runs `iterations`
+switches of `switching.steps` steps in each direction, with `steps_per_iteration` steps of
+equilibrium dynamics before each. It writes `<name>_switching.h5` and `result.json` (Jarzynski and
+BAR, see [analysis](analysis.md#free-energies-from-switches)) to the output directory. A rerun
+skips a complete run; an incomplete run starts again. `analysis.discard` and
+`analysis.decorrelate` do not apply, and a protocol with `legs` cannot use switching yet.

@@ -29,6 +29,12 @@ All notable changes to fes-ml are listed here.
   `analysis.combine_legs`. The result is the first leg minus the second.
 - `LJSoftCore` refuses a System with a CustomNonbondedForce on the alchemical atoms (non-LJ
   vdW, NBFIX), which it would not decouple.
+- Non-equilibrium switching: `FES.run_switching` runs fast λ switches between the end states of a
+  shared Context (for example MM to ML/MM), forward and reverse, from equilibrium sampling of the
+  end states, and writes the works to `<output_prefix>_switching.h5`. `fes_ml.analysis.neq` gives
+  the free energy with Jarzynski (each direction) and BAR (both), with uncertainties.
+  `fes-ml-analyse` reads the file, and protocol files run it with
+  `sampling.production.method: switching` (`docs/guide/running.md`).
 
 ### Changed
 

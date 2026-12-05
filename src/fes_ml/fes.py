@@ -7,7 +7,7 @@ import os
 import warnings
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy as _deepcopy
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import openmm as _mm
@@ -19,6 +19,7 @@ from .alchemical.alchemist import Alchemist
 from .alchemical.modifications.base_modification import ModificationName
 from .checkpoint import Checkpoint, box_to_nm, box_vectors, positions_to_nm
 from .sampling import SharedContext, exchange_probability, reduced_potentials, thermal_energy
+from .switching import run_switches, switching_path
 from .utils import is_number
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,19 @@ class _NoWindowFile:
         ----------
         reduced_potentials : Any
             The reduced potentials of the sample. They are not used.
+        """
+        pass
+
+    def add_work(self, direction: str, work: float) -> None:
+        """
+        Do nothing with the work of a switch.
+
+        Parameters
+        ----------
+        direction : str
+            The direction of the switch. It is not used.
+        work : float
+            The work of the switch. It is not used.
         """
         pass
 
@@ -1206,3 +1220,72 @@ class FES:
         logger.info(f"Acceptance rates of the swaps between neighbour windows: {self.acceptance_rates}")
 
         return self._U_kln
+
+    def run_switching(
+        self,
+        nswitches: int,
+        nsteps: int,
+        steps_between: int,
+        directions: Sequence[str] = ("forward", "reverse"),
+    ) -> Dict[str, List[float]]:
+        """
+        Run non-equilibrium switches between the first and the last window.
+
+        Forward switches start from the equilibrium sampling of the first window and end in the
+        last; reverse switches go the other way. Each switch moves the λ global parameters along
+        the windows of the schedule over ``nsteps`` steps (see :mod:`fes_ml.switching`). The
+        windows must share one Context (``shared_context=True``), and the two end states should be
+        equilibrated first. The works go to ``<output_prefix>_switching.h5`` (see
+        :mod:`fes_ml.output`); :func:`fes_ml.analysis.neq` gives the free energies.
+
+        Parameters
+        ----------
+        nswitches : int
+            Number of switches in each direction.
+        nsteps : int
+            Number of steps of each switch.
+        steps_between : int
+            Number of steps of equilibrium dynamics of the start state before each switch.
+        directions : sequence of str, optional, default=("forward", "reverse")
+            The directions to run: "forward" (first window to last) and "reverse" (last to first).
+
+        Returns
+        -------
+        dict of str to list of float
+            The work of each switch, in kT, for each direction.
+
+        Raises
+        ------
+        RuntimeError
+            If the alchemical states have not been created.
+        ValueError
+            If a direction or a number of steps is not valid, or the windows do not share one Context.
+        """
+        if self.alchemical_states is None:
+            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        unknown = sorted(set(directions) - {"forward", "reverse"})
+        if unknown or not directions:
+            raise ValueError(f"directions must be 'forward', 'reverse' or both, not {list(directions)}.")
+        if nswitches < 1 or nsteps < 1 or steps_between < 0:
+            raise ValueError("nswitches and nsteps must be 1 or more, and steps_between 0 or more.")
+        path = switching_path(self.alchemical_states)
+        first, last = self.alchemical_states[0], self.alchemical_states[-1]
+
+        logger.info(f"Running {nswitches} switches of {nsteps} steps in directions {list(directions)}")
+        self._record_provenance(first, None, nswitches=nswitches, nsteps=nsteps, steps_between=steps_between, directions=list(directions))
+        kT = thermal_energy(first)
+        writer: Any = _NoWindowFile()
+        if getattr(self, "write_window_files", True):
+            temperature = (kT / (_unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB)).value_in_unit(_unit.kelvin)
+            labels = [str(state) for state in self.alchemical_states]
+            writer = output.SwitchingWriter(output.switching_file(self.output_prefix), temperature, labels, nsteps, self._lambda_schedule)
+            writer.add_provenance(self.provenance[-1])
+
+        works: Dict[str, List[float]] = {}
+        with writer:
+            for direction in directions:
+                start, schedule = (first, path) if direction == "forward" else (last, path[::-1])
+                works[direction] = run_switches(
+                    start, schedule, nswitches, nsteps, steps_between, kT, record=lambda work, d=direction: writer.add_work(d, work)
+                )
+        return works
