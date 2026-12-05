@@ -87,6 +87,7 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- The license is MIT. It was GPL-3.0.
 - The TorchScript fallback (openmm-torch 1.5.1) hides PyTorch's deprecation warnings, says once
   in the log why it is used, and stops with a clear message if TorchScript cannot compile the force.
 - `MTS.set_force_groups(force_group_dict=...)` takes the names of modifications, such as

@@ -122,6 +122,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         -----
         This method assumes that the water molecule is rigid and that the virtual sites are not involved in the HMR.
         Code adapted from https://github.com/openforcefield/openff-interchange/blob/426e3ebc630604b2f15fab014410fac0e48aa514/openff/interchange/interop/openmm/__init__.py#L173-L226.
+        OpenFF Interchange is Copyright (c) 2020 Open Force Field Initiative, under the MIT License.
         """
         logger.warning("Applying hydrogen mass repartitioning on a system with virtual sites!")
         logger.warning("Assuming the water molecule is rigid.")
