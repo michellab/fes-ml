@@ -1,7 +1,7 @@
 # Installation
 
-fes-ml needs Python 3.10 or later. Its core (`import fes_ml`) needs only OpenMM, NumPy and
-networkx. The core includes the openmm creation strategy, which reads Amber, GROMACS, CHARMM
+fes-ml needs Python 3.10 or later. Its core (`import fes_ml`) needs OpenMM, NumPy, networkx,
+h5py, PyYAML and pydantic. The core includes the openmm creation strategy, which reads Amber, GROMACS, CHARMM
 and PDB files. The other system builders, the potentials and the tools are optional extras.
 Install only the extras that you use.
 
@@ -11,7 +11,6 @@ Install only the extras that you use.
 | `sire` | the sire creation strategy (Amber files). Only this strategy needs Sire. | `sire` |
 | `ml` | `MLPotential`, `MLInterpolation`, `MLCorrection` | `openmm-ml`, `openmm-torch`, `torch`, `torchani` |
 | `emle` | `EMLEPotential` (electrostatic embedding) | `emle-engine`, `openmm-torch`, `torch` |
-| `protocol` | protocol files and the `fes-ml` command | `pyyaml`, `pydantic` |
 | `analysis` | MBAR and BAR | `pymbar` |
 | `viz` | plots | `matplotlib` |
 | `dev` | tests, linting, type checks | `pytest`, `ruff`, `mypy`, `pre-commit` |
@@ -45,7 +44,7 @@ CONDA_OVERRIDE_CUDA=12.9 micromamba env create -f environment.yaml
 If the large packages are already in your environment, use pip for the extras:
 
 ```bash
-pip install -e ".[openff,ml,protocol,analysis]"
+pip install -e ".[openff,ml,analysis]"
 ```
 
 If you use a feature and its extra is missing, fes-ml raises an `ImportError` that names the

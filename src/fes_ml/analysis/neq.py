@@ -246,11 +246,11 @@ def bar(forward_work: npt.ArrayLike, reverse_work: npt.ArrayLike) -> Tuple[float
     ValueError
         If a direction has no works, or a work is not finite.
     """
-    from pymbar import other_estimators
-
     forward, reverse = _works(forward_work, "forward_work"), _works(reverse_work, "reverse_work")
     if forward.size == 0 or reverse.size == 0:
         raise ValueError("BAR needs works in both directions.")
+    from pymbar import other_estimators
+
     result = other_estimators.bar(forward, reverse)
     return float(result["Delta_f"]), float(result["dDelta_f"])
 
