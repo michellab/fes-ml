@@ -198,20 +198,42 @@ the force of the ML model of the same alchemical group (`TorchForce:<group>`).
 In a protocol file, `dynamics.mts` does not work with `dynamics.shared_context` yet. See the
 [API reference](../api/fes.md#fes_ml.sampling.mts.MTS).
 
+## Speed with an ML region
+
+An ML model is often most of the time of a step. In order of effect:
+
+1. **Run the model with `torch.compile`.** This is the default when openmm-torch has
+   `PythonTorchForce` (see [Installation](../installation.md#openmm-torch-from-github)).
+2. **Share the CUDA context of OpenMM and PyTorch.** Set `FES_ML_SHARED_CUDA_CONTEXT=1` in the
+   environment, or call `fes_ml.share_cuda_context()` in Python before you create the OpenMM
+   Contexts. A small kernel of fes-ml then replays the model at each step with no Python call,
+   and runs the model at the same time as the MM forces. It is off by default. See
+   [EMLE](emle.md#shared-cuda-context) for how it works.
+3. **Use 2 fs steps with heavier hydrogens** (`hydrogen_mass` 3 amu), as below.
+4. **Tune the kernels** of `torch.compile`, as below, for some models.
+
+The CUDA context is not the same as `shared_context`, which runs all windows in one OpenMM
+Context (see [above](#one-context-for-all-windows)). You can use either, or both.
+
 ### Time step with an ML region
 
 fes-ml removes the constraints between alchemical atoms (`remove_constraints=True`), so the bonds
-to hydrogen of an ML region move freely, and 2 fs steps blow up. With alanine dipeptide in 1000
-waters on an RTX 4090, all stable over 10 ps:
+to hydrogen of an ML region move freely, and 2 fs steps with normal masses blow up. Use 2 fs
+steps with `hydrogen_mass` 3 amu. Against 1 fs steps with normal masses, this gave the same
+energies, temperatures, bond lengths and backbone angles for ANI-2x and AceFF 2.0, at twice the
+speed. Multiple time stepping is slower than heavier hydrogens, and gains little with a shared
+CUDA context, because the MM forces already run at the same time as the model. A slow step of
+4 fs is too long for the bonds to hydrogen of the ML region.
 
-| Dynamics | AceFF 2.0 | ANI-2x |
-|---|---|---|
-| 1 fs | 44 ns/day | 113 ns/day |
-| MTS: `MLCorrection` every 2 fs, the MM forces every 1 fs | 76 ns/day | 171 ns/day |
-| 2 fs, with `hydrogen_mass` 3 amu | 90 ns/day | 230 ns/day |
+### Tuned kernels for the ML model
 
-Hydrogen mass repartitioning is the faster choice here. The benchmark is
-`dev-tools/benchmarks/ml_speed.py`.
+`TORCHINDUCTOR_MAX_AUTOTUNE=1` in the environment makes `torch.compile` time several kernels for
+each matrix product of the model, and keep the fastest. The first compilation of a model then
+takes longer, up to several minutes. PyTorch keeps the result in its cache
+(`TORCHINDUCTOR_CACHE_DIR`, by default in `/tmp` of each node). The next windows and runs of the
+same ML region on that node do not pay again. Put the cache in a shared directory to tune once
+for all nodes. It helps models that spend their time in small matrix products, such as AceFF,
+in long runs. It does not help ANI-2x.
 
 ## Checkpoints and restarts
 

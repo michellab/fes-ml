@@ -121,7 +121,7 @@ to the same atoms, and its `name` option selects the model, for example `ani2x`,
 
 fes-ml runs ANI, MACE-OFF and AceFF (`aceff-1.1`, `aceff-2.0`) as torch forces on the GPU, in a
 CUDA graph. Other options go to openmm-ml. AceFF computes its Coulomb energy without a cutoff
-here, which is exact for the ML region and about 6 times faster than openmm-ml's periodic cutoff;
+here, which is exact for the ML region and faster than openmm-ml's periodic cutoff;
 `useCoulombCutoff=True` keeps the cutoff. Other openmm-ml models run as openmm-ml makes them.
 
 If a model cannot run in a CUDA graph (it copies data from the CPU or waits for the GPU during a
