@@ -6,6 +6,14 @@ All notable changes to fes-ml are listed here.
 
 ### Fixed
 
+- With PyTorch 2.14, ANI-2x through emle-engine ran with no CUDA graph and no `torch.compile`,
+  about 15 times slower: emle-engine checks if a CUDA graph is being captured, so PyTorch compiled
+  the model again during the capture, which it refuses. fes-ml now captures without compiling
+  again.
+- fes-ml's CUDA kernel for `PythonTorchForce` did not build with PyTorch 2.14, which needs C++20.
+- AceFF with TorchMD-Net 3.1 ran without `torch.compile`, with a warning: compiling the model
+  before its first call fails. The first call of a torch force now runs without `torch.compile`.
+
 - With `torch_force="torchscript"`, a model that a CUDA graph cannot capture (MACE-OFF through
   emle-engine) stopped the run with a CUDA error or a segmentation fault. fes-ml now tries one
   capture first, and runs such a model without a CUDA graph, with a warning.
@@ -136,7 +144,8 @@ All notable changes to fes-ml are listed here.
   PyTorch deprecates) if not. `torch_force` picks one: `"torchscript"` or `"compile"`.
 - `fes_ml.share_cuda_context()` (or `FES_ML_SHARED_CUDA_CONTEXT=1`) makes OpenMM use PyTorch's CUDA
   context (opt-in, Linux x86-64). `"compile"` forces then replay their CUDA graph from a CUDA
-  kernel of fes-ml, with no Python call at each step.
+  kernel of fes-ml, with no Python call at each step. The kernel runs the ML model on a CUDA
+  stream of its own, at the same time as the MM forces (`FES_ML_OVERLAP=0` turns this off).
 - On CUDA, emle-engine's fused operators run the EMLE and ANI-2x models when they build
   (`fused_ops`).
 - `MLInterpolation` scales the MM terms between ML atoms with custom forces, and the ML force

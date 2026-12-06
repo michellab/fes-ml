@@ -101,7 +101,8 @@ def test_emle_dependency_takes_the_lambda_of_ml_interpolation(in_tmp_path):
     positions = _positions(state)
     at_03 = _energy(state, positions, {1})
     state.context.setParameter("lambda_interpolate", 0.6)
-    assert _energy(state, positions, {1}) == pytest.approx(2 * at_03, abs=NOISE)
+    # The ANI energy is about -1.2e5 kJ/mol, so float32 rounding is a few 0.01 kJ/mol
+    assert _energy(state, positions, {1}) == pytest.approx(2 * at_03, rel=1e-6)
     assert abs(at_03) > 0.1
 
 

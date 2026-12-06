@@ -7,6 +7,13 @@
 // graph on OpenMM's stream, and adds the forces and the energy into OpenMM's buffers on the GPU:
 // no Python, and no wait. The graph must belong to OpenMM's CUDA context, so OpenMM must use the
 // primary context (fes_ml.share_cuda_context); otherwise the kernel always calls the computation.
+//
+// The ML model and the MM forces then run at the same time: at the start of each force evaluation
+// (an OpenMM ForcePreComputation), the kernel copies the inputs on OpenMM's stream and replays the
+// graph on a stream of its own, which waits only for that copy. At the end of the evaluation (a
+// ForcePostComputation, after the nonbonded kernels), OpenMM's stream waits for the graph and adds
+// its forces and energy. In between, OpenMM queues all the MM forces, which run alongside the
+// model. FES_ML_OVERLAP=0 turns this off.
 
 #include <torch/extension.h>
 #include <c10/cuda/CUDAGuard.h>
@@ -24,6 +31,8 @@
 #include "PythonTorchForce.h"
 #include "TorchKernels.h"
 
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <string>
@@ -124,6 +133,16 @@ public:
 
     ~GraphPythonTorchForceKernel() {
         ContextSelector selector(cu);
+        if (preComputation != nullptr)
+            preComputation->owner = nullptr;  // OpenMM deletes them with its context
+        if (postComputation != nullptr)
+            postComputation->owner = nullptr;
+        if (side != 0) {
+            cuStreamSynchronize(side);
+            cuEventDestroy(ready);
+            cuEventDestroy(done);
+            cuStreamDestroy(side);
+        }
         if (rowOfSorted != 0)
             cuMemFree(rowOfSorted);
     }
@@ -131,6 +150,8 @@ public:
     void initialize(const ContextImpl& context, const PythonTorchForce& force) override {
         ContextSelector selector(cu);
         computation = &force.getComputation();
+        contextImpl = const_cast<ContextImpl*>(&context);
+        forceGroup = force.getForceGroup();
         usePeriodic = force.usesPeriodicBoundaryConditions();
         particles = force.getParticles();
         numParticles = particles.empty() ? context.getSystem().getNumParticles() : (int) particles.size();
@@ -142,11 +163,23 @@ public:
         CHECK_CUDA(cuMemAlloc(&rowOfSorted, cu.getPaddedNumAtoms() * sizeof(int)), "Error allocating the atom map");
         sortParticles();
         cu.addReorderListener(new ReorderListener(*this));
+        const char* overlap = std::getenv("FES_ML_OVERLAP");
+        if (overlap == nullptr || std::strcmp(overlap, "0") != 0) {
+            CHECK_CUDA(cuStreamCreate(&side, CU_STREAM_NON_BLOCKING), "Error creating a stream");
+            CHECK_CUDA(cuEventCreate(&ready, CU_EVENT_DISABLE_TIMING), "Error creating an event");
+            CHECK_CUDA(cuEventCreate(&done, CU_EVENT_DISABLE_TIMING), "Error creating an event");
+            preComputation = new PreComputation(*this);
+            cu.addPreComputation(preComputation);
+            postComputation = new PostComputation(*this);
+            cu.addPostComputation(postComputation);
+        }
     }
 
     double execute(ContextImpl& context, bool includeForces, bool includeEnergy) override {
         if (cu.getContextIndex() != 0)
             return 0.0;
+        if (pending)
+            return 0.0;  // launched at the start of the evaluation; finish() adds the results
         if (graphExec != 0)
             return replay(context, includeForces, includeEnergy);
         return callComputation(context, includeForces, includeEnergy);
@@ -169,7 +202,52 @@ public:
         CHECK_CUDA(cuMemcpyHtoD(rowOfSorted, rows.data(), rows.size() * sizeof(int)), "Error uploading the atom map");
     }
 
+    // At the start of a force evaluation that includes this force: launch the graph on the side stream
+    void start(int groups) {
+        if (graphExec == 0 || cu.getContextIndex() != 0 || (groups & (1 << forceGroup)) == 0)
+            return;
+        ContextSelector selector(cu);
+        CUstream stream = cu.getCurrentStream();
+        copyInputs(*contextImpl);
+        CHECK_CUDA(cuEventRecord(ready, stream), "Error recording an event");
+        CHECK_CUDA(cuStreamWaitEvent(side, ready, 0), "Error waiting for an event");
+        CHECK_CUDA(cuGraphLaunch((CUgraphExec) graphExec, side), "Error replaying the CUDA graph of a PythonTorchForce");
+        CHECK_CUDA(cuEventRecord(done, side), "Error recording an event");
+        pending = true;
+    }
+
+    // At the end of the evaluation: OpenMM's stream waits for the graph, then adds its results
+    void finish(bool includeForces, bool includeEnergy) {
+        if (!pending)
+            return;
+        ContextSelector selector(cu);
+        pending = false;
+        CHECK_CUDA(cuStreamWaitEvent(cu.getCurrentStream(), done, 0), "Error waiting for the CUDA graph");
+        addResults(includeForces, includeEnergy);
+    }
+
 private:
+    class PreComputation : public ComputeContext::ForcePreComputation {
+    public:
+        PreComputation(GraphPythonTorchForceKernel& owner) : owner(&owner) {}
+        void computeForceAndEnergy(bool includeForces, bool includeEnergy, int groups) override {
+            if (owner != nullptr)
+                owner->start(groups);
+        }
+        GraphPythonTorchForceKernel* owner;
+    };
+
+    class PostComputation : public ComputeContext::ForcePostComputation {
+    public:
+        PostComputation(GraphPythonTorchForceKernel& owner) : owner(&owner) {}
+        double computeForceAndEnergy(bool includeForces, bool includeEnergy, int groups) override {
+            if (owner != nullptr)
+                owner->finish(includeForces, includeEnergy);
+            return 0.0;  // the energy is in OpenMM's energy buffer
+        }
+        GraphPythonTorchForceKernel* owner;
+    };
+
     class ReorderListener : public ComputeContext::ReorderListener {
     public:
         ReorderListener(GraphPythonTorchForceKernel& owner) : owner(owner) {}
@@ -213,8 +291,8 @@ private:
         return scalars;
     }
 
-    double replay(ContextImpl& context, bool includeForces, bool includeEnergy) {
-        ContextSelector selector(cu);
+    // Copy the positions, box and parameters into the graph's inputs, on OpenMM's stream
+    void copyInputs(ContextImpl& context) {
         CUstream stream = cu.getCurrentStream();
         Scalars scalars = scalarValues(context);
         if (doubleInputs) {
@@ -224,7 +302,19 @@ private:
             launchCopyPositions<float>((float*) positionsPtr);
             setScalars<float><<<1, MAX_SCALARS, 0, stream>>>(scalars, (float*) scalarsPtr);
         }
-        CHECK_CUDA(cuGraphLaunch((CUgraphExec) graphExec, stream), "Error replaying the CUDA graph of a PythonTorchForce");
+    }
+
+    double replay(ContextImpl& context, bool includeForces, bool includeEnergy) {
+        ContextSelector selector(cu);
+        copyInputs(context);
+        CHECK_CUDA(cuGraphLaunch((CUgraphExec) graphExec, cu.getCurrentStream()), "Error replaying the CUDA graph of a PythonTorchForce");
+        addResults(includeForces, includeEnergy);
+        return 0.0;  // the energy is in OpenMM's energy buffer
+    }
+
+    // Add the graph's forces and energy into OpenMM's buffers, on OpenMM's stream
+    void addResults(bool includeForces, bool includeEnergy) {
+        CUstream stream = cu.getCurrentStream();
         if (includeForces) {
             if (doubleForces)
                 launchAddForces<double>((const double*) forcesPtr);
@@ -243,7 +333,6 @@ private:
             else
                 addEnergy<float, float><<<1, 1, 0, stream>>>((const float*) energyPtr, (float*) buffer);
         }
-        return 0.0;  // the energy is in OpenMM's energy buffer
     }
 
     double callComputation(ContextImpl& context, bool includeForces, bool includeEnergy) {
@@ -304,6 +393,13 @@ private:
     }
 
     CudaContext& cu;
+    ContextImpl* contextImpl = nullptr;
+    int forceGroup = 0;
+    CUstream side = 0;
+    CUevent ready = 0, done = 0;
+    bool pending = false;
+    PreComputation* preComputation = nullptr;
+    PostComputation* postComputation = nullptr;
     const PythonTorchForceComputation* computation = nullptr;
     bool usePeriodic = false;
     std::vector<int> particles;

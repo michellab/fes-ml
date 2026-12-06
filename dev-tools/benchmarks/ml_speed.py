@@ -74,9 +74,20 @@ def main() -> None:
     parser.add_argument("--hmr", type=float, default=None, help="hydrogen mass in amu")
     parser.add_argument("--mts", type=int, default=0, help="inner steps per time step, with the ML correction slow")
     parser.add_argument("--check", type=int, default=0, help="steps of a run that reports temperature and energy")
+    parser.add_argument("--shared-context", action="store_true", help="fes_ml.share_cuda_context(): fes-ml's graph kernel")
+    parser.add_argument("--no-overlap", action="store_true", help="with --shared-context: ML and MM forces one after the other")
     parser.add_argument("--correction", action="store_true", help="MLCorrection in place of MLInterpolation (implied by --mts)")
     parser.add_argument("--equilibrate", type=int, default=0, help="steps before the warm-up, after a minimisation")
     args = parser.parse_args()
+
+    if args.no_overlap:
+        import os
+
+        os.environ["FES_ML_OVERLAP"] = "0"
+    if args.shared_context:
+        import fes_ml
+
+        assert fes_ml.share_cuda_context()
 
     computations = []
     if args.report:
@@ -226,6 +237,7 @@ def main() -> None:
     ns_per_day = args.steps * timestep * 1e-6 / elapsed * 86400
     settings = (
         [f"dt={args.timestep:g}fs"]
+        + (["shared" + ("-serial" if args.no_overlap else "")] if args.shared_context else [])
         + (["correction"] if args.correction else [])
         + ([f"mts={args.mts}"] if args.mts else [])
         + ([f"hmr={args.hmr:g}"] if args.hmr else [])

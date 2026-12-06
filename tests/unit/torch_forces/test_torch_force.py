@@ -5,6 +5,7 @@ The reference is the analytic energy and forces of a harmonic well.
 """
 
 import copy
+from typing import List
 
 import numpy as np
 import openmm as mm
@@ -138,6 +139,15 @@ class FromHost(torch.nn.Module):
         return self.scale * (positions**2).sum() * waits
 
 
+class ChecksUnlessCaptured(FromHost):
+    """FromHost, but it reads from the GPU only when no CUDA graph is being captured, as emle-engine's element check."""
+
+    def forward(self, positions: torch.Tensor) -> torch.Tensor:
+        if torch.cuda.is_current_stream_capturing():
+            return self.scale * (positions**2).sum()
+        return super().forward(positions)
+
+
 class Unsafe(torch.nn.Module):
     compile_safe = False
 
@@ -193,3 +203,43 @@ def test_torchscript_runs_without_a_cuda_graph_that_cannot_be_captured(caplog):
         assert not _capturable(Gathered(FromHost("cuda"), "cuda"), False, 0)
     assert "cannot run in a CUDA graph" in caplog.text
     assert _capturable(Harmonic(), True, 1)  # no ML atoms: not checked
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_a_compiled_model_that_checks_for_a_capture_is_captured(caplog):
+    from fes_ml._torch.force import PythonComputation
+
+    computation = PythonComputation(ChecksUnlessCaptured("cuda"), False, [], cuda_graph=True)
+    positions = torch.tensor(POSITIONS, device="cuda", dtype=torch.float32)
+    with caplog.at_level("WARNING", logger="fes_ml._torch.force"):
+        results = [computation(_NoParameters(), positions * factor) for factor in (1.0,) * computation.warmup + (1.0, 2.0)]
+    assert "cannot run in a CUDA graph" not in caplog.text and computation._graph is not None
+    for (energy, forces), factor in zip(results, (1.0,) * computation.warmup + (1.0, 2.0)):
+        assert float(energy) == pytest.approx(factor**2 * (POSITIONS**2).sum(), rel=1e-6)
+        assert np.allclose(forces.cpu().numpy(), -2.0 * factor * POSITIONS, atol=1e-5)
+
+
+class SetsUpOnFirstCall(torch.nn.Module):
+    """sum(x^2), recording if each run of forward is traced by torch.compile."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.register_buffer("scale", torch.ones((), device="cuda"))
+        self.compiling: List[bool] = []
+
+    def forward(self, positions: torch.Tensor) -> torch.Tensor:
+        self.compiling.append(torch.compiler.is_compiling())
+        return self.scale * (positions**2).sum()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_the_first_call_runs_before_torch_compile_traces_the_model():
+    from fes_ml._torch.force import PythonComputation
+
+    module = SetsUpOnFirstCall()
+    computation = PythonComputation(module, False, [], cuda_graph=True)
+    positions = torch.tensor(POSITIONS, device="cuda", dtype=torch.float32)
+    for _ in range(computation.warmup + 2):
+        energy, _ = computation(_NoParameters(), positions)
+        assert float(energy) == pytest.approx((POSITIONS**2).sum(), rel=1e-6)
+    assert module.compiling[0] is False and True in module.compiling[1:]

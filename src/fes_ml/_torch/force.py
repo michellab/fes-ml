@@ -404,7 +404,9 @@ class PythonComputation:
             self._compiled = torch.compile(self.module, dynamic=False)
         self._calls += 1
         if self._graph is None and self._calls <= self.warmup:
-            if self._compiled is not None:
+            # The first call runs without torch.compile: some models set themselves up on their first
+            # call (TorchMDNet 3.1), and torch.compile fails on a model that has not.
+            if self._compiled is not None and self._calls > 1:
                 try:
                     return self._energy_and_forces(self._split(positions, scalars), self._compiled)
                 except Exception as error:
@@ -471,7 +473,10 @@ class PythonComputation:
         torch.cuda.current_stream().wait_stream(stream)
         graph = torch.cuda.CUDAGraph()
         try:
-            with torch.cuda.graph(graph, pool=torch.cuda.graph_pool_handle()):
+            # A compiled frame that checks torch.cuda.is_current_stream_capturing() (emle-engine
+            # does) would be compiled again inside the capture, which PyTorch 2.14 refuses: it runs
+            # without torch.compile there instead.
+            with _no_recompile(), torch.cuda.graph(graph, pool=torch.cuda.graph_pool_handle()):
                 self._outputs = self._energy_and_forces(static, self._compiled)
         except Exception as error:
             logger.warning(
@@ -483,6 +488,26 @@ class PythonComputation:
             return
         self._graph = graph
         self._graph.replay()
+
+
+def _no_recompile() -> Any:
+    """
+    Return a context in which torch.compile runs a frame without compiling it again.
+
+    Returns
+    -------
+    contextlib.AbstractContextManager
+        ``torch.compiler.set_stance("eager_on_recompile")``, or a context that does nothing if
+        this PyTorch does not have it.
+    """
+    import contextlib
+
+    import torch
+
+    try:
+        return torch.compiler.set_stance("eager_on_recompile")
+    except (AttributeError, ValueError):
+        return contextlib.nullcontext()
 
 
 def compile_safe(module: Any) -> bool:

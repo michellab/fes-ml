@@ -97,6 +97,8 @@ class TestAlchemicalStates:
         lambda_schedule : dict
             The lambda schedule for the alchemical states.
         """
+        pytest.importorskip("sire")  # the sire strategy
+
         # Create the FES object to run the simulations
         fes = FES()
 

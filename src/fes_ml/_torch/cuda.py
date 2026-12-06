@@ -463,7 +463,7 @@ def _build_kernel() -> Any:
         name="fes_ml_torch_graph_kernel",
         sources=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "graph_kernel.cu")],
         extra_include_paths=[include],
-        extra_cuda_cflags=["-O3", "-std=c++17"],
+        extra_cuda_cflags=["-O3", "-std=c++20"],  # PyTorch 2.14 needs C++20
         extra_ldflags=[
             f"-L{library}",
             f"-L{plugins}",

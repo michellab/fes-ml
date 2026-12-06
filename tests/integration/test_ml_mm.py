@@ -100,14 +100,20 @@ def _interpolation_matches_openmm_ml(top, crd, ligand, model, lam, platform, bui
 @pytest.fixture
 def without_torch_compile():
     """
-    Run torch.compile calls as plain PyTorch.
+    Run torch.compile calls as plain PyTorch, before PyTorch 2.13.
 
-    openmm-ml compiles AceFF with Inductor, which adds a constant 0.2037 eV to its energy (PyTorch 2.10).
-    The reference is the model as it is.
+    openmm-ml compiles AceFF with Inductor, which adds a constant 0.2037 eV to its energy with
+    PyTorch 2.10 to 2.12. The reference is the model as it is. From 2.13 the compiled model is right,
+    and torchmd-net 3.1 needs torch.compile (it compiles with fullgraph=True).
     """
     pytest.importorskip("torch")
     import torch._dynamo
 
+    from fes_ml._torch.models import TorchMDNetEnergy
+
+    if TorchMDNetEnergy.compile_safe:
+        yield
+        return
     with torch._dynamo.config.patch(disable=True):
         yield
 
