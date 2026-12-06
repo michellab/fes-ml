@@ -92,7 +92,7 @@ uses `"compile"` if openmm-torch has `PythonTorchForce`, and `"torchscript"` if 
 
 PyTorch deprecates TorchScript, so `"compile"` is the way forward. With `"auto"` and openmm-torch
 1.5.1, fes-ml says once in the log that it uses TorchScript, and hides PyTorch's warnings about
-it. If a PyTorch cannot compile the force with TorchScript, fes-ml stops and says to install
+it. If PyTorch cannot compile the force with TorchScript, fes-ml stops and says to install
 openmm-torch with `PythonTorchForce`.
 
 On CUDA, the fused operators of emle-engine (`fused_ops`) replace many small kernels with a
@@ -101,22 +101,25 @@ few. emle-engine compiles them the first time that it uses them. This needs nvcc
 emle-engine if not.
 
 The dense implementation is as fast as the fused operators for a small ML region, such as
-alanine dipeptide (22 atoms). Its cost grows with the cube of the number of ML atoms. On an RTX
-4090 it is 3 times slower at 100 atoms and 20 times slower at 300 atoms. fes-ml writes a warning
-when a region of more than 50 atoms uses it.
+alanine dipeptide (22 atoms). Its cost grows with the cube of the number of ML atoms, so it is
+much slower for large regions. fes-ml writes a warning when a region of more than 50 atoms uses
+it.
 
 ## Shared CUDA context
 
-OpenMM creates a CUDA context of its own, and PyTorch uses another. So each torch force
-switches between the two at each step, and the host waits for the GPU.
+OpenMM creates a CUDA context of its own, and PyTorch uses another. So at each step, each torch
+force switches between the two contexts, and the CPU waits for the GPU.
 `fes_ml.share_cuda_context()`, or `FES_ML_SHARED_CUDA_CONTEXT=1` in the environment, makes the
-OpenMM Contexts created after the call use the context of PyTorch (Linux x86-64 only). OpenMM
-has no option for this. So fes-ml changes, in the running process, the CUDA function that the
-CUDA plugin of OpenMM calls to create its context.
+OpenMM Contexts created after the call use the context of PyTorch (Linux x86-64 only). In a
+protocol file, use the environment variable. OpenMM has no option for this, so fes-ml replaces
+the CUDA function that OpenMM calls to create its context, in the running process only.
+
+This is not `shared_context`, which runs all windows in one OpenMM Context (see
+[running](running.md#one-context-for-all-windows)). You can use either, or both.
 
 With a shared context, `"compile"` forces also skip Python. After PyTorch captures the CUDA
 graph of the module, a small CUDA kernel of fes-ml replays the graph at each step, in place of
-the kernel of openmm-torch. There is no Python call and no wait on the host. fes-ml compiles the
+the kernel of openmm-torch. There is no Python call, and the CPU does not wait for the GPU. fes-ml compiles the
 kernel the first time that it uses it. This needs nvcc and `CUDA_HOME`, as for the fused
 operators. If the kernel does not build, the force calls Python at each step, with a warning.
 
@@ -124,8 +127,8 @@ The kernel also runs the ML model at the same time as the MM forces. At the star
 evaluation, it starts the graph on a CUDA stream of its own. OpenMM then runs the MM forces
 (bonds, PME, nonbonded pairs) on its own stream, alongside the model. At the end of the
 evaluation, OpenMM's stream waits for the graph and adds its forces and energy. This changes no
-result. `FES_ML_OVERLAP=0` turns it off. For ANI-2x in 1000 waters on an RTX 4090, the step
-takes 0.30 ms in place of 0.35 ms.
+result. `FES_ML_OVERLAP=0` turns it off. Each OpenMM Context has its own stream and graph, so
+this also works with several Contexts in one process.
 
 ## Energies across windows
 
@@ -158,23 +161,8 @@ needs the torch forces in force groups of their own, which is the default (group
 
 `EMLEPotential` and `ChargeScaling` cannot both scale the charges of the same atoms.
 
-## Speed
-
-Alanine dipeptide in 630 waters (1912 atoms), 1 fs steps, one RTX 4090, PME, fused operators,
-in ns/day. "Shared" is with `fes_ml.share_cuda_context()`.
-
-| Model | `"torchscript"` | `"torchscript"`, shared | `"compile"` | `"compile"`, shared |
-|---|---|---|---|---|
-| MM | 803 | 954 | | |
-| MM + EMLE, mechanical | 81 | 93 | 121 | 188 |
-| MM + EMLE, electrostatic | 66 | 73 | 105 | 153 |
-| ANI-2x (`MLInterpolation`, no EMLE) | 118 | 145 | 123 | 193 |
-| ANI2xEMLE, electrostatic | 52 | 56 | 77 | 99 |
-| MACEEMLE small, electrostatic | | | 40 | 46 |
-| MACEEMLE medium, electrostatic | | | 27 | 30 |
-
-Without a CUDA graph, a step is several times slower. In float32 on CUDA, two evaluations at
-the same positions differ by up to about 4e-3 kJ/mol.
+In float32 on CUDA, two evaluations at the same positions differ by up to about 4e-3 kJ/mol.
+Without a CUDA graph, a step is several times slower.
 
 ## Installation
 
@@ -182,11 +170,3 @@ The `emle` extra installs emle-engine and openmm-torch. PME needs a version of e
 `electrostatics="pme"`. `torch_force="compile"` needs openmm-torch built from GitHub, a C
 compiler and the CUDA runtime headers (`cuda-cudart-dev`). The fused operators need nvcc
 (`cuda-nvcc`). Use the CUDA version of PyTorch for these packages.
-
-## Changes from fes-ml 0.4
-
-Earlier versions ran EMLE through Sire and a Python `EMLECalculator`, with a cutoff. So
-lambda = 0 was not the PME MM System, and the ML region lost the electrostatics beyond the
-cutoff. The options `backend`, `torch_model`, `neighbour_list_frequency`, `lambda_interpolate`,
-`interpolate_steps` and `dispersion_mode` are removed. The ML energy comes from `MLPotential` or
-`MLInterpolation`, and lambda comes from the schedule.

@@ -10,7 +10,7 @@ alchemical atoms. Each group gets the modifications that change it between the e
 one lambda value for each window. fes-ml builds one state for each lambda window, samples the
 windows, and computes the free energy.
 
-Documentation: <https://michellab.github.io/fes-ml> (source in [`docs/`](docs/)).
+Documentation: <https://michellab.github.io/fes-ml>.
 
 ## Quick start
 
@@ -82,24 +82,6 @@ result = analysis.mbar(analysis.load_windows(glob.glob("benzene_window_*.h5")), 
 print(result.free_energy(unit="kcal/mol"), result.uncertainty(unit="kcal/mol"))
 ```
 
-## Features
-
-- Systems from Amber, GROMACS, CHARMM or PDB files (the `openmm` strategy), or from SMILES with
-  OpenFF. Sire is optional.
-- Decoupling of a solute from its environment, with softcore Lennard-Jones and charge scaling.
-- MM to ML/MM corrections: interpolation to an ML potential (ANI-2x, MACE-OFF23 and other
-  openmm-ml models), or a delta-learning correction.
-- EMLE electrostatic embedding of the ML region, with PME, inside OpenMM.
-- Boresch restraints and absolute binding free energies, with the standard-state correction.
-- Two legs in one run, for hydration, transfer and binding free energies.
-- Lambda schedule presets, and selection of the alchemical atoms by residue name.
-- Independent windows (one job per window), Hamiltonian replica exchange, and non-equilibrium
-  switching. Multiple time stepping for ML forces.
-- Analysis with MBAR, BAR and Jarzynski's equality, with checks that the windows belong to one
-  run.
-- Provenance records of each run (package versions, platform, integrator, forces), and restarts
-  from checkpoints.
-
 ## Installation
 
 ```bash
@@ -113,6 +95,12 @@ CHARMM and PDB files. Sire, OpenFF, the ML packages and EMLE are optional extras
 `pip install -e ".[openff,ml,analysis]"`. The environment has no Sire (only the sire strategy
 needs it). For the fastest ML forces, build openmm-torch from GitHub with
 `dev-tools/build_openmm_torch.sh`. See [Installation](https://michellab.github.io/fes-ml/installation/).
+
+## Speed
+
+For ML potentials on CUDA, set `FES_ML_SHARED_CUDA_CONTEXT=1`. It runs the ML model without
+Python at each step, and at the same time as the MM forces. Use 2 fs steps with heavier
+hydrogens (`hydrogen_mass` 3 amu). See [Speed with an ML region](https://michellab.github.io/fes-ml/guide/running/#speed-with-an-ml-region).
 
 ## Learn more
 
