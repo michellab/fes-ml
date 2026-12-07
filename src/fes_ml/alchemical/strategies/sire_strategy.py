@@ -154,7 +154,6 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         """
         logger.debug("=" * 100)
 
-        # Generate a local copy of the dynamics kwargs
         dynamics_kwargs = _deepcopy(self._DYNAMIC_KWARGS) if dynamics_kwargs is None else _deepcopy(dynamics_kwargs)
 
         passed_args = locals()
@@ -165,7 +164,6 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
         work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
 
-        # Load the molecular system.
         mols = _sr.load(top_file, crd_file, show_warnings=True)
 
         # Alchemical groups (a list of atoms is the default group) and the union of their atoms
@@ -183,7 +181,6 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         # Load the topology of the full system
         topology = _app.AmberPrmtopFile(parm7[0]).topology
 
-        # Create a MM dynamics object
         d = mols.dynamics(**dynamics_kwargs)
 
         if minimise_iterations:

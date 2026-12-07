@@ -97,12 +97,11 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
             system, alchemical_atoms, lambda_value, lam, *args, ml_force_names=self.ml_force_names, **kwargs
         )
 
-        # Remove all ML forces from the system as we are interested in the correction
+        # The ML forces move into the CustomCVForce
         forces_to_remove = sorted([force_id for force_id, _ in ml_forces], reverse=True)
         for force_id in forces_to_remove:
             system.removeForce(force_id)
 
-        # Set the energy function
         ml_sum = "+".join(ml_vars) if len(ml_vars) > 0 else "0"
         mm_sum = "+".join(mm_vars) if len(mm_vars) > 0 else "0"
         ml_interpolation_function = f"{lam}*({ml_sum} - ({mm_sum}))"

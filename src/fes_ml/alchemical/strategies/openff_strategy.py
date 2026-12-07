@@ -6,12 +6,9 @@ import re as _re
 from copy import deepcopy as _deepcopy
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
-# OpenMM imports
 import openmm as _mm
 import openmm.app as _app
 import openmm.unit as _unit
-
-# OpenFF imports
 from openff.interchange.components import _packmol  # pack_box and UNIT_CUBE are only in this private module
 from openff.interchange.components.mdconfig import MDConfig as _MDConfig
 from openff.interchange.exceptions import UnsupportedExportError as _UnsupportedExportError
@@ -19,7 +16,6 @@ from openff.toolkit import Molecule as _Molecule, Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 
-# FES-ML imports
 from ...utils import is_number
 from ..alchemical_state import AlchemicalState
 from ..groups import AlchemicalAtoms
@@ -158,8 +154,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 hydrogen_index = interchange.topology.atom_index(hydrogen_atom)
                 heavy_index = interchange.topology.atom_index(heavy_atom)
 
-                # This will need to be wired up through the OpenFF-OpenMM particle index map
-                # when virtual sites + HMR are supported
                 mass_to_transfer = hydrogen_mass - system.getParticleMass(hydrogen_index)
 
                 system.setParticleMass(
@@ -513,7 +507,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         logger.debug("")
         logger.debug("=" * 100)
 
-        # Generate local copies of the system generator kwargs
         if any([sdf_file_solvent, smiles_solvent]):
             mdconfig_dict = _deepcopy(self._MDCONFIG_DICT) if mdconfig_dict is None else _deepcopy(mdconfig_dict)
         else:
@@ -528,7 +521,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Directory for the files written here, unique to this state unless given
         work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
 
-        # Create local variables
         additional_forces: List[Union[_mm.Force, None]] = []
         molecules: Dict[str, Union[_Molecule, None]] = {}
 
@@ -537,7 +529,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         protein = self._create_protein_molecule()
         solvent = self._create_solvent_molecule(sdf_file_solvent, smiles_solvent)
 
-        # Set the molecules
         molecules["ligand"] = ligand
         molecules["protein"] = protein
         molecules["solvent"] = solvent
@@ -561,10 +552,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             # Solvate the system
             topology_off = self._solvate(molecules, packmol_kwargs)
 
-        # Convert topology to OpenMM
         topology = topology_off.to_openmm()
 
-        # Create the Interchange object
         ffs = forcefields or self._DEFAULT_FORCEFIELDS
         # Use the ligand charges assigned above; without this the force field assigns its own
         charged = [molecules["ligand"]] if molecules["ligand"] is not None and molecules["ligand"].partial_charges is not None else None
@@ -607,7 +596,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         if system.usesPeriodicBoundaryConditions():
             additional_forces.append(self._create_barostat(pressure, temperature))
 
-        # Add additional forces
         for force in additional_forces:
             if force is not None:
                 system.addForce(force)

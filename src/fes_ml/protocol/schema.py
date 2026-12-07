@@ -91,9 +91,6 @@ def _defaults(model: Type[BaseModel]) -> Dict[str, Any]:
 # Each section maps a key to its default. A dict is a subsection. _REQUIRED marks required keys.
 SCHEMA: Dict[str, Any] = _defaults(ProtocolModel)
 
-# Keys of the design draft that need features that do not exist yet
-_NOT_YET: Dict[str, str] = {}
-
 _UNITS = {
     "temperature": {"K": _unit.kelvin},
     "time": {"fs": _unit.femtosecond, "ps": _unit.picosecond},
@@ -753,9 +750,6 @@ def _messages(errors: List[Any]) -> List[str]:
         elif kind == "missing":
             problems.append(f"{where}: required.")
         elif kind == "extra_forbidden":
-            if where in _NOT_YET:
-                problems.append(f"{where}: {_NOT_YET[where]} are not supported yet.")
-                continue
             if where in ("lambda_schedule", "modifications"):
                 problems.append(
                     f"{where}: not in protocol files since fes-ml 1.0. Give each modification under its group, with its lambdas and options:"

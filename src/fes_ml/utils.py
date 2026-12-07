@@ -107,21 +107,20 @@ def plot_lambda_schedule(lambda_schedule: dict, output_file: str = None, *args: 
     """
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(figsize=(8, 6))  # Create figure and axes
+    fig, ax = plt.subplots(figsize=(8, 6))
 
     for lambda_param, lambda_values in lambda_schedule.items():
         ax.plot(lambda_values, "-o", label=lambda_param, *args, **kwargs)
 
-    ax.set_ylim(-0.05, 1.05)  # Set the y-axis limits
-    ax.set_xlim(-0.5, len(lambda_values) - 0.5)  # Set the x-axis limits
+    ax.set_ylim(-0.05, 1.05)
+    ax.set_xlim(-0.5, len(lambda_values) - 0.5)
     ax.set_xticks(list(range(0, len(lambda_values), 1)))
     ax.set_title(r"$\lambda$ schedule")
     ax.set_xlabel(r"$\lambda$ windows")
     ax.set_ylabel(r"$\lambda$ values")
-    ax.grid(True)  # Add grid
+    ax.grid(True)
     ax.legend()
 
-    # Save the plot
     if output_file:
         fig.savefig(output_file, dpi=300, bbox_inches="tight")
     else:

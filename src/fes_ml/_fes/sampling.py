@@ -100,7 +100,6 @@ class SamplingMixin(CheckpointMixin):
         alchemical_state : AlchemicalState
             Alchemical state.
         """
-        # Initial checks
         if alchemical_state is None:
             if window is None:  # pragma: no cover  (minimize runs every window when given neither)
                 raise ValueError("Either alchemical_state or window must be provided.")
@@ -148,7 +147,7 @@ class SamplingMixin(CheckpointMixin):
             List of alchemical states.
         """
         if window is None and alchemical_state is None:
-            # Attempt batch minimization
+            # All windows in one call
             if not self.alchemical_states:
                 raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
             for alc in self.alchemical_states:
@@ -234,7 +233,7 @@ class SamplingMixin(CheckpointMixin):
             List of alchemical states.
         """
         if window is None and alchemical_state is None:
-            # Attempt batch equilibration
+            # All windows in one call
             if not self.alchemical_states:
                 raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
             for alc in self.alchemical_states:
@@ -292,7 +291,7 @@ class SamplingMixin(CheckpointMixin):
             self._iter = 0
             self._U_kl = [[] for _ in range(len(self.alchemical_states))]
         else:
-            # We are resuming from a checkpoint, so we need to set the initial state
+            # Resuming from a checkpoint: start from its state
             alchemical_state.simulation.loadState(f"{self.output_prefix}_openmm.chk")
 
         logger.info(f"Running production for {alchemical_state} with {niterations} iterations and {nsteps} steps per iteration")
@@ -316,7 +315,6 @@ class SamplingMixin(CheckpointMixin):
                     self._U_kl[alc_id].append(energy)
                 writer.add_sample(sample)
 
-                # Save the checkpoint
                 if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
                     self._iter = iteration + 1
                     self._save_state()
@@ -482,7 +480,6 @@ class SamplingMixin(CheckpointMixin):
                     u_kl, iteration, configurations, self._replicas, self._exchange_attempts, self._exchange_accepted, self._exchange_rng
                 )
 
-                # Save the checkpoint
                 if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
                     self._iter = iteration + 1
                     self._save_state()

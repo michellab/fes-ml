@@ -551,8 +551,8 @@ def _allow_recompiles(limit: int = 256) -> None:
             setattr(config, name, limit)
 
 
-# Above this number of ML atoms the dense features are much slower than the fused operators: on an
-# RTX 4090, 3 times at 100 atoms and 20 times at 300 atoms (the same at 22 atoms)
+# Above this number of ML atoms the dense features are much slower than the fused operators (their
+# cost grows with the cube of the number of atoms; see dev-tools/benchmarks/RESULTS.md)
 DENSE_AEV_MAX_ATOMS = 50
 
 

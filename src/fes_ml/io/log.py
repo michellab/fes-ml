@@ -34,7 +34,6 @@ def log_banner() -> None:
 
     lines = banner.split("\n")
 
-    # Iterate over each line and log them
     for line in lines[1:-1]:
         logger.info(line)
 
@@ -70,14 +69,12 @@ def config_logger(banner: bool = True) -> None:
     banner : bool, optional, default=True
         Log the fes-ml banner with the version.
     """
-    # Define log level
     log_level = os.environ.get("FES_ML_LOG_LEVEL", default="INFO").upper()
     silence_loggers = int(os.environ.get("FES_ML_FILTER_LOGGERS", default=0))
 
     fmt = "%(asctime)s %(levelname)-8s %(name)-50s %(message)s"
     datefmt = "%Y-%m-%d %H:%M:%S"
 
-    # Set up basicConfig
     LOGGING = {
         "version": 1,
         "disable_existing_loggers": False,
