@@ -237,7 +237,7 @@ in long runs. It does not help ANI-2x.
 
 ## Checkpoints and restarts
 
-Every `checkpoint_frequency` iterations, `FES` writes `<output_prefix>.pickle` and the OpenMM
+Every `checkpoint_frequency` iterations, `FES` writes `<output_prefix>_checkpoint.h5` and the OpenMM
 state of the running window. With `restart=True` (the default), a new `FES` with the same
 `output_prefix` reads the checkpoint and continues the run from where it stopped:
 
@@ -249,9 +249,11 @@ U_kln = fes.run_production_batch(1000, 1000)
 With `recreate_alchemical_states=True`, fes-ml creates the states again from the arguments in the
 checkpoint. Otherwise, call `create_alchemical_states` before you continue the run.
 
-The checkpoint holds plain data: progress counters, the reduced potentials so far, positions and
-box (NumPy, nm), and the arguments that created the states. It does not depend on the attributes
-of `FES`. fes-ml also reads the checkpoints of older fes-ml versions.
+The checkpoint is an HDF5 file with plain data: progress counters, the reduced potentials so far,
+positions and box (nm), and the arguments that created the states. Reading it never runs code.
+Quantities keep their units, and OpenMM objects such as the integrator are stored as OpenMM XML.
+An argument of another type is not stored: the run can still restart, but
+`recreate_alchemical_states=True` stops with an error that names the argument.
 
 ## Provenance
 
@@ -275,7 +277,9 @@ warning. `fes.provenance` gives the records of a run.
 
 ## Working files
 
-fes-ml builds each state in its own directory, `tmp_fes_ml_<strategy>_*`, in the current
-directory. It keeps the directory by default. To remove it after fes-ml builds the state, pass
+fes-ml builds each state in its own directory, `<output_prefix>_state_<k>_setup/`, next to the
+other output files (`<output_prefix>_setup/` with a shared Context). It holds the files of the
+strategy, such as the topology and the System. A strategy used without `FES` makes a
+`tmp_fes_ml_<strategy>_*` directory in the current directory. fes-ml keeps the directory by default. To remove it after fes-ml builds the state, pass
 `keep_tmp_files=False`. To use your own directory, pass `work_dir=...`. fes-ml does not delete
 that directory. `AlchemicalState.work_dir` gives the directory of a state.

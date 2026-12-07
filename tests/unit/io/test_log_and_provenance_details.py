@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 
+import numpy as np
 import openmm as mm
 import openmm.unit as unit
 import pytest
@@ -167,3 +168,26 @@ def test_differences_compare_values_that_are_not_summaries():
     old, new = _record(), _record()
     old["states"][0]["platform"], new["states"][0]["platform"] = "CPU", "CUDA"
     assert provenance.differences(old, new) == {"platform": ["CPU", "CUDA"]}
+
+
+def test_checkpoint_stores_quantities_openmm_objects_and_marks_other_objects(tmp_path):
+    import openmm as mm
+    import openmm.unit as unit
+
+    from fes_ml.io.checkpoint import Checkpoint, Unsupported, unsupported_values
+
+    integrator = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 1 / unit.picosecond, 0.001 * unit.picoseconds)
+    create = {"temperature": 298.15 * unit.kelvin, "integrator": integrator, "k": 10 * unit.kilojoule_per_mole / unit.nanometer**2}
+    create["forcefield"] = object()
+    path = str(tmp_path / "run_checkpoint.h5")
+    with pytest.warns(UserWarning, match=r"cannot store create_kwargs\.forcefield"):
+        Checkpoint(iteration=4, create_kwargs=create, positions_nm=np.zeros((2, 3)), exchange_rng={"state": {"state": 2**100}}).save(path)
+
+    loaded = Checkpoint.load(path)
+    assert loaded.iteration == 4 and loaded.exchange_rng == {"state": {"state": 2**100}}
+    assert loaded.positions_nm.shape == (2, 3)
+    assert loaded.create_kwargs["temperature"] == 298.15 * unit.kelvin
+    assert loaded.create_kwargs["k"].value_in_unit(unit.kilojoule_per_mole / unit.nanometer**2) == 10
+    assert loaded.create_kwargs["integrator"].getStepSize() == 0.001 * unit.picoseconds
+    assert isinstance(loaded.create_kwargs["forcefield"], Unsupported)
+    assert unsupported_values(loaded.create_kwargs) == ["create_kwargs.forcefield (object)"]

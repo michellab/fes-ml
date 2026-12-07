@@ -279,7 +279,7 @@ class AlchemicalStateCreationStrategy(ABC):
                 AlchemicalStateCreationStrategy._instance_kwargs(modifications_kwargs, name)[input_name] = computed[key]
 
     @staticmethod
-    def _make_work_dir(work_dir: Optional[str], prefix: str) -> "tuple[str, bool]":
+    def _make_work_dir(work_dir: Optional[str], prefix: str, name: Optional[str] = None) -> "tuple[str, bool]":
         """
         Return the directory for the files a strategy writes, and whether this call created it.
 
@@ -291,7 +291,10 @@ class AlchemicalStateCreationStrategy(ABC):
         work_dir : str or None
             The directory given by the caller, created if it does not exist. None makes a new one.
         prefix : str
-            The prefix of the name of a new directory.
+            The prefix of the name of a new temporary directory.
+        name : str, optional, default=None
+            The path of the directory to make when ``work_dir`` is None, in place of a temporary
+            one. fes-ml owns it, as a temporary directory.
 
         Returns
         -------
@@ -301,6 +304,9 @@ class AlchemicalStateCreationStrategy(ABC):
         if work_dir is not None:
             os.makedirs(work_dir, exist_ok=True)
             return str(work_dir), False
+        if name is not None:
+            os.makedirs(name, exist_ok=True)
+            return str(name), True
         return tempfile.mkdtemp(prefix=prefix, dir=os.getcwd()), True
 
     @staticmethod

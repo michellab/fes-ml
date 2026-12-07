@@ -230,6 +230,7 @@ class OpenMMCreationStrategy(AlchemicalStateCreationStrategy):
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         work_dir: Optional[str] = None,
+        work_dir_name: Optional[str] = None,
         *args: Any,
         **kwargs: Any,
     ) -> AlchemicalState:
@@ -286,6 +287,10 @@ class OpenMMCreationStrategy(AlchemicalStateCreationStrategy):
             The options of the modifications.
         work_dir : str, optional, default=None
             The directory for the files of the strategy.
+        work_dir_name : str, optional, default=None
+            Without ``work_dir``, the path of the directory fes-ml makes for these files, such as
+            ``run_state_3_setup`` (``FES`` gives one for each state). By default a new
+            ``tmp_fes_ml_<strategy>_*`` directory in the current directory.
         *args : Any
             Not used.
         **kwargs : Any
@@ -324,7 +329,7 @@ class OpenMMCreationStrategy(AlchemicalStateCreationStrategy):
         if pressure is not None and system.usesPeriodicBoundaryConditions():
             system.addForce(_mm.MonteCarloBarostat(_quantity(pressure, _unit.bar), temperature))
 
-        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
+        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX, work_dir_name)
         self._report_system_energy(system, positions)
 
         base = BaseSystem(

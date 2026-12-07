@@ -175,7 +175,7 @@ group. Multiple time stepping does not work with `dynamics.shared_context` yet. 
 `fes-ml run` writes these files to the output directory:
 
 - `resolved.yaml`: the protocol with every default, and the fes-ml version.
-- `window_<k>/`: one directory for each window. It holds the checkpoint (`<name>.pickle`), the
+- `window_<k>/`: one directory for each window. It holds the checkpoint (`<name>_checkpoint.h5`), the
   OpenMM state, the [window output file](analysis.md#window-output-files)
   (`<name>_window_<k>.h5`), the provenance and the trajectory.
 - `result.json`: the MBAR result, when all windows are complete.
@@ -225,7 +225,7 @@ swaps of configurations between neighbour windows (see
 [replica exchange](running.md#replica-exchange)). `--window` and `execution.windows` cannot
 select windows.
 
-The checkpoint (`<name>.pickle`), the window output files (`<name>_window_<k>.h5`), the
+The checkpoint (`<name>_checkpoint.h5`), the window output files (`<name>_window_<k>.h5`), the
 provenance and the swap statistics (`<name>_replica_exchange.json`) are in the output directory.
 `result.json` has the acceptance rates of the swaps too.
 The trajectories are in the window directories. If you run the protocol again, it continues from

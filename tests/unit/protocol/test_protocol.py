@@ -227,7 +227,7 @@ def test_run_writes_each_window_to_its_own_directory(toy_run):
     assert len(created) == 1  # the states are created once
     for window in range(3):
         files = sorted(os.listdir(proto.window_dir(window)))
-        assert f"benzene_window_{window}.h5" in files and "benzene.pickle" in files
+        assert f"benzene_window_{window}.h5" in files and "benzene_checkpoint.h5" in files
     assert steps == {0: 12, 1: 12, 2: 12}  # 4 iterations of 3 steps, no equilibration
     assert len(proto.window_files()) == 3
     with open(os.path.join(proto.output_dir, "result.json")) as handle:

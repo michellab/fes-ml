@@ -10,6 +10,7 @@ from ..alchemical import AlchemicalState, alchemical_factory
 from ..alchemical.alchemist import Alchemist
 from ..alchemical.groups import Group, schedule_from_groups
 from ..alchemical.modifications.base_modification import ModificationName
+from ..io.checkpoint import unsupported_values
 from ..sampling.shared_context import SharedContext
 from ..utils import is_number
 from .base import DEFAULT_STRATEGY, FESBase
@@ -25,6 +26,12 @@ class StatesMixin(FESBase):
         self.alchemical_states = []
         if self._lambda_schedule is None:
             raise ValueError("The checkpoint has no lambda schedule: create the alchemical states again.")
+        missing = unsupported_values([self._create_alchemical_states_kwargs, self._modifications_kwargs, self._alchemical_atoms])
+        if missing:
+            raise ValueError(
+                f"The checkpoint could not store {', '.join(missing)}, so it cannot create the states again. "
+                "Call create_alchemical_states, then continue the run."
+            )
         self._create_states(
             self._lambda_schedule,
             self._alchemical_atoms,
@@ -40,6 +47,27 @@ class StatesMixin(FESBase):
                 alc.context.setPositions(self._positions)
             if self._pbc is not None:
                 alc.context.setPeriodicBoxVectors(*self._pbc)
+
+    def _work_dir_name(self, kwargs: Dict[str, Any], state: Optional[int]) -> Dict[str, Any]:
+        """
+        Add the name of the directory of the strategy's files to the arguments, if none is given.
+
+        Parameters
+        ----------
+        kwargs : dict of str to Any
+            The arguments of the strategy.
+        state : int or None
+            The index of the state, or None for the one System of a shared Context.
+
+        Returns
+        -------
+        dict of str to Any
+            The arguments, with ``work_dir_name`` such as ``<output_prefix>_state_3_setup``.
+        """
+        if "work_dir" in kwargs or "work_dir_name" in kwargs:
+            return kwargs
+        name = f"{self.output_prefix}_setup" if state is None else f"{self.output_prefix}_state_{state}_setup"
+        return {**kwargs, "work_dir_name": name}
 
     def _create_shared_states(
         self,
@@ -136,7 +164,7 @@ class StatesMixin(FESBase):
             alchemical_atoms=alchemical_atoms,
             lambda_schedule=windows[0],
             modifications_kwargs=kwargs_by_name,
-            **kwargs,
+            **self._work_dir_name(kwargs, None),
         )
         known = set(first.context.getParameters().keys())
         missing = sorted({p for values in parameters for p in values} - known)
@@ -332,7 +360,7 @@ class StatesMixin(FESBase):
                 alchemical_atoms=alchemical_atoms,
                 lambda_schedule={k: v[i] for k, v in lambda_schedule.items() if v[i] is not None},
                 modifications_kwargs=modifications_kwargs,
-                **window_kwargs,
+                **self._work_dir_name(window_kwargs, i),
             )
 
             self.alchemical_states.append(alchemical_state)

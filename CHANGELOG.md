@@ -137,6 +137,11 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- Checkpoints are HDF5 files (`<output_prefix>_checkpoint.h5`) in place of pickles, so reading
+  one never runs code. An argument of `create_alchemical_states` that cannot be stored (not a
+  number, text, array, quantity or OpenMM object) only stops `recreate_alchemical_states=True`.
+- The files of each strategy go to `<output_prefix>_state_<k>_setup/`, next to the outputs, in
+  place of `tmp_fes_ml_<strategy>_<random>/` in the current directory.
 - `config_logger` and the `fes-ml` command show all of fes-ml's messages by default
   (`FES_ML_LOG_LEVEL` defaults to `DEBUG`), and the messages of other packages from `INFO`. The
   settings table of each strategy lists only the arguments, and the `openmm` strategy has one too.

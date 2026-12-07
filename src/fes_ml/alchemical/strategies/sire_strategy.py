@@ -106,6 +106,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         work_dir: Optional[str] = None,
+        work_dir_name: Optional[str] = None,
         *args: Any,
         **kwargs: Any,
     ) -> AlchemicalState:
@@ -142,6 +143,10 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         work_dir : str, optional, default=None
             Directory for the files written by the strategy. By default a new ``tmp_fes_ml_sire_*``
             directory in the current directory, unique to this state.
+        work_dir_name : str, optional, default=None
+            Without ``work_dir``, the path of the directory fes-ml makes for these files, such as
+            ``run_state_3_setup`` (``FES`` gives one for each state). By default a new
+            ``tmp_fes_ml_<strategy>_*`` directory in the current directory.
         *args : Any
             Not used.
         **kwargs : Any
@@ -158,7 +163,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
         self._report_dict(self._settings(locals()), dict_name="Sire creation settings")
 
-        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
+        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX, work_dir_name)
 
         mols = _sr.load(top_file, crd_file, show_warnings=True)
 

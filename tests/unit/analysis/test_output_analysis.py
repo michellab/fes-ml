@@ -109,7 +109,7 @@ def test_no_window_files_when_turned_off(tmp_path, states):
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False, checkpoint_frequency=0, write_window_files=False)
     fes.alchemical_states = states
     fes.run_production_batch(niterations=1, nsteps=2)
-    assert not list(tmp_path.glob("*.h5"))
+    assert not list(tmp_path.glob("*_window_*.h5"))
 
 
 def test_mbar_matches_the_analytic_free_energies(tmp_path):

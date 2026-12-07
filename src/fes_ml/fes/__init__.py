@@ -78,7 +78,7 @@ class FES(SamplingMixin):
             Prefix for the output files.
         checkpoint_frequency : int, optional, default=10
             Save the state of the FES object every ``checkpoint_frequency`` iterations (0: never).
-        checkpoint_file : str, optional, default=f"{output_prefix}.pickle"
+        checkpoint_file : str, optional, default=f"{output_prefix}_checkpoint.h5"
             Path to the checkpoint file.
         restart : bool, optional, default=True
             Whether to restart from the last checkpoint.
@@ -93,7 +93,7 @@ class FES(SamplingMixin):
         self.output_prefix = output_prefix
         self.write_window_files = write_window_files
         self.checkpoint_frequency = checkpoint_frequency
-        self.checkpoint_file = checkpoint_file or f"{output_prefix}.pickle"
+        self.checkpoint_file = checkpoint_file or f"{output_prefix}_checkpoint.h5"
 
         # Checkpoint variables
         self._iter = 0

@@ -122,7 +122,7 @@ def _run_replica_exchange(protocol: Protocol) -> None:
     from ..fes import FES
 
     sampling, checkpoint = protocol.data["sampling"], protocol.data["checkpoint"]
-    restart = checkpoint["restart"] and os.path.exists(f"{protocol.prefix}.pickle")
+    restart = checkpoint["restart"] and os.path.exists(f"{protocol.prefix}_checkpoint.h5")
     fes = FES(output_prefix=protocol.prefix, checkpoint_frequency=checkpoint["every"], restart=restart)
     restarted = bool(fes._U_kln)
     _create_states(fes, protocol)
@@ -276,7 +276,7 @@ def _select_window(fes: Any, prefix: str, restart: bool) -> bool:
         True if the window restarts from a checkpoint with samples.
     """
     fes.output_prefix = prefix
-    fes.checkpoint_file = f"{prefix}.pickle"
+    fes.checkpoint_file = f"{prefix}_checkpoint.h5"
     fes._U_kl, fes._iter, fes._provenance = None, 0, []
     if restart and os.path.exists(fes.checkpoint_file):
         fes._load_state(recreate_alchemical_states=False)

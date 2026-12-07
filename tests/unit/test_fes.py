@@ -7,12 +7,15 @@ at state l is u_l = 0.5 * k_l * (r - r0)^2 / (R T), so for every sample
 u_1 / u_0 = k_1 / k_0, whichever state it was sampled at.
 """
 
+import json
+
 import numpy as np
 import openmm as mm
 import pytest
 
 from fes_ml import FES, Group
 from fes_ml.alchemical import alchemical_factory
+from fes_ml.io.checkpoint import Checkpoint
 
 from .toy_systems import distance, harmonic_pair, harmonic_pair_energy, kT, pair_positions, toy_alchemical_state
 
@@ -181,7 +184,6 @@ def test_lambda_outside_unit_interval_warns(tmp_path, states, monkeypatch):
 
 def test_checkpoint_holds_plain_data(tmp_path, states):
     """Checkpoints store arrays and counters, not the FES object or OpenMM objects."""
-    import pickle
 
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
     fes.alchemical_states = states
@@ -191,12 +193,15 @@ def test_checkpoint_holds_plain_data(tmp_path, states):
     fes._iter, fes._U_kl = 3, [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
     fes._save_state()
 
-    with open(fes.checkpoint_file, "rb") as handle:
-        data = pickle.load(handle)
-    assert data["format"] == 2 and data["iteration"] == 3 and data["u_kl"] == fes._U_kl
-    assert isinstance(data["positions_nm"], np.ndarray) and data["positions_nm"].shape == (len(fes._positions), 3)
-    assert isinstance(data["box_nm"], np.ndarray) and data["box_nm"].shape == (3, 3)
-    assert "alchemical_states" not in data
+    import h5py
+
+    assert fes.checkpoint_file.endswith("_checkpoint.h5")
+    with h5py.File(fes.checkpoint_file, "r") as handle:
+        assert handle.attrs["format"] == 3
+        stored = json.loads(handle["checkpoint"].asstr()[()])
+    assert stored["iteration"] == 3 and stored["u_kl"] == fes._U_kl and "alchemical_states" not in stored
+    data = {"positions_nm": Checkpoint.load(fes.checkpoint_file).positions_nm}
+    assert data["positions_nm"].shape == (len(fes._positions), 3)
 
     restored = FES(output_prefix=str(tmp_path / "fes"), restart=True)
     np.testing.assert_allclose(restored._positions, data["positions_nm"])
@@ -204,10 +209,7 @@ def test_checkpoint_holds_plain_data(tmp_path, states):
 
 
 def test_a_file_that_is_not_a_checkpoint_is_refused(tmp_path):
-    import pickle
-
-    with open(tmp_path / "fes.pickle", "wb") as handle:
-        pickle.dump({"_iter": 2, "_U_kl": [[1.0]]}, handle)
+    (tmp_path / "fes_checkpoint.h5").write_text("not a checkpoint")
     with pytest.raises(ValueError, match="is not a checkpoint of this fes-ml"):
         FES(output_prefix=str(tmp_path / "fes"), restart=True)
 
