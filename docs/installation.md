@@ -1,6 +1,6 @@
 # Installation
 
-fes-ml needs Python 3.10 or later. Its core (`import fes_ml`) needs OpenMM, NumPy, networkx,
+fes-ml needs Python 3.11 or later. Its core (`import fes_ml`) needs OpenMM, NumPy, networkx,
 h5py, PyYAML and pydantic. The core includes the openmm creation strategy, which reads Amber, GROMACS, CHARMM
 and PDB files. The other system builders, the potentials and the tools are optional extras.
 Install only the extras that you use.
@@ -52,8 +52,8 @@ Sire is built for older PyTorch versions than the newest, so conda may change Py
 fes-ml runs the ML potentials and EMLE as openmm-torch forces on the GPU. openmm-torch 1.5, on
 conda-forge and PyPI, runs them with TorchScript, which works for ANI and EMLE. Its
 `PythonTorchForce`, on GitHub but in no release yet, lets fes-ml use `torch.compile`, and run
-AceFF on the GPU: about 6 times faster than openmm-ml, which runs AceFF without it. To build it into the active
-environment:
+AceFF on the GPU much faster than openmm-ml, which runs AceFF without it. To build it into the
+active environment:
 
 ```bash
 bash dev-tools/build_openmm_torch.sh

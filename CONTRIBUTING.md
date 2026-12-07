@@ -65,8 +65,9 @@ The [extension guide](docs/guide/extending.md) has a complete example.
 1. Check the full test suite on a GPU, with Sire, OpenFF, the ML packages and EMLE installed.
 2. Set `__version__` in `src/fes_ml/__init__.py`, and give the top section of `CHANGELOG.md`
    that version and the date.
-3. Commit, tag `v<version>` on `main`, and push the tag. The `Release` workflow checks that the
-   tag is the version, builds the package and publishes it to PyPI.
-4. conda-forge: for the first release, submit `dev-tools/conda-recipe` to
-   conda-forge/staged-recipes (see the comments in the recipe). After that, the conda-forge bot
-   opens the update of the feedstock by itself.
+3. Commit, tag `v<version>` on `main`, and push the tag.
+4. Put the sha256 of the tag archive in `dev-tools/conda-recipe/recipe.yaml`:
+   `curl -L https://github.com/michellab/fes-ml/archive/refs/tags/v<version>.tar.gz | sha256sum`.
+5. Build the package and upload it to the conda channel:
+   `rattler-build build -r dev-tools/conda-recipe/recipe.yaml -c conda-forge -c chemle`, then
+   `rattler-build upload anaconda -o <channel> output/noarch/fes-ml-<version>-*.conda`.
