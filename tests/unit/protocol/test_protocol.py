@@ -829,3 +829,11 @@ def test_minimisation_tolerance_reaches_minimize(monkeypatch):
     runner._prepare(FakeFES(), sampling, window=1)
     assert calls[0]["max_iterations"] == 5 and calls[0]["window"] == 1
     assert calls[0]["tolerance"].value_in_unit(calls[0]["tolerance"].unit) == pytest.approx(2.0)
+
+
+def test_the_output_directory_is_named_after_the_protocol_by_default(tmp_path):
+    data = {key: value for key, value in SIRE.items() if key != "output"}
+    proto = protocol.check({**data, "name": "benzene"}, str(tmp_path / "p.yaml"))
+    assert proto.data["output"]["directory"] == "results_benzene"
+    assert proto.output_dir == str(tmp_path / "results_benzene")
+    assert protocol.check(_with(data, "output.directory", "here"), str(tmp_path / "p.yaml")).output_dir == str(tmp_path / "here")

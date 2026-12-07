@@ -137,6 +137,8 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- A protocol without `output.directory` writes to `results_<name>/`, next to the protocol file, in
+  place of the folder of the protocol file.
 - Checkpoints are HDF5 files (`<output_prefix>_checkpoint.h5`) in place of pickles, so reading
   one never runs code. An argument of `create_alchemical_states` that cannot be stored (not a
   number, text, array, quantity or OpenMM object) only stops `recreate_alchemical_states=True`.

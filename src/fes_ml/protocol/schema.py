@@ -779,6 +779,8 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
     _expand_presets(expanded, problems)
     problems += _validation_problems(expanded)
     merged = _fill(SCHEMA, expanded)
+    if merged["output"]["directory"] is None:
+        merged["output"]["directory"] = f"results_{merged['name']}"
     if isinstance(merged["dynamics"].get("mts"), dict):  # an optional section: its defaults apply when the file gives it
         merged["dynamics"]["mts"] = _fill(_defaults(models.MultipleTimeStepping), merged["dynamics"]["mts"])
     if problems:

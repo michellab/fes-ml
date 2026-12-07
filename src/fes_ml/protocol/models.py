@@ -633,7 +633,7 @@ class Checkpoint(_Section):
 class Output(_Section):
     """Output files."""
 
-    directory: str = Field(".", description="The output directory, relative to the protocol file.")
+    directory: Optional[str] = Field(None, description="The output directory, relative to the protocol file. Default: results_<name>.")
     trajectory_every: Count = Field(0, description="Steps between trajectory frames. 0 writes none.")
 
 
