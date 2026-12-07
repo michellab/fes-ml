@@ -46,6 +46,8 @@ All notable changes to fes-ml are listed here.
 - A virtual site built from alchemical atoms kept its charge and Lennard-Jones terms at every
   lambda. Such systems now stop with an error.
 - `LJSoftCore` with LJPME raised a `KeyError`; it now says that LJPME is not supported.
+- `MLPotential` with an openmm-ml model whose force is neither a TorchForce nor a PythonForce
+  (DeepMD) gave a force that `MLInterpolation`, `MLCorrection` and MTS did not find.
 - A protocol with a mass without a unit (`hydrogen_mass: "3"`) raised a `KeyError`.
 
 ### Removed
@@ -58,6 +60,9 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- A warning when the alchemical atoms lose the constraints of their bonds to hydrogen
+  (`remove_constraints=True`, the default) and the time step is longer than 1 fs without heavier
+  hydrogens.
 - `fes_ml.analysis.analyse_windows`: MBAR on the window files of a run, with the swap acceptance
   rates of replica exchange.
 - Protocol files: `dynamics.hydrogen_mass` (openmm and openff),

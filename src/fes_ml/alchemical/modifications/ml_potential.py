@@ -312,11 +312,13 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         n_forces = system.getNumForces()
         mlp._impl.addForces(topology, system, alchemical_atoms, 0 if forceGroup is None else forceGroup, *args, **kwargs_copy)
 
-        # Give the new forces this group's names, so that each group's CV only takes its own
+        # Give the new forces this group's names, so that each group's CV only takes its own. A force
+        # of another type (such as the plugin force of DeepMD) is named like a TorchForce, so that
+        # MLInterpolation, MLCorrection and MTS find it
         for index in range(n_forces, system.getNumForces()):
             force = system.getForce(index)
-            if force.getName() in self.ML_FORCE_NAMES and force.getName() not in self.ml_force_names:
-                force.setName(self.ml_force_names[self.ML_FORCE_NAMES.index(force.getName())])
+            kind = force.getName() if force.getName() in self.ML_FORCE_NAMES else "TorchForce"
+            force.setName(self.ml_force_names[self.ML_FORCE_NAMES.index(kind)])
         return system
 
     def _add_torch_model(

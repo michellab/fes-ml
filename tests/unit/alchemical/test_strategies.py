@@ -216,3 +216,31 @@ def test_a_virtual_site_on_the_alchemical_atoms_is_refused():
         AlchemicalStateCreationStrategy._check_virtual_sites(system, [0, 1])
     AlchemicalStateCreationStrategy._check_virtual_sites(system, [0, 1, 4])
     AlchemicalStateCreationStrategy._check_virtual_sites(system, [2, 3])
+
+
+def _system_with_constraints(hydrogen_mass):
+    import openmm as mm
+
+    system = mm.System()
+    for mass in (12.0, hydrogen_mass, 12.0, 1.008):
+        system.addParticle(mass)
+    system.addConstraint(0, 1, 0.1)  # alchemical C-H
+    system.addConstraint(2, 3, 0.1)  # C-H of the solvent
+    return system
+
+
+@pytest.mark.parametrize(("step_fs", "hydrogen_mass", "warns"), [(2.0, 1.008, True), (1.0, 1.008, False), (2.0, 3.0, False)])
+def test_long_time_step_with_unconstrained_hydrogens_warns(step_fs, hydrogen_mass, warns):
+    import warnings
+
+    import openmm as mm
+    import openmm.unit as unit
+
+    system = _system_with_constraints(hydrogen_mass)
+    removed = Strategy._remove_constraints(system, [0, 1])
+    assert removed == [(0, 1)] and system.getNumConstraints() == 1
+    integrator = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 1 / unit.picosecond, step_fs * unit.femtosecond)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        Strategy._check_time_step(system, removed, integrator)
+    assert any("hydrogen_mass of 3 amu" in str(w.message) for w in caught) == warns

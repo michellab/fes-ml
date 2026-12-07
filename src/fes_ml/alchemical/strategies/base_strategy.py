@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import tempfile
+import warnings
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import openmm as _mm
 import openmm.app as _app
+import openmm.unit as _unit
 
 from ...utils import energy_decomposition
 from ..alchemical_state import AlchemicalState
@@ -163,7 +165,8 @@ class AlchemicalStateCreationStrategy(ABC):
         all_atoms = all_alchemical_atoms(groups)
         self._check_virtual_sites(base.system, all_atoms)
         if remove_constraints:
-            self._remove_constraints(base.system, all_atoms)
+            removed = self._remove_constraints(base.system, all_atoms)
+            self._check_time_step(base.system, removed, integrator)
 
         modifications_kwargs = deepcopy(modifications_kwargs) or {}
         alchemist = Alchemist()
@@ -425,27 +428,53 @@ class AlchemicalStateCreationStrategy(ABC):
                 )
 
     @staticmethod
-    def _remove_constraints(system: _mm.System, atoms: List[int]) -> _mm.System:
+    def _remove_constraints(system: _mm.System, atoms: List[int]) -> List[Tuple[int, int]]:
         """
-        Remove constraints involving alchemical atoms from the system.
+        Remove the constraints that involve alchemical atoms.
+
+        Parameters
+        ----------
+        system : openmm.System
+            The OpenMM system. It is changed in place.
+        atoms : list of int
+            The alchemical atoms.
+
+        Returns
+        -------
+        list of tuple of (int, int)
+            The atom pairs of the removed constraints.
+        """
+        atom_set = set(atoms)
+        removed = []
+        for i in range(system.getNumConstraints() - 1, -1, -1):
+            p1, p2, _ = system.getConstraintParameters(i)
+            if p1 in atom_set or p2 in atom_set:
+                system.removeConstraint(i)
+                removed.append((p1, p2))
+        return removed
+
+    @staticmethod
+    def _check_time_step(system: _mm.System, removed: List[Tuple[int, int]], integrator: Any) -> None:
+        """
+        Warn if the time step is too long for bonds to hydrogen that lost their constraint.
 
         Parameters
         ----------
         system : openmm.System
             The OpenMM system.
-        atoms : list of int
-            The list of atoms to remove constraints from.
-
-        Returns
-        -------
-        openmm.System
-            The modified OpenMM system.
+        removed : list of tuple of (int, int)
+            The atom pairs of the removed constraints.
+        integrator : openmm.Integrator or None
+            The integrator of the run.
         """
-        # Remove constraints involving alchemical atoms
-        atom_set = set(atoms)
-        for i in range(system.getNumConstraints() - 1, -1, -1):
-            p1, p2, _ = system.getConstraintParameters(i)
-            if p1 in atom_set or p2 in atom_set:
-                system.removeConstraint(i)
-
-        return system
+        if integrator is None or not hasattr(integrator, "getStepSize"):
+            return
+        step_fs = integrator.getStepSize().value_in_unit(_unit.femtosecond)
+        light = [pair for pair in removed if min(system.getParticleMass(atom).value_in_unit(_unit.dalton) for atom in pair) < 2.0]
+        if light and step_fs > 1.0 + 1e-6:
+            warnings.warn(
+                f"{len(light)} bonds to hydrogen of the alchemical atoms are no longer constrained (remove_constraints=True), "
+                f"and the time step is {step_fs:g} fs. Such bonds need a time step of 1 fs, or heavier hydrogens: "
+                "hydrogen_mass of 3 amu allows 2 fs.",
+                stacklevel=2,
+            )
