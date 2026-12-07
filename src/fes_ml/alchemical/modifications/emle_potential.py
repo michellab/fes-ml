@@ -103,11 +103,12 @@ class EMLEPotentialModification(BaseModification):
     # The ML-ML pairs move to a CustomBondForce, so that scaling the ML charges leaves them alone
     pre_dependencies = ["IntraMolecularNonBondedForces"]
     post_dependencies = ["IntraMolecularNonBondedExceptions"]
+    _parameter: Optional[str] = None  # set by apply() when lambda comes from MLInterpolation
 
     @property
     def lambda_parameter(self) -> Optional[str]:
         """The global parameter of lambda: that of the MLInterpolation of the group, if lambda comes from it."""
-        return getattr(self, "_parameter", None) or super().lambda_parameter
+        return self._parameter or super().lambda_parameter
 
     def apply(
         self,
@@ -222,7 +223,7 @@ class EMLEPotentialModification(BaseModification):
         if electrostatics == "pme" and not periodic:
             raise ValueError("electrostatics='pme' needs periodic boundary conditions.")
 
-        group = self.alchemical_group or "default"
+        group = self.alchemical_group
         if lambda_value is None:
             from .ml_interpolation import MLInterpolationModification
 

@@ -362,11 +362,6 @@ OptionalLength = Annotated[Any, _keep(_quantity("length", optional=True)), WithJ
 Bool = Annotated[Any, _keep(_check_bool), WithJsonSchema({"type": "boolean"})]
 OptionalBool = Annotated[Any, _keep(_check_optional_bool), WithJsonSchema(_optional({"type": "boolean"}))]
 Name = Annotated[Any, _keep(_check_name), WithJsonSchema({"type": "string", "pattern": "^[A-Za-z0-9_.-]+$"})]
-Atoms = Annotated[
-    Any,
-    _keep(_check_atoms),
-    WithJsonSchema({"anyOf": [{"type": "array", "items": _INT}, {"type": "string", "examples": ["0-11, 20"]}]}),
-]
 Names = Annotated[Any, _keep(_check_names), WithJsonSchema({"type": "array", "items": {"type": "string"}, "minItems": 1})]
 Preset = Annotated[
     Any,

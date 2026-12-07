@@ -86,17 +86,6 @@ class Alchemist:
         """The graph of alchemical modifications (nodes are ``Name:group`` strings)."""
         return self._graph
 
-    def modifications(self) -> List[BaseModification]:
-        """
-        Return the modification instances of the graph, in application order.
-
-        Returns
-        -------
-        list of BaseModification
-            The modification instances.
-        """
-        return [self._graph.nodes[name]["modification"] for name in self.application_order()]
-
     def application_order(self) -> List[str]:
         """
         Return the order in which :meth:`apply_modifications` applies the modifications.
@@ -498,7 +487,6 @@ class Alchemist:
         system: _mm.System,
         alchemical_atoms: List[int],
         modifications_kwargs: Dict[str, Dict[str, Any]],
-        *args: Any,
         **kwargs: Any,
     ) -> _mm.System:
         """
@@ -521,8 +509,6 @@ class Alchemist:
                 },
                 ...
             }
-        args : list
-            Additional arguments to be passed to the modifications.
         kwargs : dict
             Additional keyword arguments to be passed to the modifications.
 
@@ -531,10 +517,6 @@ class Alchemist:
         openmm.System
             The modified system.
         """
-        if args:
-            # They would fill apply()'s alchemical_atoms and lambda_value slots ("multiple values")
-            raise TypeError("apply_modifications takes no extra positional arguments: pass them as keyword arguments.")
-        modifications_kwargs = modifications_kwargs or {}
         order = self.application_order()
         for name in order:
             node = self._graph.nodes[name]
@@ -544,16 +526,13 @@ class Alchemist:
                     "additional_modifications. Give it a value in the lambda schedule."
                 )
         options = {name: dict(_options_of(ModificationName(name), modifications_kwargs)) for name in order}
+        atoms = {
+            name: alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
+            for name in order
+        }
         context = AlchemicalContext(
             tuple(
-                GroupModification(
-                    ModificationName(name),
-                    self._graph.nodes[name]["lambda_value"],
-                    tuple(
-                        alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
-                    ),
-                    options[name],
-                )
+                GroupModification(ModificationName(name), self._graph.nodes[name]["lambda_value"], tuple(atoms[name]), options[name])
                 for name in order
             )
         )
@@ -563,7 +542,6 @@ class Alchemist:
             lambda_value = node["lambda_value"]
             mod_kwargs = dict(options[name])
             mod_kwargs.pop("alchemical_atoms", None)  # resolved into the node when the graph was built
-            atoms = alchemical_atoms if node["alchemical_atoms"] is None else node["alchemical_atoms"]
 
             modification.alchemical_context = context
             if lambda_value is None:
@@ -572,7 +550,7 @@ class Alchemist:
                 logger.debug(f"Applying {name} modification with λ={lambda_value}")
             system = modification.apply(
                 system,
-                alchemical_atoms=atoms,
+                alchemical_atoms=atoms[name],
                 lambda_value=lambda_value,
                 **mod_kwargs,
                 **kwargs,
@@ -646,8 +624,8 @@ def _options_of(name: ModificationName, modifications_kwargs: Mapping[str, Any])
     """
     Return the options of one modification instance.
 
-    Options keyed by the full name win. Options keyed by the base name only (the deprecated
-    dict form) apply to every group.
+    Options keyed by the full name win. Options keyed by the base name only apply to every
+    group.
 
     Parameters
     ----------

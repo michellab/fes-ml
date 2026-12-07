@@ -292,8 +292,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         """
         from .emle_potential import combined_model
 
-        group = self.alchemical_group or "default"
-        if combined_model(getattr(self, "alchemical_context", None), group) is not None:
+        group = self.alchemical_group
+        if combined_model(self.alchemical_context, group) is not None:
             logger.debug(f"'{name}' of group '{group}' is computed by its EMLEPotential")
             return system
 
@@ -400,8 +400,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             energy = models.TorchANIEnergy(model, atomic_numbers)
             cuda_graph = False  # TorchANI does not run in a CUDA graph
 
-        group = self.alchemical_group or "default"
-        context = getattr(self, "alchemical_context", None)
+        group = self.alchemical_group
+        context = self.alchemical_context
         periodic = system.usesPeriodicBoundaryConditions()
         parameters = []
         wrapper: type

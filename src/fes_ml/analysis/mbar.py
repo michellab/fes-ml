@@ -95,7 +95,7 @@ class MBARResult:
         ValueError
             If ``unit`` is not known.
         """
-        return float(self.delta_f[first, last]) * self._scale(unit)
+        return float(self.delta_f[first, last]) * _scale(self.kT_kj_mol, unit)
 
     def uncertainty(self, first: int = 0, last: int = -1, unit: str = "kJ/mol") -> float:
         """
@@ -120,7 +120,7 @@ class MBARResult:
         ValueError
             If ``unit`` is not known.
         """
-        return float(self.d_delta_f[first, last]) * self._scale(unit)
+        return float(self.d_delta_f[first, last]) * _scale(self.kT_kj_mol, unit)
 
     def leg_free_energy(self, unit: str = "kJ/mol") -> float:
         """
@@ -136,28 +136,7 @@ class MBARResult:
         float
             The free energy of the leg, in ``unit``. Its uncertainty is that of :meth:`free_energy`.
         """
-        return (float(self.delta_f[0, -1]) + self.standard_state_correction) * self._scale(unit)
-
-    def _scale(self, unit: str) -> float:
-        """
-        Return the factor that converts a value in kT to ``unit``.
-
-        Parameters
-        ----------
-        unit : str
-            The unit: "kT", "kJ/mol" or "kcal/mol".
-
-        Returns
-        -------
-        float
-            The value of 1 kT in ``unit``.
-
-        Raises
-        ------
-        ValueError
-            If ``unit`` is not known.
-        """
-        return _scale(self.kT_kj_mol, unit)
+        return (float(self.delta_f[0, -1]) + self.standard_state_correction) * _scale(self.kT_kj_mol, unit)
 
     def summary(self) -> Dict[str, Any]:
         """

@@ -477,13 +477,13 @@ class Protocol:
                 kwargs["packmol_kwargs"] = {"number_of_copies": {"solvent": int(solvent["count"])}}
         if system["force_fields"] is not None:
             kwargs["forcefields"] = list(system["force_fields"])
-        constraints = {"none": "none", "h-bonds": "h-bonds"}[dynamics["constraints"]]
+        constraints = dynamics["constraints"]
         if nonbonded["method"] == "none":
             kwargs["mdconfig_dict"] = {"periodic": False, "constraints": constraints, "vdw_method": "no-cutoff", "coul_method": "no-cutoff"}
         else:
             cutoff = quantity(nonbonded["cutoff"], "length").value_in_unit(_unit.angstrom)
             switch = cutoff - 1.0
-            if nonbonded.get("switching_distance") is not None:
+            if nonbonded["switching_distance"] is not None:
                 switch = quantity(nonbonded["switching_distance"], "length").value_in_unit(_unit.angstrom)
             kwargs["mdconfig_dict"] = {
                 "periodic": True,

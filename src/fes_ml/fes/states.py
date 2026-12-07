@@ -36,9 +36,9 @@ class StatesMixin(FESBase):
             if not isinstance(alc, AlchemicalState):
                 raise TypeError("alchemical_state must be an AlchemicalState object.")
             alc.check_integrity()
-            if getattr(self, "_positions", None) is not None:
+            if self._positions is not None:
                 alc.context.setPositions(self._positions)
-            if getattr(self, "_pbc", None) is not None:
+            if self._pbc is not None:
                 alc.context.setPeriodicBoxVectors(*self._pbc)
 
     def _create_shared_states(
@@ -225,8 +225,8 @@ class StatesMixin(FESBase):
             The alchemical groups. Each holds its atoms and its modifications, with their λ
             values and options (see :class:`fes_ml.Group`).
         strategy_name : str, optional, default='openff'
-            The name of the strategy that builds the System: "openff" (SMILES or SDF input)
-            or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
+            The name of the strategy that builds the System: "openff" (SMILES or SDF input),
+            "openmm" (files read by OpenMM) or "sire" (Amber files read by Sire).
         **kwargs : Any
             Keyword arguments for the ``create_alchemical_state`` method of the strategy.
             ``shared_context=True`` makes all windows share one System and Context.
@@ -278,8 +278,8 @@ class StatesMixin(FESBase):
                 ...
             }
         strategy_name : str, optional, default='openff'
-            The name of the strategy that builds the System: "openff" (SMILES or SDF input)
-            or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
+            The name of the strategy that builds the System: "openff" (SMILES or SDF input),
+            "openmm" (files read by OpenMM) or "sire" (Amber files read by Sire).
         **kwargs : Any
             Keyword arguments for the ``create_alchemical_state`` method of the strategy.
             ``shared_context=True`` makes all windows share one System and Context.

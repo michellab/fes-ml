@@ -69,8 +69,8 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
         from .ml_potential import scales_itself
 
         lam = str(self.lambda_parameter)
-        group = self.alchemical_group or "default"
-        context = getattr(self, "alchemical_context", None)
+        group = self.alchemical_group
+        context = self.alchemical_context
         if combined_model(context, group) is None and scales_itself(context, group):
             # The torch force gives lambda * ML itself; the MM bonded terms between ML atoms are taken
             # off by copies scaled by -lambda. A CustomCVForce (an inner Context) is only needed for

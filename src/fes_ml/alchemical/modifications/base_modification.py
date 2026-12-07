@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -170,7 +170,7 @@ class BaseModification(ABC):
     phase: Phase = Phase.PARAMETERS
     requires_lambda: bool = False  # True if apply() needs a lambda value
     # Keyword arguments of apply() that the creation strategy provides when it can, for example
-    # "topology" or "mols". The names each strategy provides are its BaseSystem.inputs providers.
+    # "topology". The names each strategy provides are its BaseSystem.inputs providers.
     inputs: Tuple[str, ...] = ()
 
     LAMBDA_PARAMETER: Optional[str] = None  # base name of the global parameter holding lambda
@@ -275,121 +275,6 @@ class BaseModification(ABC):
         """
         pass
 
-    @classmethod
-    def _edit_dependencies(cls, attribute: str, name: str, add: bool, beginning: bool = False) -> None:
-        """
-        Add a name to, or remove it from, a dependency attribute of this class.
-
-        Parameters
-        ----------
-        attribute : str
-            The name of the attribute, such as ``"pre_dependencies"``.
-        name : str
-            The name of the dependency.
-        add : bool
-            Add the name if True, remove it if False.
-        beginning : bool, optional, default=False
-            When adding, put the name first instead of last.
-
-        Raises
-        ------
-        ValueError
-            If the name to remove is not in the attribute.
-        """
-        current = tuple(getattr(cls, attribute))
-        if add:
-            setattr(cls, attribute, (name, *current) if beginning else (*current, name))
-        elif name in current:
-            setattr(cls, attribute, tuple(dep for dep in current if dep != name))
-        else:
-            raise ValueError(f"{name} is not in the {attribute} of {cls.NAME}.")
-
-    @classmethod
-    def add_pre_dependency(cls, name: str, beginning: bool = False) -> None:
-        """
-        Add a pre-dependency to this modification class (``beginning`` puts it first).
-
-        Parameters
-        ----------
-        name : str
-            The name of the dependency.
-        beginning : bool, optional, default=False
-            Put the dependency first instead of last.
-        """
-        cls._edit_dependencies("pre_dependencies", name, add=True, beginning=beginning)
-
-    @classmethod
-    def remove_pre_dependency(cls, name: str) -> None:
-        """
-        Remove a pre-dependency from this modification class.
-
-        Parameters
-        ----------
-        name : str
-            The name of the dependency.
-
-        Raises
-        ------
-        ValueError
-            If ``name`` is not a pre-dependency.
-        """
-        cls._edit_dependencies("pre_dependencies", name, add=False)
-
-    @classmethod
-    def add_post_dependency(cls, name: str, beginning: bool = False) -> None:
-        """
-        Add a post-dependency to this modification class (``beginning`` puts it first).
-
-        Parameters
-        ----------
-        name : str
-            The name of the dependency.
-        beginning : bool, optional, default=False
-            Put the dependency first instead of last.
-        """
-        cls._edit_dependencies("post_dependencies", name, add=True, beginning=beginning)
-
-    @classmethod
-    def remove_post_dependency(cls, name: str) -> None:
-        """
-        Remove a post-dependency from this modification class.
-
-        Parameters
-        ----------
-        name : str
-            The name of the dependency.
-
-        Raises
-        ------
-        ValueError
-            If ``name`` is not a post-dependency.
-        """
-        cls._edit_dependencies("post_dependencies", name, add=False)
-
-    @staticmethod
-    def find_forces_by_group(system: _mm.System, group: str) -> List[_mm.Force]:
-        """
-        Find all forces in the system that belong to a given alchemical group.
-
-        Notes
-        -----
-        Alchemical groups are defined by suffixes in the force names, e.g. ``LJSoftCore:region1``.
-
-        Parameters
-        ----------
-        system : openmm.System
-            The OpenMM system to search.
-        group : str
-            The alchemical group to match, without the colon (e.g. ``'region1'``).
-
-        Returns
-        -------
-        List[openmm.Force]
-            List of forces whose names end with the specified alchemical group.
-        """
-        # OpenMM force names end with ":group"; copies of forces add to the start of the name
-        return [force for force in system.getForces() if force.getName().endswith(f":{group}")]
-
     @property
     def alchemical_group(self) -> str:
         """
@@ -398,9 +283,9 @@ class BaseModification(ABC):
         Returns
         -------
         str
-            The suffix part after ':' if present, empty string otherwise.
+            The group after ':', or ``"default"`` if the name has no group.
         """
-        return ModificationName.parse(self.modification_name)[1] or ""
+        return ModificationName.parse(self.modification_name)[1] or ModificationName.DEFAULT_GROUP
 
 
 class BaseModificationFactory(ABC):

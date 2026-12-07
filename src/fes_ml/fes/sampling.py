@@ -56,18 +56,9 @@ class SamplingMixin(CheckpointMixin):
         elif not is_number(temperature):
             raise ValueError("Temperature must be a float or a Quantity.")
 
-        if window is None and alchemical_state is None:
-            for alc in self.alchemical_states:
-                alc.activate()
-                alc.context.setVelocitiesToTemperature(temperature)
-        else:
-            if alchemical_state is None:
-                assert window is not None
-                alchemical_state = self.alchemical_states[window]
-
-            alchemical_state.activate()
-            alchemical_state.context.setVelocitiesToTemperature(temperature)
-
+        for state in self._windows(window, alchemical_state):
+            state.activate()
+            state.context.setVelocitiesToTemperature(temperature)
         return self.alchemical_states
 
     def _state(self, window: Optional[int], alchemical_state: Optional[AlchemicalState]) -> AlchemicalState:
@@ -102,43 +93,32 @@ class SamplingMixin(CheckpointMixin):
         alchemical_state.check_integrity()
         return alchemical_state
 
-    def _minimize_state(
-        self,
-        tolerance: _unit.Quantity = 10 * _unit.kilojoules_per_mole / _unit.nanometer,
-        max_iterations: int = 0,
-        alchemical_state: Optional[AlchemicalState] = None,
-        window: Optional[int] = None,
-        reporter: Any = None,
-    ) -> AlchemicalState:
+    def _windows(self, window: Optional[int], alchemical_state: Optional[AlchemicalState]) -> List[AlchemicalState]:
         """
-        Run a single minimization.
+        Return the states to work on: the one given, or every window if neither is given.
 
         Parameters
         ----------
-        tolerance : openmm.unit.Quantity
-            The energy tolerance to which the system should be minimized.
-        max_iterations : int, optional, default=0
-            The maximum number of iterations to run the minimization.
-        alchemical_state : AlchemicalState
-            Alchemical state to minimize.
-        window : int, optional, default=None
-            Window index, used if ``alchemical_state`` is None.
-        reporter : openmm.MinimizationReporter, optional, default=None
-            A reporter object to report the minimization progress.
-            See http://docs.openmm.org/latest/api-python/generated/openmm.openmm.MinimizationReporter.html
+        window : int or None
+            The index of the window, used when ``alchemical_state`` is None.
+        alchemical_state : AlchemicalState or None
+            The state, if given.
 
         Returns
         -------
-        alchemical_state : AlchemicalState
-            Alchemical state.
+        list of AlchemicalState
+            The checked states.
+
+        Raises
+        ------
+        RuntimeError
+            If every window is asked for and the states have not been created.
         """
-        alchemical_state = self._state(window, alchemical_state)
-
-        logger.info(f"Minimizing {alchemical_state} with tolerance {tolerance} and max_iterations {max_iterations}")
-        alchemical_state.activate()
-        _mm.LocalEnergyMinimizer.minimize(alchemical_state.context, tolerance, max_iterations, reporter)
-
-        return alchemical_state
+        if window is not None or alchemical_state is not None:
+            return [self._state(window, alchemical_state)]
+        if not self.alchemical_states:
+            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        return [self._state(None, state) for state in self.alchemical_states]
 
     def minimize(
         self,
@@ -170,54 +150,11 @@ class SamplingMixin(CheckpointMixin):
         alchemical_states : list of AlchemicalState
             List of alchemical states.
         """
-        if window is None and alchemical_state is None:
-            # All windows in one call
-            if not self.alchemical_states:
-                raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
-            for alc in self.alchemical_states:
-                self._minimize_state(tolerance, max_iterations, alc, reporter=reporter)
-        else:
-            self._minimize_state(tolerance, max_iterations, alchemical_state, window, reporter)
-
+        for state in self._windows(window, alchemical_state):
+            logger.info(f"Minimizing {state} with tolerance {tolerance} and max_iterations {max_iterations}")
+            state.activate()
+            _mm.LocalEnergyMinimizer.minimize(state.context, tolerance, max_iterations, reporter)
         return self.alchemical_states
-
-    def _equilibrate_state(
-        self,
-        nsteps: int,
-        alchemical_state: Optional[AlchemicalState] = None,
-        window: Optional[int] = None,
-        reporters: Reporters = None,
-    ) -> AlchemicalState:
-        """
-        Equilibrate a single alchemical state.
-
-        Parameters
-        ----------
-        nsteps : int
-            Number of steps to run the equilibration.
-        alchemical_state : AlchemicalState
-            Alchemical state to equilibrate.
-        window : int
-            Window index. alchemical_state takes precedence over window.
-        reporters : list of OpenMM reporters, or function, optional, default=None
-            Reporters for the simulation. A list goes to every window. A function gets the
-            window index and gives the reporters of that window, for example
-            ``lambda window: [DCDReporter(f"traj_{window}.dcd", 1000)]``. The reporters are
-            removed from the Simulation when the window finishes.
-
-        Returns
-        -------
-        alchemical_state : AlchemicalState
-            Alchemical state.
-        """
-        alchemical_state = self._state(window, alchemical_state)
-
-        logger.info(f"Equilibrating {alchemical_state}")
-        alchemical_state.activate()
-        with self._reporters_attached(alchemical_state, reporters):
-            alchemical_state.simulation.step(nsteps)
-
-        return alchemical_state
 
     def equilibrate(
         self,
@@ -248,15 +185,11 @@ class SamplingMixin(CheckpointMixin):
         list of AlchemicalState
             The equilibrated states.
         """
-        if window is None and alchemical_state is None:
-            # All windows in one call
-            if not self.alchemical_states:
-                raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
-            for alc in self.alchemical_states:
-                self._equilibrate_state(nsteps, alc, reporters=reporters)
-        else:
-            self._equilibrate_state(nsteps, alchemical_state, window, reporters=reporters)
-
+        for state in self._windows(window, alchemical_state):
+            logger.info(f"Equilibrating {state}")
+            state.activate()
+            with self._reporters_attached(state, reporters):
+                state.simulation.step(nsteps)
         return self.alchemical_states
 
     def run_single_state(
@@ -575,7 +508,7 @@ class SamplingMixin(CheckpointMixin):
         kT = thermal_energy(first)
         writer: Any = _NoWindowFile()
         works: Dict[str, List[float]] = {direction: [] for direction in directions}
-        if getattr(self, "write_window_files", True):
+        if self.write_window_files:
             temperature = (kT / (_unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB)).value_in_unit(_unit.kelvin)
             labels = [str(state) for state in self.alchemical_states]
             works_file = output.switching_file(self.output_prefix)

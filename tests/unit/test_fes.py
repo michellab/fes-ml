@@ -431,6 +431,5 @@ def test_a_pickled_fes_keeps_its_settings_but_not_its_states(tmp_path, states, m
         "create_alchemical_state",
         lambda strategy_name, **kwargs: made.append(strategy_name) or states[len(made) - 1],
     )
-    again = FES.__new__(FES)
-    again.__setstate__(pickle.loads(data).__getstate__(), recreate_alchemical_states=True)
-    assert made == ["openmm", "openmm"] and again.alchemical_states == states
+    copy._recreate_alchemical_states()
+    assert made == ["openmm", "openmm"] and copy.alchemical_states == states

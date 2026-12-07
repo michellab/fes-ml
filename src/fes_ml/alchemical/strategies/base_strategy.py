@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import openmm as _mm
 import openmm.app as _app
 
-from ...utils import energy_decomposition as energy_decomposition
+from ...utils import energy_decomposition
 from ..alchemical_state import AlchemicalState
 from ..alchemist import Alchemist
 from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
@@ -295,7 +295,7 @@ class AlchemicalStateCreationStrategy(ABC):
             factory = Alchemist._modification_factories[modification_name.base]
             cls = getattr(factory, "cls", None)  # modifications registered by class
             modification = cls if cls is not None else factory.create_modification(modification_name=str(name))
-            declared: Tuple[str, ...] = tuple(getattr(modification, "inputs", ()))
+            declared: Tuple[str, ...] = tuple(modification.inputs)
             group = modification_name.group
             atoms = groups.get(group, all_atoms)
             for input_name in declared:

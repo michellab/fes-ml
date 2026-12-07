@@ -68,7 +68,7 @@ class Checkpoint:
     @classmethod
     def load(cls, path: str) -> "Checkpoint":
         """
-        Read a checkpoint written by :meth:`save` or by an older fes-ml (a pickled ``FES.__dict__``).
+        Read a checkpoint written by :meth:`save`.
 
         Parameters
         ----------
@@ -79,12 +79,16 @@ class Checkpoint:
         -------
         Checkpoint
             The checkpoint read from the file.
+
+        Raises
+        ------
+        ValueError
+            If the file is not a checkpoint of this format.
         """
         with open(path, "rb") as handle:
             data = pickle.load(handle)
-        if isinstance(data, dict) and data.get("format") == FORMAT:
-            known = {f.name for f in fields(cls)}
-            return cls(**{key: value for key, value in data.items() if key in known})
+        if isinstance(data, dict) and data.pop("format", None) == FORMAT:
+            return cls(**data)
         raise ValueError(f"{path} is not a checkpoint of this fes-ml: start the run again without restart.")
 
 

@@ -296,7 +296,7 @@ def test_requesting_an_excluded_modification_raises(make_mod):
 
 
 def test_dependencies_inherit_group_atoms_and_apply_receives_them(make_mod):
-    """Per-group alchemical_atoms in modifications_kwargs used to collide with the global ones."""
+    """Per-group alchemical_atoms in modifications_kwargs do not collide with the global ones."""
     make_mod("Pre")
     make_mod("A", pre=["Pre"])
     kwargs = {"A:l1": {"alchemical_atoms": [1, 2]}, "A:l2": {"alchemical_atoms": [5]}}
@@ -359,21 +359,15 @@ def test_same_phase_is_ordered_by_name(make_mod):
         assert alchemist.application_order() == ["A:default", "B:default"]
 
 
-def test_dependency_lists_are_not_shared_between_classes(make_mod):
-    """Add_pre_dependency used to mutate a list shared with other classes."""
+def test_dependency_lists_are_tuples(make_mod):
     make_mod("Pre")
     a = make_mod("A", pre=["Pre"])
-    b = make_mod("B", pre=["Pre"])
-
-    a.add_pre_dependency("Extra")
-
-    assert a.pre_dependencies == ("Pre", "Extra")
-    assert b.pre_dependencies == ("Pre",)
+    assert a.pre_dependencies == ("Pre",)
     assert BaseModification.pre_dependencies == ()
 
 
 def test_builtin_modifications_follow_the_phases(registry):
-    """With the real modifications, the order no longer depends on the schedule's key order."""
+    """With the real modifications, the order does not depend on the key order of the schedule."""
     orders = set()
     for schedule in (
         {"LJSoftCore": 1.0, "ChargeScaling": 1.0, "MLInterpolation": 1.0},
@@ -473,7 +467,7 @@ def test_context_lists_every_modification_with_its_group(make_mod):
 # Lambda values and arguments
 # --------------------------------------------------------------------------- #
 def test_dependency_that_needs_a_lambda_raises_a_clear_error(make_mod):
-    """A modification that needs a lambda used to fail inside apply() with a TypeError."""
+    """A modification that needs a lambda but has none stops with a clear error, before apply()."""
     needs = make_mod("Needs")
     needs.requires_lambda = True
     make_mod("A", pre=["Needs"])
@@ -492,15 +486,6 @@ def test_builtin_modifications_that_need_a_lambda(registry):
 
     assert LJSoftCoreModification.requires_lambda and ChargeScalingModification.requires_lambda
     assert not IntraMolecularNonBondedForcesModification.requires_lambda
-
-
-def test_extra_positional_arguments_are_rejected(make_mod):
-    """Extra positional arguments filled apply()'s alchemical_atoms slot ("multiple values")."""
-    make_mod("A")
-    alchemist = Alchemist()
-    alchemist.create_alchemical_graph({"A": 0.5})
-    with pytest.raises(TypeError, match="keyword arguments"):
-        alchemist.apply_modifications(object(), [0], {}, "extra")
 
 
 def test_registering_a_class_factory_class_or_instance(registry):

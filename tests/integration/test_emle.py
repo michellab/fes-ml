@@ -87,15 +87,12 @@ def test_shared_context_matches_one_context_per_window(in_tmp_path):
     assert max(expected) - min(expected) > 5.0
 
 
-def test_emle_dependency_takes_the_lambda_of_ml_interpolation(in_tmp_path):
-    from fes_ml.alchemical.modifications.ml_interpolation import MLInterpolationModification
+def test_emle_dependency_takes_the_lambda_of_ml_interpolation(in_tmp_path, monkeypatch):
+    from fes_ml.alchemical.modifications.ml_interpolation import MLInterpolationModification as cls
 
-    MLInterpolationModification.add_post_dependency("EMLEPotential")
-    try:
-        options = {"MLPotential": {"name": "ani2x"}, "EMLEPotential": {**EMLE, "forceGroup": 1}}
-        state = _openff_state({"MLInterpolation": 0.3}, options)
-    finally:
-        MLInterpolationModification.remove_post_dependency("EMLEPotential")
+    monkeypatch.setattr(cls, "post_dependencies", (*cls.post_dependencies, "EMLEPotential"))
+    options = {"MLPotential": {"name": "ani2x"}, "EMLEPotential": {**EMLE, "forceGroup": 1}}
+    state = _openff_state({"MLInterpolation": 0.3}, options)
     assert "lambda_emle" not in state.context.getParameters()
     assert state.context.getParameter("lambda_interpolate") == pytest.approx(0.3)
     positions = _positions(state)
@@ -106,15 +103,12 @@ def test_emle_dependency_takes_the_lambda_of_ml_interpolation(in_tmp_path):
     assert abs(at_03) > 0.1
 
 
-def test_emle_without_lambda_and_without_interpolation_raises(in_tmp_path):
-    from fes_ml.alchemical.modifications.lj_softcore import LJSoftCoreModification
+def test_emle_without_lambda_and_without_interpolation_raises(in_tmp_path, monkeypatch):
+    from fes_ml.alchemical.modifications.lj_softcore import LJSoftCoreModification as cls
 
-    LJSoftCoreModification.add_post_dependency("EMLEPotential")
-    try:
-        with pytest.raises(ValueError, match="MLInterpolation:default"):
-            _openff_state({"LJSoftCore": 1.0}, {"EMLEPotential": EMLE})
-    finally:
-        LJSoftCoreModification.remove_post_dependency("EMLEPotential")
+    monkeypatch.setattr(cls, "post_dependencies", (*cls.post_dependencies, "EMLEPotential"))
+    with pytest.raises(ValueError, match="MLInterpolation:default"):
+        _openff_state({"LJSoftCore": 1.0}, {"EMLEPotential": EMLE})
 
 
 def test_charge_scaling_on_the_ml_atoms_raises(in_tmp_path):
