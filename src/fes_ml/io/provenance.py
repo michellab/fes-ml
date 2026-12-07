@@ -325,8 +325,11 @@ def differences(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
     """
     Return the differences between two records that can change energies.
 
-    These are the package versions, the fes-ml commit, and the platform and integrator of each
-    state. Hosts, dates and run lengths are not compared.
+    These are the package versions, the fes-ml commit, the platform and integrator of each state,
+    and the settings that define the Hamiltonian: the strategy, the alchemical atoms, the
+    modifications and their options, and the λ schedule. For two records of the same window, the
+    System is also compared: its size and the settings and energy expressions of its forces.
+    Hosts, dates and run lengths are not compared.
 
     Parameters
     ----------
@@ -352,7 +355,47 @@ def differences(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
         after = [_without_seed(state.get(key)) for state in new.get("states", [])][:1]
         if before and after and before != after:
             changed[key] = [before[0], after[0]]
+    old_settings, new_settings = old.get("settings", {}), new.get("settings", {})
+    for key in HAMILTONIAN_SETTINGS:
+        if key in old_settings and key in new_settings and old_settings[key] != new_settings[key]:
+            changed[key] = [old_settings[key], new_settings[key]]
+    if "window" in old_settings and old_settings.get("window") == new_settings.get("window"):
+        before = [_without_lambdas(state.get("system")) for state in old.get("states", [])][:1]
+        after = [_without_lambdas(state.get("system")) for state in new.get("states", [])][:1]
+        if before and after and before != after:
+            changed["system"] = [before[0], after[0]]
     return changed
+
+
+# The settings of a run that change its Hamiltonian
+HAMILTONIAN_SETTINGS = ("strategy_name", "alchemical_atoms", "modifications_kwargs", "lambda_schedule")
+
+
+def _without_lambdas(summary: Any) -> Any:
+    """
+    Return a System summary with the names of the global parameters of its forces, without their values.
+
+    The values are the λ values of the window, which a restart may set again.
+
+    Parameters
+    ----------
+    summary : Any
+        A :func:`system_summary`, or another value, which is returned as it is.
+
+    Returns
+    -------
+    Any
+        The summary.
+    """
+    if not isinstance(summary, dict):
+        return summary
+    forces = [
+        {**force, "global_parameters": sorted(force["global_parameters"])}
+        if isinstance(force, dict) and "global_parameters" in force
+        else force
+        for force in summary.get("forces", [])
+    ]
+    return {**summary, "forces": forces}
 
 
 def _without_seed(summary: Any) -> Any:

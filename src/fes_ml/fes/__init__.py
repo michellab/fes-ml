@@ -52,6 +52,8 @@ class FES(SamplingMixin):
         Replica exchange: the swaps accepted between windows k and k + 1, for each k.
     _exchange_rng : numpy.random.Generator
         Replica exchange: the random numbers of the swaps.
+    _openmm_state : str
+        The Simulation state of the running window at the last checkpoint, as OpenMM XML.
     _create_alchemical_states_kwargs : dict
         Keyword arguments to recreate the alchemical states upon deserialization.
     _lambda_schedule : dict
@@ -107,6 +109,7 @@ class FES(SamplingMixin):
         self._exchange_attempts = None
         self._exchange_accepted = None
         self._exchange_rng = None
+        self._openmm_state = None
 
         # Variables to recreate the alchemical states
         self._lambda_schedule = None

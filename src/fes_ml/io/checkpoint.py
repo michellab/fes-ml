@@ -56,6 +56,7 @@ class Checkpoint:
     exchange_attempts: Optional[List[int]] = None  # one count per pair of neighbour windows
     exchange_accepted: Optional[List[int]] = None
     exchange_rng: Optional[Dict[str, Any]] = None  # state of the NumPy bit generator of the swaps
+    openmm_state: Optional[str] = None  # the running window's Simulation state, as OpenMM XML
 
     def save(self, path: str) -> None:
         """

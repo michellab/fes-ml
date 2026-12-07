@@ -185,7 +185,7 @@ def test_switching_result_adds_the_standard_state_correction_to_the_leg(monkeypa
 
     # The module, not the function of the same name that fes_ml.analysis exports
     neq_module = sys.modules["fes_ml.analysis.neq"]
-    monkeypatch.setattr(neq_module, "restraint_correction", lambda provenance, temperature_K: 2.0 if provenance else 0.0)
+    monkeypatch.setattr(neq_module, "restraint_correction", lambda provenance, temperature_K, lambda_schedule=None: 2.0 if provenance else 0.0)
     works = [1.0, 1.2, 0.8, 1.1]
     plain = neq(works, None, 300.0)
     restrained = neq(works, None, 300.0, provenance=[{"boresch_restraints": [{}]}])

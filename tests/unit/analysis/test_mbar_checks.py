@@ -152,3 +152,15 @@ def test_mbar_gives_nan_uncertainties_when_pymbar_cannot_compute_them(monkeypatc
     np.testing.assert_allclose(result.delta_f[0], 0.5 * np.log(SPRINGS / SPRINGS[0]), atol=0.08)
     assert np.all(np.isnan(result.d_delta_f))
     assert "MBAR could not compute the uncertainty: singular matrix" in caplog.text
+
+
+def test_a_restart_with_other_modifications_in_one_window_file_is_refused(tmp_path):
+    paths = _write(tmp_path, _u_kn(n_samples=50))
+    record = {"settings": {"window": 1, "modifications_kwargs": {"Spring:default": {"k": 1}}}}
+    restart = {"settings": {"window": 1, "modifications_kwargs": {"Spring:default": {"k": 2}}}}
+    with output.WindowWriter(paths[1], 1, T, [f"k={s}" for s in SPRINGS], {"Spring": SPRINGS.tolist()}, keep_samples=50) as writer:
+        writer.add_provenance(record)
+        writer.add_provenance(restart)
+    with pytest.raises(ValueError, match="A restart of .* ran with a different setup"):
+        analysis.load_windows(paths)
+    assert len(analysis.load_windows(paths, strict=False).u_kn) == len(paths)

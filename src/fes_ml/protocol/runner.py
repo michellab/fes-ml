@@ -194,13 +194,19 @@ def _window_complete(protocol: Protocol, window: int) -> bool:
     -------
     bool
         True if the window file exists and has at least ``sampling.production.iterations`` samples.
+        False if another job holds the file open for writing.
     """
     from ..io.output import read_window, window_file
 
     path = window_file(protocol.window_prefix(window), window)
     if not os.path.exists(path):
         return False
-    return bool(read_window(path).u_kn.shape[1] >= protocol.data["sampling"]["production"]["iterations"])
+    try:
+        samples = read_window(path).u_kn.shape[1]
+    except OSError as error:  # another job is writing it, and HDF5 locks the file
+        logger.debug(f"Cannot read {path} yet: {error}")
+        return False
+    return bool(samples >= protocol.data["sampling"]["production"]["iterations"])
 
 
 def _run_switching(protocol: Protocol, analyse: bool) -> Optional[Any]:
@@ -352,7 +358,7 @@ def analyse_protocol(protocol: Protocol) -> Any:
     settings = protocol.data["analysis"]
     if protocol.data["sampling"]["production"]["method"] == "switching":
         data = read_switching(switching_file(protocol.prefix))
-        result: Any = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K, data.provenance)
+        result: Any = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K, data.provenance, data.lambda_schedule)
     else:
         result = analysis.analyse_windows(protocol.window_files(), discard=settings["discard"], decorrelate=settings["decorrelate"])
     _write_result(protocol, result)

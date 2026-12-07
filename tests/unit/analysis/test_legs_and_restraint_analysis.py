@@ -80,3 +80,22 @@ def test_the_provenance_of_a_state_records_its_restraint(reference_platform):
     (recorded,) = record["boresch_restraints"]
     assert recorded["ligand_anchors"] == restraint["ligand_anchors"]
     assert recorded["r"] == pytest.approx(restraint["r"])
+
+
+def test_the_correction_uses_the_restraint_strength_in_the_last_state():
+    system, restraint = _restrained_system()
+    temperature = 298.15
+    record = {"boresch_restraints": BoreschRestraintModification.read_restraints(system)}
+    name = restraint["name"]
+
+    def correction(schedule):
+        windows = analysis.Windows(
+            u_kn=[np.zeros((2, 3))] * 2, temperature_K=temperature, provenance=[record, record], lambda_schedule=schedule
+        )
+        return analysis.standard_state_correction(windows)
+
+    full = correction({name: [0.0, 1.0]})
+    assert full == correction(None)
+    assert correction({name: [0.0, 0.0]}) == 0.0
+    # Force constants times 0.25 for six coordinates: sqrt(prod k) changes by 0.25**3
+    assert correction({name: [0.0, 0.25]}) == pytest.approx(full - 3 * math.log(0.25), rel=1e-9)

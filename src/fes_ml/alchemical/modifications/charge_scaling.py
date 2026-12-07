@@ -5,7 +5,7 @@ from typing import Any, List, Optional
 
 import openmm as _mm
 
-from .base_modification import BaseModification, Phase
+from .base_modification import BaseModification, Phase, boundary_exceptions
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
@@ -88,6 +88,13 @@ class ChargeScalingModification(BaseModification):
             return system
         else:
             force = nonbondedforces[0]
+            others = []
+            if self.alchemical_context is not None:
+                others = [
+                    a for g, m in self.alchemical_context.of_kind(self.NAME).items() if g != self.alchemical_group for a in m.alchemical_atoms
+                ]
+            # Pairs with one atom in the group, such as 1-4 pairs when the group is part of a molecule
+            crossing = boundary_exceptions(force, alchemical_atoms, others, "chargeProd", self.modification_name)
             if use_global_parameter:
                 # charge = lambda * original charge, with lambda a global parameter: the charge
                 # moves into a parameter offset, so that changing the parameter scales it
@@ -98,7 +105,12 @@ class ChargeScalingModification(BaseModification):
                     charge, sigma, epsilon = force.getParticleParameters(index)
                     force.setParticleParameters(index, 0.0, sigma, epsilon)
                     force.addParticleParameterOffset(parameter, index, charge, 0.0, 0.0)
+                for index, p1, p2, charge_prod, sigma, epsilon in crossing:
+                    force.setExceptionParameters(index, p1, p2, 0.0, sigma, epsilon)
+                    force.addExceptionParameterOffset(parameter, index, charge_prod, 0.0, 0.0)
             else:
+                for index, p1, p2, charge_prod, sigma, epsilon in crossing:
+                    force.setExceptionParameters(index, p1, p2, charge_prod * lambda_value, sigma, epsilon)
                 for index in sorted(set(alchemical_atoms)):
                     charge, sigma, epsilon = force.getParticleParameters(index)
                     force.setParticleParameters(index, charge * lambda_value, sigma, epsilon)

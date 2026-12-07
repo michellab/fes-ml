@@ -80,16 +80,16 @@ class IntraMolecularNonBondedForcesModification(BaseModification):
     NAME = "IntraMolecularNonBondedForces"
     phase = Phase.PREPARE
 
-    def apply(
-        self,
-        system: _mm.System,
-        alchemical_atoms: List[int],
-        reaction_field: bool = False,
-        *args: Any,
-        **kwargs: Any,
-    ) -> _mm.System:
+    def apply(self, system: _mm.System, alchemical_atoms: List[int], *args: Any, **kwargs: Any) -> _mm.System:
         """
-        Add the intramolecular nonbonded forces as a CustomBondForce to the System.
+        Add the nonbonded interactions between the alchemical atoms as a CustomBondForce.
+
+        The copy has the energy that the NonbondedForce gives these pairs. Exceptions (such as 1-4
+        pairs) have plain Coulomb and Lennard-Jones terms, with no cutoff. Other pairs have the
+        Lennard-Jones term only within the cutoff (with the switching function, if the force uses
+        one), and, with a cutoff but no Ewald sum, the reaction-field Coulomb term within the
+        cutoff. With PME or Ewald, their Coulomb term is the plain one, as the Ewald sum gives for
+        a pair closer than half the box.
 
         Parameters
         ----------
@@ -97,8 +97,6 @@ class IntraMolecularNonBondedForcesModification(BaseModification):
             The System to modify.
         alchemical_atoms : list of int
             The indices of the alchemical atoms.
-        reaction_field : bool, optional, default=False
-            If True, the energy expression will include a reaction field term.
         *args : Any
             Not used.
         **kwargs : Any
@@ -110,55 +108,71 @@ class IntraMolecularNonBondedForcesModification(BaseModification):
             The modified System.
         """
         nb_force = nonbonded_force(system, "IntraMolecularNonBondedForces")
+        internal_nonbonded = _mm.CustomBondForce(self._energy_expression(nb_force))
+        for name in ("chargeProd", "sigma", "epsilon", "exception"):
+            internal_nonbonded.addPerBondParameter(name)
 
-        if reaction_field:
-            # See https://github.com/openmm/openmm/issues/3281
-            # and http://docs.openmm.org/latest/userguide/theory/02_standard_forces.html?highlight=cutoffperiodic
-            cutoff = nb_force.getCutoffDistance()
-            eps_solvent = nb_force.getReactionFieldDielectric()
-            krf = (1 / (cutoff**3)) * (eps_solvent - 1) / (2 * eps_solvent + 1)
-            crf = (1 / cutoff) * (3 * eps_solvent) / (2 * eps_solvent + 1)
-            energy_expression = "138.9354558466661*chargeProd*(1/r + krf*r*r - crf) + 4*epsilon*((sigma/r)^12-(sigma/r)^6);"
-            energy_expression += f"krf = {krf.value_in_unit(_unit.nanometer**-3)};"
-            energy_expression += f"crf = {crf.value_in_unit(_unit.nanometer**-1)}"
-        else:
-            energy_expression = "138.9354558466661*chargeProd/r + 4*epsilon*((sigma/r)^12-(sigma/r)^6)"
-
-        internal_nonbonded = _mm.CustomBondForce(energy_expression)
-        internal_nonbonded.addPerBondParameter("chargeProd")
-        internal_nonbonded.addPerBondParameter("sigma")
-        internal_nonbonded.addPerBondParameter("epsilon")
-        num_particles = system.getNumParticles()
-        atom_charge = [0] * num_particles
-        atom_sigma = [0] * num_particles
-        atom_epsilon = [0] * num_particles
-        for i in range(num_particles):
-            charge, sigma, epsilon = nb_force.getParticleParameters(i)
-            atom_charge[i] = charge
-            atom_sigma[i] = sigma
-            atom_epsilon[i] = epsilon
+        parameters = [nb_force.getParticleParameters(i) for i in range(system.getNumParticles())]
         exceptions = {}
         for i in range(nb_force.getNumExceptions()):
             p1, p2, charge_prod, sigma, epsilon = nb_force.getExceptionParameters(i)
-            exceptions[(p1, p2)] = (charge_prod, sigma, epsilon)
-        for p1 in alchemical_atoms:
-            for p2 in alchemical_atoms:
-                if p1 == p2:
-                    break
-                if (p1, p2) in exceptions:
-                    charge_prod, sigma, epsilon = exceptions[(p1, p2)]
-                elif (p2, p1) in exceptions:
-                    charge_prod, sigma, epsilon = exceptions[(p2, p1)]
+            exceptions[(min(p1, p2), max(p1, p2))] = (charge_prod, sigma, epsilon)
+        atoms = list(alchemical_atoms)
+        for a, p1 in enumerate(atoms):
+            for p2 in atoms[:a]:
+                pair = (min(p1, p2), max(p1, p2))
+                if pair in exceptions:
+                    charge_prod, sigma, epsilon = exceptions[pair]
+                    exception = 1.0
                 else:
-                    charge_prod = atom_charge[p1] * atom_charge[p2]
-                    sigma = 0.5 * (atom_sigma[p1] + atom_sigma[p2])
-                    epsilon = _unit.sqrt(atom_epsilon[p1] * atom_epsilon[p2])
+                    (q1, s1, e1), (q2, s2, e2) = parameters[p1], parameters[p2]
+                    charge_prod, sigma, epsilon = q1 * q2, 0.5 * (s1 + s2), _unit.sqrt(e1 * e2)
+                    exception = 0.0
                 if charge_prod._value != 0 or epsilon._value != 0:
-                    internal_nonbonded.addBond(p1, p2, [charge_prod, sigma, epsilon])
+                    internal_nonbonded.addBond(p1, p2, [charge_prod, sigma, epsilon, exception])
 
         system.addForce(internal_nonbonded)
 
         return system
+
+    @staticmethod
+    def _energy_expression(nb_force: _mm.NonbondedForce) -> str:
+        """
+        Return the energy of a pair as the NonbondedForce computes it.
+
+        Parameters
+        ----------
+        nb_force : openmm.NonbondedForce
+            The force whose rules are copied.
+
+        Returns
+        -------
+        str
+            The energy, with the per-bond parameters ``chargeProd``, ``sigma``, ``epsilon`` and
+            ``exception`` (1 for an exception, 0 for another pair).
+        """
+        coulomb = "138.9354558466661*chargeProd/r"
+        lennard_jones = "4*epsilon*((sigma/r)^12-(sigma/r)^6)"
+        method = nb_force.getNonbondedMethod()
+        if method == _mm.NonbondedForce.NoCutoff:
+            return f"{coulomb} + {lennard_jones}"
+
+        cutoff = nb_force.getCutoffDistance().value_in_unit(_unit.nanometer)
+        within = f"step({cutoff!r} - r)"
+        switch = "1"
+        if nb_force.getUseSwitchingFunction():
+            start = nb_force.getSwitchingDistance().value_in_unit(_unit.nanometer)
+            switch = f"select(step(r - {start!r}), 1 - 6*x^5 + 15*x^4 - 10*x^3, 1); x = (r - {start!r})/{cutoff - start!r}"
+        definitions = [f"lj = {lennard_jones}", f"switch = {switch}"]
+        if method in (_mm.NonbondedForce.CutoffNonPeriodic, _mm.NonbondedForce.CutoffPeriodic):
+            # Reaction field, as in the OpenMM user guide: exceptions do not get it
+            dielectric = nb_force.getReactionFieldDielectric()
+            krf = (dielectric - 1) / ((2 * dielectric + 1) * cutoff**3)
+            crf = 3 * dielectric / ((2 * dielectric + 1) * cutoff)
+            normal = f"{within}*(138.9354558466661*chargeProd*(1/r + {krf!r}*r^2 - {crf!r}) + switch*lj)"
+        else:
+            normal = f"138.9354558466661*chargeProd/r + {within}*switch*lj"
+        return f"select(exception, {coulomb} + lj, {normal}); " + "; ".join(reversed(definitions))
 
 
 class IntraMolecularBondedRemovalModification(BaseModification):

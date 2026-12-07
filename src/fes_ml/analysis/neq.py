@@ -264,6 +264,7 @@ def neq(
     reverse_work: Optional[npt.ArrayLike],
     temperature_K: float,
     provenance: Optional[List[Dict[str, Any]]] = None,
+    lambda_schedule: Optional[Dict[str, Any]] = None,
 ) -> NEQResult:
     """
     Return the free energy from the works of non-equilibrium switches.
@@ -281,6 +282,8 @@ def neq(
     provenance : list of dict, optional
         The provenance records of the switching file. Its Boresch restraints give the
         standard-state correction.
+    lambda_schedule : dict, optional
+        The λ schedule of the switches, for the λ of each restraint in the last state.
 
     Returns
     -------
@@ -305,5 +308,5 @@ def neq(
         estimates["jarzynski_reverse"] = (-value, error)
     for name, (value, error) in estimates.items():
         logger.info(f"{name}: {value:.3f} +- {error:.3f} kT")
-    correction = restraint_correction(provenance or [], float(temperature_K))
+    correction = restraint_correction(provenance or [], float(temperature_K), lambda_schedule)
     return NEQResult(estimates, forward, reverse, float(temperature_K), standard_state_correction=correction)

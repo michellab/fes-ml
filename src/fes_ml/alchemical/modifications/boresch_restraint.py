@@ -10,7 +10,7 @@ import openmm as _mm
 import openmm.app as _app
 import openmm.unit as _unit
 
-from .base_modification import BaseModification, Phase
+from .base_modification import BaseModification, ModificationName, Phase
 
 logger = logging.getLogger(__name__)
 
@@ -134,10 +134,13 @@ class BoreschRestraintModification(BaseModification):
         if positions is None:
             raise ValueError("BoreschRestraint needs the positions of a reference structure.")
         xyz = np.asarray(positions.value_in_unit(_unit.nanometer) if _unit.is_quantity(positions) else positions, dtype=float)
+        box = None
+        if system.usesPeriodicBoundaryConditions():
+            box = np.array([v.value_in_unit(_unit.nanometer) for v in system.getDefaultPeriodicBoxVectors()], dtype=float)
         if receptor_anchors is None or ligand_anchors is None:
             if topology is None:
                 raise ValueError("BoreschRestraint needs the topology to choose its anchors.")
-            receptor_anchors, ligand_anchors = self.select_anchors(topology, xyz, alchemical_atoms, receptor_atoms)
+            receptor_anchors, ligand_anchors = self.select_anchors(topology, xyz, alchemical_atoms, receptor_atoms, box)
         if len(receptor_anchors) != 3 or len(ligand_anchors) != 3:
             raise ValueError("BoreschRestraint needs three receptor anchors and three ligand anchors.")
         if not set(ligand_anchors) <= set(alchemical_atoms):
@@ -145,8 +148,8 @@ class BoreschRestraintModification(BaseModification):
         p1, p2, p3 = (int(i) for i in receptor_anchors)
         particles = [p3, p2, p1, *(int(i) for i in ligand_anchors)]
 
-        # Reference values, measured by OpenMM with the same definitions as the restraint
-        reference = self._measure(xyz[particles])
+        # Reference values, measured by OpenMM with the same definitions and periodic boundaries as the restraint
+        reference = self._measure(xyz[particles], box)
         constants = {"r": k_distance, "theta_a": k_angle, "theta_b": k_angle, "phi_a": k_dihedral, "phi_b": k_dihedral, "phi_c": k_dihedral}
 
         parameter = str(self.lambda_parameter)
@@ -170,7 +173,12 @@ class BoreschRestraintModification(BaseModification):
         force.setName(self.modification_name)
         system.addForce(force)
 
-        self.restraint = {"receptor_anchors": [p1, p2, p3], "ligand_anchors": particles[3:], **reference}
+        self.restraint = {
+            "name": str(ModificationName(self.modification_name)),
+            "receptor_anchors": [p1, p2, p3],
+            "ligand_anchors": particles[3:],
+            **reference,
+        }
         self.restraint.update({f"k_{name}": float(value) for name, value in constants.items()})
         logger.debug(f"Boresch restraint: {self.restraint}")
         return system
@@ -196,7 +204,11 @@ class BoreschRestraintModification(BaseModification):
                 continue
             particles, values = force.getBondParameters(0)
             p3, p2, p1, *ligand = (int(i) for i in particles)
-            restraint: Dict[str, Any] = {"receptor_anchors": [p1, p2, p3], "ligand_anchors": ligand}
+            restraint: Dict[str, Any] = {
+                "name": str(ModificationName(force.getName())),
+                "receptor_anchors": [p1, p2, p3],
+                "ligand_anchors": ligand,
+            }
             for i, name in enumerate(cls._COORDINATES):
                 restraint[name] = float(values[2 * i])
             restraint.update({f"k_{name}": float(values[2 * i + 1]) for i, name in enumerate(cls._COORDINATES)})
@@ -235,7 +247,12 @@ class BoreschRestraintModification(BaseModification):
 
     @classmethod
     def select_anchors(
-        cls, topology: _app.Topology, xyz: np.ndarray, ligand_atoms: Sequence[int], receptor_atoms: Optional[Sequence[int]] = None
+        cls,
+        topology: _app.Topology,
+        xyz: np.ndarray,
+        ligand_atoms: Sequence[int],
+        receptor_atoms: Optional[Sequence[int]] = None,
+        box: Optional[np.ndarray] = None,
     ) -> Tuple[List[int], List[int]]:
         """
         Choose the anchor atoms of a Boresch restraint from one structure.
@@ -258,6 +275,9 @@ class BoreschRestraintModification(BaseModification):
         receptor_atoms : sequence of int, optional
             The atoms the receptor anchors may be chosen from. By default, all atoms that are not
             in the ligand, water or ions.
+        box : numpy.ndarray, optional
+            The box vectors in nm, one per row, for a periodic System. The ligand is then moved,
+            as a whole, to its periodic image nearest the centre of the receptor.
 
         Returns
         -------
@@ -270,6 +290,12 @@ class BoreschRestraintModification(BaseModification):
         ligand = set(int(i) for i in ligand_atoms)
         if receptor_atoms is None:
             receptor_atoms = [atom.index for atom in atoms if atom.index not in ligand and atom.residue.name not in cls._SOLVENT_AND_IONS]
+
+        if box is not None and len(receptor_atoms):
+            xyz = np.array(xyz, dtype=float)
+            ligand_list = sorted(ligand)
+            shift = xyz[ligand_list].mean(axis=0) - xyz[list(receptor_atoms)].mean(axis=0)
+            xyz[ligand_list] -= np.round(shift @ np.linalg.inv(box)) @ box
 
         heavy_set = {atom.index for atom in atoms if atom.element is not None and atom.element.symbol != "H"}
         angle, usable = cls._angle, cls._usable_angle
@@ -362,7 +388,7 @@ class BoreschRestraintModification(BaseModification):
         return math.radians(30) <= value <= math.radians(150)
 
     @classmethod
-    def _measure(cls, xyz: np.ndarray) -> Dict[str, float]:
+    def _measure(cls, xyz: np.ndarray, box: Optional[np.ndarray] = None) -> Dict[str, float]:
         """
         Measure the six coordinates of the restraint with OpenMM.
 
@@ -370,6 +396,9 @@ class BoreschRestraintModification(BaseModification):
         ----------
         xyz : numpy.ndarray
             Positions of P3, P2, P1, L1, L2, L3, in nm.
+        box : numpy.ndarray, optional
+            The box vectors in nm, one per row. With a box, distances use the nearest periodic
+            image, as in the restraint of a periodic System.
 
         Returns
         -------
@@ -383,7 +412,10 @@ class BoreschRestraintModification(BaseModification):
             force = _mm.CustomCompoundBondForce(6, coordinate)
             force.addBond(list(range(6)), [])
             force.setForceGroup(group)
+            force.setUsesPeriodicBoundaryConditions(box is not None)
             system.addForce(force)
+        if box is not None:
+            system.setDefaultPeriodicBoxVectors(*(_mm.Vec3(*row) * _unit.nanometer for row in box))
         context = _mm.Context(system, _mm.VerletIntegrator(1.0), _mm.Platform.getPlatformByName("Reference"))
         context.setPositions(xyz * _unit.nanometer)
         return {

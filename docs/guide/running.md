@@ -237,8 +237,8 @@ in long runs. It does not help ANI-2x.
 
 ## Checkpoints and restarts
 
-Every `checkpoint_frequency` iterations, `FES` writes `<output_prefix>_checkpoint.h5` and the OpenMM
-state of the running window. With `restart=True` (the default), a new `FES` with the same
+Every `checkpoint_frequency` iterations, `FES` writes `<output_prefix>_checkpoint.h5`, with the
+OpenMM state of the running window in the same file. With `restart=True` (the default), a new `FES` with the same
 `output_prefix` reads the checkpoint and continues the run from where it stopped:
 
 ```python

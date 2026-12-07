@@ -240,10 +240,15 @@ def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, st
         raise ValueError(f"temperature_K is {temperature_K} K, but the windows are at {first.temperature_K} K.")
 
     records = [d.provenance[0] if d.provenance else {} for d in data]
-    for d, record in zip(data[1:], records[1:]):
-        changed = _provenance.differences(records[0], record) if record and records[0] else {}
+    # Every record against the first: other windows, and the restarts of each window
+    pairs = [(d, record) for d in data[1:] for record in d.provenance[:1]]
+    pairs += [(d, record) for d in data for record in d.provenance[1:]]
+    for d, record in pairs:
+        reference = d.provenance[0] if record is not d.provenance[0] else records[0]
+        changed = _provenance.differences(reference, record) if record and reference else {}
         if changed:
-            message = f"{d.path} and {first.path} ran with a different setup: {changed}"
+            where = f"{d.path} and {first.path}" if reference is records[0] else f"A restart of {d.path}"
+            message = f"{where} ran with a different setup: {changed}"
             if strict:
                 raise ValueError(message + ". Pass strict=False (--allow-mixed) to use them together.")
             warnings.warn(message, stacklevel=2)
@@ -392,12 +397,16 @@ def standard_state_correction(windows: Windows) -> float:
     float
         The correction in kT, summed over the restraints. 0 if the run has no restraint.
     """
-    return restraint_correction(windows.provenance, windows.temperature_K)
+    return restraint_correction(windows.provenance, windows.temperature_K, windows.lambda_schedule)
 
 
-def restraint_correction(provenance: List[Dict[str, Any]], temperature_K: float) -> float:
+def restraint_correction(provenance: List[Dict[str, Any]], temperature_K: float, lambda_schedule: Optional[Dict[str, Any]] = None) -> float:
     """
     Return the standard-state correction of the Boresch restraints in provenance records, in kT.
+
+    The correction releases the restraint as it is in the last state, where the ligand is
+    decoupled: its force constants are multiplied by its λ there. A restraint with λ = 0 in the
+    last state needs no correction.
 
     Parameters
     ----------
@@ -405,17 +414,31 @@ def restraint_correction(provenance: List[Dict[str, Any]], temperature_K: float)
         The provenance records of a run. The restraints are those of the first record.
     temperature_K : float
         The temperature of the run.
+    lambda_schedule : dict, optional
+        The λ schedule of the run. Without it, each restraint is taken as fully on (λ = 1) in the
+        last state.
 
     Returns
     -------
     float
         The correction in kT, summed over the restraints. 0 if the run has no restraint.
     """
+    from ..alchemical.modifications.base_modification import ModificationName
     from ..alchemical.modifications.boresch_restraint import BoreschRestraintModification
 
     restraints = provenance[0].get("boresch_restraints", []) if provenance else []
-    correction = sum(BoreschRestraintModification.standard_state_correction(r, temperature_K) for r in restraints)
-    return float(correction) / (GAS_CONSTANT_KJ * temperature_K)
+    last = {str(ModificationName(name)): values[-1] for name, values in (lambda_schedule or {}).items() if values}
+    correction = 0.0
+    for restraint in restraints:
+        scale = 1.0
+        if "name" in restraint and restraint["name"] in last:
+            scale = float(last[restraint["name"]] or 0.0)
+        if scale <= 0.0:
+            logger.warning(f"{restraint['name']} is off in the last state: no standard-state correction for it.")
+            continue
+        scaled = {**restraint, **{key: value * scale for key, value in restraint.items() if key.startswith("k_")}}
+        correction += BoreschRestraintModification.standard_state_correction(scaled, temperature_K)
+    return correction / (GAS_CONSTANT_KJ * temperature_K)
 
 
 def analyse_windows(paths: Sequence[str], discard: int = 0, stride: int = 1, decorrelate: bool = True, strict: bool = True) -> MBARResult:

@@ -191,3 +191,18 @@ def test_checkpoint_stores_quantities_openmm_objects_and_marks_other_objects(tmp
     assert loaded.create_kwargs["integrator"].getStepSize() == 0.001 * unit.picoseconds
     assert isinstance(loaded.create_kwargs["forcefield"], Unsupported)
     assert unsupported_values(loaded.create_kwargs) == ["create_kwargs.forcefield (object)"]
+
+
+def test_differences_name_the_settings_and_system_that_change_the_hamiltonian():
+    def record(window, attraction, lam):
+        force = {"type": "CustomNonbondedForce", "energy": "a" if attraction else "b", "global_parameters": {"lambda_sterics": lam}}
+        options = {"LJSoftCore:ligand": {"include_attraction": attraction}}
+        settings = {"window": window, "run": {"niterations": 10}, "modifications_kwargs": options}
+        return {"settings": settings, "states": [{"system": {"particles": 3, "forces": [force]}}]}
+
+    # Another window: other λ values, same setup
+    assert provenance.differences(record(0, True, 1.0), record(1, True, 0.5)) == {}
+    changed = provenance.differences(record(0, True, 1.0), record(0, False, 1.0))
+    assert set(changed) == {"modifications_kwargs", "system"}
+    # The System is compared only within one window
+    assert set(provenance.differences(record(0, True, 1.0), record(1, False, 0.5))) == {"modifications_kwargs"}

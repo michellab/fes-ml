@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import openmm as _mm
 
@@ -343,6 +343,54 @@ def nonbonded_force(system: _mm.System, modification: str) -> _mm.NonbondedForce
     if len(forces) != 1:
         raise ValueError(f"{modification} needs one NonbondedForce in the System, not {len(forces)}.")
     return forces[0]
+
+
+def boundary_exceptions(
+    force: _mm.NonbondedForce, atoms: Sequence[int], other_groups: Sequence[int], parameter: str, modification: str
+) -> List[Tuple[int, int, int, Any, Any, Any]]:
+    """
+    Return the exceptions of the NonbondedForce between the atoms of a group and the rest of the System.
+
+    Such pairs (such as 1-4 pairs when a group is part of a molecule) take their parameters from
+    the exception, not from the atoms, so a modification of the atoms does not change them.
+
+    Parameters
+    ----------
+    force : openmm.NonbondedForce
+        The force.
+    atoms : sequence of int
+        The atoms of the group.
+    other_groups : sequence of int
+        The atoms of other groups of the same modification.
+    parameter : str
+        ``"chargeProd"`` or ``"epsilon"``: the exceptions where it is 0 are left out.
+    modification : str
+        The name of the modification, for the error message.
+
+    Returns
+    -------
+    list of tuple
+        For each exception: its index, the two atoms, and its charge product, sigma and epsilon.
+
+    Raises
+    ------
+    ValueError
+        If an exception joins this group to another group of the same modification.
+    """
+    own, others = set(atoms), set(other_groups)
+    column = {"chargeProd": 2, "epsilon": 4}[parameter]
+    found = []
+    for index in range(force.getNumExceptions()):
+        p1, p2, charge_prod, sigma, epsilon = force.getExceptionParameters(index)
+        if (p1 in own) == (p2 in own) or (charge_prod, sigma, epsilon)[column - 2]._value == 0:
+            continue
+        if p1 in others or p2 in others:
+            raise ValueError(
+                f"{modification}: atoms {p1} and {p2} are in two alchemical groups and have a nonbonded exception "
+                "(they are 3 bonds apart or closer). Put them in the same group."
+            )
+        found.append((index, p1, p2, charge_prod, sigma, epsilon))
+    return found
 
 
 def copy_nonbonded_exclusions(system: _mm.System, force: _mm.CustomNonbondedForce) -> None:

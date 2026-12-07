@@ -202,3 +202,25 @@ def test_select_anchors_picks_heavy_atoms_in_good_geometry():
     for name in ("theta_a", "theta_b"):
         assert math.radians(30) <= restraint[name] <= math.radians(150)
     assert _openmm_energy(system, xyz) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_ligand_across_the_box_edge_gets_the_periodic_reference():
+    """The reference values use the nearest image, as the restraint does: the structure is at the minimum."""
+    box = 3.0
+    system = mm.System()
+    system.setDefaultPeriodicBoxVectors(mm.Vec3(box, 0, 0), mm.Vec3(0, box, 0), mm.Vec3(0, 0, box))
+    periodic = mm.NonbondedForce()
+    periodic.setNonbondedMethod(mm.NonbondedForce.CutoffPeriodic)
+    for _ in range(6):
+        system.addParticle(12.0)
+        periodic.addParticle(0.0, 0.3, 0.0)
+    system.addForce(periodic)
+    # Receptor near x = 0, ligand near x = 3: 0.4 nm apart through the box edge
+    xyz = np.array([[0.1, 0.0, 0.0], [0.25, 0.0, 0.0], [0.3, 0.14, 0.0], [2.9, 0.3, 0.1], [2.78, 0.35, 0.2], [2.7, 0.5, 0.15]])
+    modification = BoreschRestraintModification()
+    modification.apply(system, [3, 4, 5], 1.0, positions=xyz, receptor_anchors=[2, 1, 0], ligand_anchors=[3, 4, 5])
+    assert modification.restraint["r"] < 1.0
+
+    context = mm.Context(system, mm.VerletIntegrator(1.0), mm.Platform.getPlatformByName("Reference"))
+    context.setPositions(xyz * unit.nanometer)
+    assert context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole) == pytest.approx(0.0, abs=1e-6)

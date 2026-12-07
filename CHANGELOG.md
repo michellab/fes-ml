@@ -6,6 +6,29 @@ All notable changes to fes-ml are listed here.
 
 ### Fixed
 
+- With a reaction-field cutoff, the copy of the nonbonded terms inside an alchemical group used
+  plain Coulomb, so the coupled state was not the original System. The copy now follows the
+  NonbondedForce for every method: reaction field and cutoff for normal pairs, plain terms for
+  exceptions, and the switching function.
+- `ChargeScaling` and `LJSoftCore` now also turn off the exceptions (such as 1-4 pairs) between
+  the group and the rest of its molecule. A group that is part of a molecule kept them before.
+  An exception between two groups is refused.
+- The Boresch reference values and anchors use the nearest periodic image, as the restraint does.
+  A ligand across the box edge started far from the minimum of its restraint.
+- The standard-state correction uses the restraint's λ in the last state.
+- Non-equilibrium work includes the PME reciprocal-space energy when it is in its own force group
+  (as with multiple time steps).
+- `run_production_batch` keeps the configuration of each window: the evaluation of a sample in
+  every state no longer moves the other windows to it.
+- Windows at different temperatures are refused.
+- The OpenMM state of the running window is in the checkpoint file. A job killed between two
+  files could leave them out of step.
+- Running a finished `run_production_batch` again returns its samples, not an `IndexError`.
+- A window file that another job is writing counts as not complete, instead of failing the job.
+- A restart that changes the modifications, their options, the λ schedule, the alchemical atoms
+  or the System of a window stops with an error. The analysis also compares these between
+  windows and between the restarts of a window.
+- `output.trajectory_every` with the switching method is refused: switching writes no trajectory.
 - With PyTorch 2.14, ANI-2x through emle-engine ran with no CUDA graph and no `torch.compile`,
   about 15 times slower: emle-engine checks if a CUDA graph is being captured, so PyTorch compiled
   the model again during the capture, which it refuses. fes-ml now captures without compiling
@@ -52,6 +75,8 @@ All notable changes to fes-ml are listed here.
 
 ### Removed
 
+- The `reaction_field` option of `IntraMolecularNonBondedForces`: the copy reads the method of
+  the NonbondedForce.
 - Reading the checkpoints and the `.npy` result files of fes-ml 0.x, and `fes-ml-analyse
   --temperature`, which only `.npy` files needed.
 - `schema_version` in protocol files.
