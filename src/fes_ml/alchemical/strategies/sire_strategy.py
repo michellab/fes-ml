@@ -156,11 +156,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
         dynamics_kwargs = _deepcopy(self._DYNAMIC_KWARGS) if dynamics_kwargs is None else _deepcopy(dynamics_kwargs)
 
-        passed_args = locals()
-        passed_args["dynamics_kwargs"] = dynamics_kwargs
-
-        # Report the creation settings
-        self._report_dict(passed_args, dict_name="Sire creation settings")
+        self._report_dict(self._settings(locals()), dict_name="Sire creation settings")
 
         work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
 

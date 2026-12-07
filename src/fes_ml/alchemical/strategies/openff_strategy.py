@@ -469,11 +469,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             mdconfig_dict = self._MDCONFIG_DICT if sdf_file_solvent or smiles_solvent else self._MDCONFIG_DICT_VACUUM
         mdconfig_dict = _deepcopy(mdconfig_dict)
 
-        passed_args = locals()
-        passed_args["mdconfig_kwargs"] = mdconfig_dict
-
-        # Report the creation settings
-        self._report_dict(passed_args, dict_name="OpenFF creation settings")
+        self._report_dict(self._settings(locals()), dict_name="OpenFF creation settings")
 
         # Directory for the files written here, unique to this state unless given
         work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)

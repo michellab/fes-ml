@@ -104,13 +104,35 @@ class AlchemicalStateCreationStrategy(ABC):
 
         for key, value in dict_to_report.items():
             if isinstance(value, dict):
-                logger.debug(f"{key}:")
+                logger.debug(f"{' ' * indentation}{key}:")
                 AlchemicalStateCreationStrategy._report_dict(value, None, indentation + 4, False)
+            elif isinstance(value, _mm.Integrator):
+                logger.debug(f"{' ' * indentation}{key}: {type(value).__name__}")
             else:
                 logger.debug(f"{' ' * indentation}{key}: {value}")
 
         if initial:
             logger.debug("+" + "-" * 98 + "+")
+
+    @staticmethod
+    def _settings(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Return the arguments of ``create_alchemical_state`` to report, from its ``locals()``.
+
+        Parameters
+        ----------
+        arguments : dict of str to Any
+            The local variables at the start of ``create_alchemical_state``.
+
+        Returns
+        -------
+        dict of str to Any
+            The arguments, with the extra keyword arguments at the top level, and without
+            ``self`` and the empty ``args`` and ``kwargs``.
+        """
+        settings = {key: value for key, value in arguments.items() if key not in ("self", "args", "kwargs", "__class__")}
+        settings.update(arguments.get("kwargs") or {})
+        return settings
 
     def _finish_state(
         self,

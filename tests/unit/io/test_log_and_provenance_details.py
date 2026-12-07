@@ -38,6 +38,23 @@ def test_config_logger_prints_fes_ml_messages_without_coloredlogs(root_logger, m
     assert "shown" in out and "from another package" in out and "too low" not in out
 
 
+def test_by_default_all_fes_ml_messages_and_the_info_of_other_packages_are_shown(root_logger, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "coloredlogs", None)
+    monkeypatch.delenv("FES_ML_LOG_LEVEL", raising=False)
+    log.config_logger(banner=False)
+    logging.getLogger("fes_ml.test").debug("fes-ml debug")
+    logging.getLogger("other").info("other info")
+    logging.getLogger("other").debug("other debug")
+    out = capsys.readouterr().out
+    assert "fes-ml debug" in out and "other info" in out and "other debug" not in out
+
+
+def test_an_unknown_log_level_is_refused(root_logger, monkeypatch):
+    monkeypatch.setenv("FES_ML_LOG_LEVEL", "loud")
+    with pytest.raises(ValueError, match="FES_ML_LOG_LEVEL=LOUD is not a log level"):
+        log.config_logger(banner=False)
+
+
 def test_config_logger_can_hide_other_packages(root_logger, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "coloredlogs", None)
     monkeypatch.setenv("FES_ML_FILTER_LOGGERS", "1")

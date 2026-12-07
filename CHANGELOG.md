@@ -137,6 +137,9 @@ All notable changes to fes-ml are listed here.
 
 ### Changed
 
+- `config_logger` and the `fes-ml` command show all of fes-ml's messages by default
+  (`FES_ML_LOG_LEVEL` defaults to `DEBUG`), and the messages of other packages from `INFO`. The
+  settings table of each strategy lists only the arguments, and the `openmm` strategy has one too.
 - `fes-ml-analyse` decorrelates the samples by default, as protocol files do;
   `--no-decorrelate` turns it off. It also takes a switching file as a leg.
 - The default integrator of the `openff` strategy is `LangevinMiddleIntegrator`, as documented and

@@ -296,6 +296,7 @@ class OpenMMCreationStrategy(AlchemicalStateCreationStrategy):
         AlchemicalState
             The alchemical state.
         """
+        self._report_dict(self._settings(locals()), dict_name="OpenMM creation settings")
         if nonbonded_method not in NONBONDED_METHODS:
             raise ValueError(f"nonbonded_method {nonbonded_method!r}: use one of {list(NONBONDED_METHODS)}.")
         if constraints not in CONSTRAINTS:

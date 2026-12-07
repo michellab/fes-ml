@@ -60,16 +60,22 @@ class BlockFilter(logging.Filter):
 
 def config_logger(banner: bool = True) -> None:
     """
-    Print log messages to stdout (root logger), at the level in ``FES_ML_LOG_LEVEL`` (default INFO).
+    Print log messages to stdout.
 
-    Messages from other packages are shown too, unless ``FES_ML_FILTER_LOGGERS=1``.
+    fes-ml's messages are shown from the level in ``FES_ML_LOG_LEVEL`` (default DEBUG: all of
+    them). Messages from other packages are shown from INFO, or from ``FES_ML_LOG_LEVEL`` if it is
+    higher, unless ``FES_ML_FILTER_LOGGERS=1`` hides them.
 
     Parameters
     ----------
     banner : bool, optional, default=True
         Log the fes-ml banner with the version.
     """
-    log_level = os.environ.get("FES_ML_LOG_LEVEL", default="INFO").upper()
+    log_level = os.environ.get("FES_ML_LOG_LEVEL", default="DEBUG").upper()
+    fes_ml_level = logging.getLevelName(log_level)
+    if not isinstance(fes_ml_level, int):
+        raise ValueError(f"FES_ML_LOG_LEVEL={log_level} is not a log level: use DEBUG, INFO, WARNING or ERROR.")
+    other_level = max(fes_ml_level, logging.INFO)  # the DEBUG messages of other packages are too many
     silence_loggers = int(os.environ.get("FES_ML_FILTER_LOGGERS", default=0))
 
     fmt = "%(asctime)s %(levelname)-8s %(name)-50s %(message)s"
@@ -87,7 +93,8 @@ def config_logger(banner: bool = True) -> None:
             }
         },
         "loggers": {
-            "": {"handlers": ["stdout"], "level": log_level},
+            "": {"handlers": ["stdout"], "level": other_level},
+            "fes_ml": {"level": fes_ml_level},
         },
     }
 
@@ -96,7 +103,8 @@ def config_logger(banner: bool = True) -> None:
     try:
         import coloredlogs
 
-        coloredlogs.install(level=getattr(logging, log_level), fmt=fmt, datefmt=datefmt)
+        coloredlogs.install(level=fes_ml_level, fmt=fmt, datefmt=datefmt)  # the level of its handler
+        logging.getLogger().setLevel(other_level)
     except ImportError:
         pass
 
