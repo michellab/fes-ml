@@ -103,6 +103,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `dynamics.constraints` | `h-bonds` | `none` or `h-bonds`. |
 | `dynamics.nonbonded.method` | `pme` | `pme`, `reaction-field` or `none` (no periodic boundaries). |
 | `dynamics.nonbonded.cutoff` | `10 A` | With OpenFF, the LJ switch starts 1 A before the cutoff. |
+| `dynamics.nonbonded.switching_distance` | `null` | openff only: where the LJ switch starts. `null` is 1 A before the cutoff. |
 | `dynamics.nonbonded.dispersion_correction` | strategy default | openmm (default `true`) and sire (default off). |
 | `dynamics.nonbonded.ewald_error_tolerance` | OpenMM default (`0.0005`) | openmm. The error tolerance of PME. |
 | `dynamics.hydrogen_mass` | none | openmm and openff. Move mass from heavy atoms to their hydrogens, such as `3 amu`, for a longer time step. |
@@ -111,6 +112,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `dynamics.mts.slow` | | Multiple time stepping: the modifications whose forces run once per time step, for example `[MLCorrection]` (see [below](#multiple-time-stepping)). |
 | `dynamics.mts.inner_steps` | `2` | How many times the other forces run in one time step. |
 | `sampling.minimisation.max_iterations` | `1000` | `0` minimises until the energy converges. |
+| `sampling.minimisation.tolerance` | `null` | The largest force at the end, in kJ/mol/nm. `null` is 10. |
 | `sampling.equilibration.steps` | `0` | Steps of equilibration of each window. |
 | `sampling.production.method` | `independent` | `independent`, `replica-exchange` or `switching` (see below). |
 | `sampling.production.iterations` | required | Samples in each window. With `switching`: switches in each direction. |

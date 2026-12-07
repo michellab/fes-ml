@@ -482,6 +482,9 @@ class Protocol:
             kwargs["mdconfig_dict"] = {"periodic": False, "constraints": constraints, "vdw_method": "no-cutoff", "coul_method": "no-cutoff"}
         else:
             cutoff = quantity(nonbonded["cutoff"], "length").value_in_unit(_unit.angstrom)
+            switch = cutoff - 1.0
+            if nonbonded.get("switching_distance") is not None:
+                switch = quantity(nonbonded["switching_distance"], "length").value_in_unit(_unit.angstrom)
             kwargs["mdconfig_dict"] = {
                 "periodic": True,
                 "constraints": constraints,
@@ -489,7 +492,7 @@ class Protocol:
                 "vdw_cutoff": offunit.Quantity(cutoff, "angstrom"),
                 "mixing_rule": "lorentz-berthelot",
                 "switching_function": True,
-                "switching_distance": offunit.Quantity(cutoff - 1.0, "angstrom"),
+                "switching_distance": offunit.Quantity(switch, "angstrom"),
                 "coul_method": nonbonded["method"],
                 "coul_cutoff": offunit.Quantity(cutoff, "angstrom"),
             }

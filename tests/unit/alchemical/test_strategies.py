@@ -199,3 +199,19 @@ def test_alchemical_state_activates_its_shared_context():
     state.shared = Shared()
     state.activate()
     assert state.shared.activated == [state]
+
+
+def test_a_virtual_site_on_the_alchemical_atoms_is_refused():
+    import openmm as mm
+
+    from fes_ml.alchemical.strategies.base_strategy import AlchemicalStateCreationStrategy
+
+    system = mm.System()
+    for _ in range(4):
+        system.addParticle(12.0)
+    system.addParticle(0.0)
+    system.setVirtualSite(4, mm.TwoParticleAverageSite(0, 1, 0.5, 0.5))
+    with pytest.raises(ValueError, match="virtual site on the alchemical atoms"):
+        AlchemicalStateCreationStrategy._check_virtual_sites(system, [0, 1])
+    AlchemicalStateCreationStrategy._check_virtual_sites(system, [0, 1, 4])
+    AlchemicalStateCreationStrategy._check_virtual_sites(system, [2, 3])

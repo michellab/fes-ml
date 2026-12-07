@@ -12,6 +12,7 @@ import os
 from typing import Any, Dict, List, Optional, Sequence
 
 import openmm as _mm
+import openmm.unit as _unit
 
 from .models import DIRECTIONS
 from .schema import Protocol, ProtocolError
@@ -169,7 +170,11 @@ def _prepare(fes: Any, sampling: Dict[str, Any], window: Optional[int] = None) -
     window : int, optional
         The window to prepare. None prepares every window.
     """
-    fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"], window=window)
+    minimisation = sampling["minimisation"]
+    tolerance = (
+        {} if minimisation["tolerance"] is None else {"tolerance": minimisation["tolerance"] * _unit.kilojoule_per_mole / _unit.nanometer}
+    )
+    fes.minimize(max_iterations=minimisation["max_iterations"], window=window, **tolerance)
     if sampling["equilibration"]["steps"]:
         fes.equilibrate(sampling["equilibration"]["steps"], window=window)
 

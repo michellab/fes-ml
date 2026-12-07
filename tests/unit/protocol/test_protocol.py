@@ -67,7 +67,13 @@ def test_defaults_are_filled_in():
     data = protocol.check(OPENFF).data
     assert data["system"]["strategy"] == "openff"
     assert data["dynamics"]["timestep"] == "1 fs"
-    assert data["dynamics"]["nonbonded"] == {"method": "pme", "cutoff": "10 A", "dispersion_correction": None, "ewald_error_tolerance": None}
+    assert data["dynamics"]["nonbonded"] == {
+        "method": "pme",
+        "cutoff": "10 A",
+        "switching_distance": None,
+        "dispersion_correction": None,
+        "ewald_error_tolerance": None,
+    }
     assert data["checkpoint"] == {"every": 10, "restart": True}
     assert data["execution"]["windows"] == "all"
 
@@ -388,6 +394,7 @@ def test_the_models_give_the_defaults_and_a_json_schema(capsys):
     assert protocol.SCHEMA["dynamics"]["nonbonded"] == {
         "method": "pme",
         "cutoff": "10 A",
+        "switching_distance": None,
         "dispersion_correction": None,
         "ewald_error_tolerance": None,
     }
@@ -599,7 +606,13 @@ def test_other_validation_errors_keep_the_message_of_pydantic():
 
 
 def test_the_known_keys_of_a_section():
-    assert protocol.schema._known_keys(("dynamics", "nonbonded")) == ["method", "cutoff", "dispersion_correction", "ewald_error_tolerance"]
+    assert protocol.schema._known_keys(("dynamics", "nonbonded")) == [
+        "method",
+        "cutoff",
+        "switching_distance",
+        "dispersion_correction",
+        "ewald_error_tolerance",
+    ]
     assert "atoms" in protocol.schema._known_keys(("alchemical_groups", "ligand"))
     assert protocol.schema._known_keys(("dynamics", "temperature")) == []  # a value, not a section
     assert protocol.schema._known_keys(("dynamics", "temperature", "x")) == []
@@ -807,3 +820,31 @@ def test_a_mass_without_a_unit_gives_an_example():
 
     with pytest.raises(ValueError, match="for example '3 amu'"):
         schema.quantity("3", "mass")
+
+
+def test_switching_distance_is_set_and_checked():
+    pytest.importorskip("openff.units")
+    data = _with(OPENFF, "dynamics.nonbonded.switching_distance", "8 A")
+    config = protocol.check(data).create_kwargs()["mdconfig_dict"]
+    assert config["switching_distance"].m_as("angstrom") == pytest.approx(8.0)
+    assert "dynamics.nonbonded.switching_distance: must be above 0 and below the cutoff." in _problems(
+        _with(OPENFF, "dynamics.nonbonded.switching_distance", "12 A")
+    )
+    assert "dynamics.nonbonded.switching_distance: only the openff strategy sets it. Remove the key." in _problems(
+        _with(SIRE, "dynamics.nonbonded.switching_distance", "8 A")
+    )
+
+
+def test_minimisation_tolerance_reaches_minimize(monkeypatch):
+    from fes_ml.protocol import runner
+
+    calls = []
+
+    class FakeFES:
+        def minimize(self, **kwargs):
+            calls.append(kwargs)
+
+    sampling = {"minimisation": {"max_iterations": 5, "tolerance": 2.0}, "equilibration": {"steps": 0}}
+    runner._prepare(FakeFES(), sampling, window=1)
+    assert calls[0]["max_iterations"] == 5 and calls[0]["window"] == 1
+    assert calls[0]["tolerance"].value_in_unit(calls[0]["tolerance"].unit) == pytest.approx(2.0)

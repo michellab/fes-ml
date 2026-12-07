@@ -217,6 +217,7 @@ class AlchemicalStateCreationStrategy(ABC):
             )
         groups = normalise_alchemical_groups(base.alchemical_atoms)
         all_atoms = all_alchemical_atoms(groups)
+        self._check_virtual_sites(base.system, all_atoms)
         if remove_constraints:
             self._remove_constraints(base.system, all_atoms)
 
@@ -453,6 +454,39 @@ class AlchemicalStateCreationStrategy(ABC):
             logger.debug(f"{force}: {energy}")
         logger.debug("-" * 100)
         logger.debug("")
+
+    @staticmethod
+    def _check_virtual_sites(system: _mm.System, atoms: List[int]) -> None:
+        """
+        Raise if a virtual site belongs to the alchemical atoms but is not one of them.
+
+        The modifications change the atoms that are listed, so such a site would keep its charge
+        and Lennard-Jones terms at every λ.
+
+        Parameters
+        ----------
+        system : openmm.System
+            The System.
+        atoms : list of int
+            All the alchemical atoms.
+
+        Raises
+        ------
+        ValueError
+            If a virtual site that is not alchemical is built from alchemical atoms.
+        """
+        alchemical = set(atoms)
+        for index in range(system.getNumParticles()):
+            if index in alchemical or not system.isVirtualSite(index):
+                continue
+            site = system.getVirtualSite(index)
+            parents = {site.getParticle(i) for i in range(site.getNumParticles())}
+            if parents & alchemical:
+                raise ValueError(
+                    f"Particle {index} is a virtual site on the alchemical atoms {sorted(parents & alchemical)}, but it is not "
+                    "alchemical, so it would keep its charge and Lennard-Jones terms. fes-ml does not support virtual sites "
+                    "on the alchemical region: use a force field without them for the alchemical molecule."
+                )
 
     @staticmethod
     def _remove_constraints(system: _mm.System, atoms: List[int]) -> _mm.System:

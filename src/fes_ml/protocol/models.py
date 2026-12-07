@@ -360,6 +360,7 @@ Tolerance = Annotated[Any, _keep(_positive_number), WithJsonSchema(_optional({"t
 Time = Annotated[Any, _keep(_quantity("time")), WithJsonSchema(_quantity_schema("time"))]
 Rate = Annotated[Any, _keep(_quantity("rate")), WithJsonSchema(_quantity_schema("rate"))]
 Length = Annotated[Any, _keep(_quantity("length")), WithJsonSchema(_quantity_schema("length"))]
+OptionalLength = Annotated[Any, _keep(_quantity("length", optional=True)), WithJsonSchema(_optional(_quantity_schema("length")))]
 Bool = Annotated[Any, _keep(_check_bool), WithJsonSchema({"type": "boolean"})]
 OptionalBool = Annotated[Any, _keep(_check_optional_bool), WithJsonSchema(_optional({"type": "boolean"}))]
 Name = Annotated[Any, _keep(_check_name), WithJsonSchema({"type": "string", "pattern": "^[A-Za-z0-9_.-]+$"})]
@@ -527,6 +528,7 @@ class Nonbonded(_Section):
 
     method: NonbondedMethod = "pme"
     cutoff: Length = "10 A"
+    switching_distance: OptionalLength = Field(None, description="openff: where the Lennard-Jones switch starts. Null: 1 A below the cutoff.")
     dispersion_correction: OptionalBool = None
     ewald_error_tolerance: Tolerance = Field(None, description="openmm: the error tolerance of PME. Null: OpenMM's default, 0.0005.")
 
@@ -573,6 +575,7 @@ class Minimisation(_Section):
     """The energy minimisation of each window."""
 
     max_iterations: Count = 1000
+    tolerance: Tolerance = Field(None, description="The largest force at the end, in kJ/mol/nm. Null: 10.")
 
 
 class Equilibration(_Section):
@@ -691,6 +694,15 @@ class ProtocolModel(_Section):
             problems.add("dynamics.platform", "the openff strategy uses the fastest OpenMM platform. Choose the GPU with CUDA_VISIBLE_DEVICES.")
         if strategy == "openff" and dynamics.nonbonded.dispersion_correction is not None:
             problems.add("dynamics.nonbonded.dispersion_correction", "the openff strategy takes it from the force field. Remove the key.")
+        if strategy != "openff" and dynamics.nonbonded.switching_distance is not None:
+            problems.add("dynamics.nonbonded.switching_distance", "only the openff strategy sets it. Remove the key.")
+        if dynamics.nonbonded.switching_distance is not None and dynamics.nonbonded.method != "none":
+            from .schema import quantity
+
+            cutoff = quantity(dynamics.nonbonded.cutoff, "length")
+            switch = quantity(dynamics.nonbonded.switching_distance, "length").value_in_unit(cutoff.unit)
+            if not 0 < switch < cutoff.value_in_unit(cutoff.unit):
+                problems.add("dynamics.nonbonded.switching_distance", "must be above 0 and below the cutoff.")
         if strategy != "openmm" and dynamics.nonbonded.ewald_error_tolerance is not None:
             problems.add("dynamics.nonbonded.ewald_error_tolerance", "only the openmm strategy sets it. Remove the key.")
 
