@@ -24,7 +24,21 @@ FORMAT = 1
 
 
 def window_file(output_prefix: str, window: int) -> str:
-    """The path of the output file of ``window``."""
+    """
+    Return the path of the output file of ``window``.
+
+    Parameters
+    ----------
+    output_prefix : str
+        The output prefix of the run.
+    window : int
+        The index of the window.
+
+    Returns
+    -------
+    str
+        The path ``<output_prefix>_window_<window>.h5``.
+    """
     return f"{output_prefix}_window_{window}.h5"
 
 
@@ -72,6 +86,7 @@ class WindowWriter:
         lambda_schedule: Optional[Dict[str, Any]] = None,
         keep_samples: Optional[int] = None,
     ) -> None:
+        """Create the file, or open it to continue it (see the class docstring for the parameters)."""
         self.path = path
         n_states = len(state_labels)
         if keep_samples is None:
@@ -99,7 +114,14 @@ class WindowWriter:
         self._file.flush()
 
     def add_sample(self, reduced_potentials: Sequence[float]) -> None:
-        """Add one sample: its reduced potential in every state."""
+        """
+        Add one sample: its reduced potential in every state.
+
+        Parameters
+        ----------
+        reduced_potentials : sequence of float
+            The reduced potential of the sample in each state, in the order of the state labels.
+        """
         samples = self._file["reduced_potentials"]
         n = samples.shape[1]
         samples.resize(n + 1, axis=1)
@@ -107,7 +129,14 @@ class WindowWriter:
         self._file.flush()
 
     def add_provenance(self, record: Dict[str, Any]) -> None:
-        """Add a provenance record."""
+        """
+        Add a provenance record.
+
+        Parameters
+        ----------
+        record : dict of str to Any
+            The provenance record. It is stored as JSON text.
+        """
         records = self._file["provenance"]
         records.resize(records.shape[0] + 1, axis=0)
         records[-1] = json.dumps(record, sort_keys=True)
@@ -119,14 +148,33 @@ class WindowWriter:
             self._file.close()
 
     def __enter__(self) -> "WindowWriter":
+        """Return the writer."""
         return self
 
     def __exit__(self, *exc: Any) -> None:
+        """Close the file."""
         self.close()
 
 
 def read_window(path: str) -> WindowData:
-    """Read a window output file."""
+    """
+    Read a window output file.
+
+    Parameters
+    ----------
+    path : str
+        The path of the window file.
+
+    Returns
+    -------
+    WindowData
+        The content of the file.
+
+    Raises
+    ------
+    ValueError
+        If the file has a newer format than this fes-ml can read.
+    """
     with h5py.File(path, "r") as handle:
         version = int(handle.attrs.get("format", 0))
         if version > FORMAT:

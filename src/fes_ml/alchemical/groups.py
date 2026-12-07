@@ -19,6 +19,11 @@ def normalise_alchemical_groups(alchemical_atoms: Optional[AlchemicalAtoms]) -> 
         A list is the ``default`` group. A dictionary maps group names (as used in
         ``"Name:group"`` keys of the lambda schedule) to atom indices.
 
+    Returns
+    -------
+    dict of str to list of int
+        The atoms of each group, by group name. Empty if ``alchemical_atoms`` is None.
+
     Raises
     ------
     ValueError
@@ -46,11 +51,43 @@ def normalise_alchemical_groups(alchemical_atoms: Optional[AlchemicalAtoms]) -> 
 
 
 def all_alchemical_atoms(groups: Mapping[str, Iterable[int]]) -> List[int]:
-    """Sorted union of the atoms of all groups."""
+    """
+    Return the sorted union of the atoms of all groups.
+
+    Parameters
+    ----------
+    groups : mapping of str to iterable of int
+        The atoms of each group, by group name.
+
+    Returns
+    -------
+    list of int
+        The sorted atom indices found in any group, each once.
+    """
     return sorted({atom for atoms in groups.values() for atom in atoms})
 
 
-def _as_atoms(atoms: Iterable[int], name) -> List[int]:
+def _as_atoms(atoms: Iterable[int], name: str) -> List[int]:
+    """
+    Check the atoms of one group and return them as a list of int.
+
+    Parameters
+    ----------
+    atoms : iterable of int
+        The atom indices of the group.
+    name : str
+        The name of the group, for error messages.
+
+    Returns
+    -------
+    list of int
+        The atom indices.
+
+    Raises
+    ------
+    ValueError
+        If the atoms are not integers, the group is empty, or an atom is listed more than once.
+    """
     try:
         atoms = [int(a) for a in atoms]
     except (TypeError, ValueError):

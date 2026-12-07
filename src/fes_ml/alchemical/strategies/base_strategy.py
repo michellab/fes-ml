@@ -28,7 +28,7 @@ InputProvider = Callable[[str, List[int]], Any]
 @dataclass
 class BaseSystem:
     """
-    What a strategy builds before the alchemical modifications: the strategy-specific part (R2).
+    What a strategy builds before the alchemical modifications: the strategy-specific part.
 
     :meth:`AlchemicalStateCreationStrategy._finish_state` runs the shared steps on it.
     """
@@ -40,7 +40,7 @@ class BaseSystem:
     alchemical_atoms: AlchemicalAtoms  # as given to the Alchemist: a list, or {group: atoms}
     work_dir: str
     created_work_dir: bool
-    # Inputs that modifications may declare in ``inputs`` (R1), computed only when a planned modification needs them
+    # Inputs that modifications may declare in ``inputs``, computed only when a planned modification needs them
     inputs: Dict[str, InputProvider] = field(default_factory=dict)
     simulation_topology: Optional[_app.Topology] = None  # for the Simulation; defaults to ``topology``
     platform: Optional[_mm.Platform] = None
@@ -53,9 +53,16 @@ class AlchemicalStateCreationStrategy(ABC):
     """Base class for alchemical state creation strategies."""
 
     @abstractmethod
-    def create_alchemical_state(self, *args, **kwargs) -> AlchemicalState:
+    def create_alchemical_state(self, *args: Any, **kwargs: Any) -> AlchemicalState:
         """
         Create an alchemical state for the given λ values.
+
+        Parameters
+        ----------
+        *args : Any
+            Positional arguments of the strategy.
+        **kwargs : Any
+            Keyword arguments of the strategy, such as the lambda schedule and the alchemical atoms.
 
         Returns
         -------
@@ -70,8 +77,8 @@ class AlchemicalStateCreationStrategy(ABC):
         alchemical_atoms: AlchemicalAtoms,
         lambda_schedule: Dict[str, Union[float, int]],
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> Alchemist:
         """
         Run the alchemist to apply the alchemical modifications to the system; returns the Alchemist.
@@ -99,6 +106,11 @@ class AlchemicalStateCreationStrategy(ABC):
             Additional arguments to be passed to the Alchemist ``apply_modifications`` method.
         kwargs : dict
             Additional keyword arguments to be passed to the Alchemist ``apply_modifications`` method.
+
+        Returns
+        -------
+        Alchemist
+            The Alchemist that applied the modifications.
         """
         alchemist = Alchemist()
         alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=alchemical_atoms)
@@ -120,8 +132,22 @@ class AlchemicalStateCreationStrategy(ABC):
         dict_to_report: Dict[str, Any],
         dict_name: Optional[str] = None,
         indentation: int = 0,
-        initial=True,
+        initial: bool = True,
     ) -> None:
+        """
+        Log a dictionary at debug level, one key per line, with nested dictionaries indented.
+
+        Parameters
+        ----------
+        dict_to_report : dict of str to Any
+            The dictionary to log.
+        dict_name : str, optional, default=None
+            A title to log before the dictionary.
+        indentation : int, optional, default=0
+            The number of spaces before each key.
+        initial : bool, optional, default=True
+            Log separator lines before and after the dictionary (False for nested dictionaries).
+        """
         if initial:
             logger.debug("")
             logger.debug("+" + "-" * 98 + "+")
@@ -149,20 +175,34 @@ class AlchemicalStateCreationStrategy(ABC):
         keep_tmp_files: bool,
     ) -> AlchemicalState:
         """
-        Steps shared by all strategies (R2): constraints, modification inputs, Alchemist, Simulation, state.
+        Run the steps shared by all strategies: constraints, modification inputs, Alchemist, Simulation, state.
 
         Parameters
         ----------
         base : BaseSystem
             The strategy-specific part, built by the strategy.
-        lambda_schedule, modifications_kwargs
+        lambda_schedule : dict of str to float
             As given to ``create_alchemical_state``.
+        modifications_kwargs : dict of str to dict, optional
+            As given to ``create_alchemical_state``. It is not changed.
         remove_constraints : bool
             Remove constraints involving alchemical atoms.
         integrator : openmm.Integrator, optional
             Integrator to copy; ``base.integrator`` if None.
         keep_tmp_files : bool
             Keep ``base.work_dir`` (a directory given by the caller is always kept).
+
+        Returns
+        -------
+        AlchemicalState
+            The new alchemical state.
+
+        Raises
+        ------
+        TypeError
+            If the integrator is not an OpenMM Integrator.
+        ValueError
+            If the integrator has no temperature.
         """
         integrator = base.integrator if integrator is None else integrator
         if not isinstance(integrator, _mm.Integrator):
@@ -182,11 +222,7 @@ class AlchemicalStateCreationStrategy(ABC):
         modifications_kwargs = deepcopy(modifications_kwargs) or {}
         planned = self._planned_modifications(lambda_schedule, base.alchemical_atoms, modifications_kwargs)
         self._provide_inputs(planned, modifications_kwargs, base.inputs, groups, all_atoms)
-        alchemist = self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
-        levers: Dict[str, List[Any]] = {}
-        for modification in alchemist.modifications():
-            for name, lever in modification.lambda_levers.items():
-                levers.setdefault(name, []).append(lever)
+        self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
 
         integrator = deepcopy(integrator)
         simulation_topology = base.topology if base.simulation_topology is None else base.simulation_topology
@@ -206,7 +242,6 @@ class AlchemicalStateCreationStrategy(ABC):
             simulation=simulation,
             topology=base.topology,
             modifications=lambda_schedule,
-            levers=levers or None,
         )
         if base.after_state is not None:
             base.after_state(state)
@@ -224,16 +259,30 @@ class AlchemicalStateCreationStrategy(ABC):
         all_atoms: List[int],
     ) -> None:
         """
-        Give each planned modification the inputs it declares and the strategy provides (R1).
+        Give each planned modification the inputs it declares and the strategy provides.
 
         A provider is called once per (input, group). Strategy inputs replace values given in
         ``modifications_kwargs``, as before.
+
+        Parameters
+        ----------
+        planned : list of str
+            The ``Name:group`` names of the modifications that will be applied.
+        modifications_kwargs : dict of str to dict
+            The keyword arguments of the modifications, keyed by ``Name`` or ``Name:group``.
+            The inputs are added to it.
+        providers : dict of str to callable
+            The input providers of the strategy, by input name. Each takes a group and its atoms.
+        groups : dict of str to list of int
+            The atoms of each alchemical group.
+        all_atoms : list of int
+            All alchemical atoms, for modifications whose group is not in ``groups``.
         """
         computed: Dict[Any, Any] = {}
         for name in planned:
             modification_name = ModificationName(name)
             factory = Alchemist._modification_factories[modification_name.base]
-            cls = getattr(factory, "cls", None)  # modifications registered by class (R5)
+            cls = getattr(factory, "cls", None)  # modifications registered by class
             modification = cls if cls is not None else factory.create_modification(modification_name=str(name))
             declared: Tuple[str, ...] = tuple(getattr(modification, "inputs", ()))
             group = modification_name.group
@@ -249,10 +298,22 @@ class AlchemicalStateCreationStrategy(ABC):
     @staticmethod
     def _make_work_dir(work_dir: Optional[str], prefix: str) -> "tuple[str, bool]":
         """
-        Directory for the files a strategy writes, and whether this call created it.
+        Return the directory for the files a strategy writes, and whether this call created it.
 
         Without ``work_dir``, each call gets a new directory in the current directory, so that
-        states created at the same time (for example parallel windows) never share files (B19).
+        states created at the same time (for example parallel windows) never share files.
+
+        Parameters
+        ----------
+        work_dir : str or None
+            The directory given by the caller, created if it does not exist. None makes a new one.
+        prefix : str
+            The prefix of the name of a new directory.
+
+        Returns
+        -------
+        tuple of (str, bool)
+            The directory, and True if it is a new temporary directory.
         """
         if work_dir is not None:
             os.makedirs(work_dir, exist_ok=True)
@@ -261,7 +322,23 @@ class AlchemicalStateCreationStrategy(ABC):
 
     @staticmethod
     def _remove_work_dir(work_dir: str, created: bool, keep_tmp_files: bool) -> Optional[str]:
-        """Remove ``work_dir`` if it is not to be kept and this strategy created it. Returns the directory left, if any."""
+        """
+        Remove ``work_dir`` if it is not to be kept and this strategy created it.
+
+        Parameters
+        ----------
+        work_dir : str
+            The work directory.
+        created : bool
+            True if the strategy created the directory.
+        keep_tmp_files : bool
+            Keep the directory.
+
+        Returns
+        -------
+        str or None
+            The directory if it is kept, else None.
+        """
         if keep_tmp_files:
             return work_dir
         if not created:
@@ -281,6 +358,20 @@ class AlchemicalStateCreationStrategy(ABC):
 
         Strategies use this to prepare inputs for modifications that are only added as
         dependencies, and so do not appear in the lambda schedule.
+
+        Parameters
+        ----------
+        lambda_schedule : dict of str to float
+            The lambda value of each requested modification.
+        alchemical_atoms : list of int or dict of str to list of int
+            The alchemical atoms, or the atoms of each alchemical group.
+        modifications_kwargs : dict of str to dict, optional, default=None
+            The keyword arguments of the modifications.
+
+        Returns
+        -------
+        list of str
+            The ``Name:group`` names, in application order.
         """
         alchemist = Alchemist()
         alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=alchemical_atoms)
@@ -289,10 +380,23 @@ class AlchemicalStateCreationStrategy(ABC):
     @staticmethod
     def _instance_kwargs(modifications_kwargs: Dict[str, Dict[str, Any]], name: str) -> Dict[str, Any]:
         """
-        The keyword-argument dictionary of one modification, created if needed, for a strategy to add inputs to.
+        Return the keyword-argument dictionary of one modification, created if needed, for a strategy to add inputs to.
 
         Follows the Alchemist's lookup: ``Name:group`` first, then ``Name`` for every group without its own entry.
         A new entry for a named group starts as a copy of the ``Name`` entry, so those options are kept.
+
+        Parameters
+        ----------
+        modifications_kwargs : dict of str to dict
+            The keyword arguments of the modifications, keyed by ``Name`` or ``Name:group``.
+            A new entry is added to it if needed.
+        name : str
+            The name of the modification, ``Name`` or ``Name:group``.
+
+        Returns
+        -------
+        dict of str to Any
+            The keyword arguments of the modification: the entry in ``modifications_kwargs`` itself.
         """
         full = ModificationName(name)
         for key in (name, full):
@@ -305,11 +409,18 @@ class AlchemicalStateCreationStrategy(ABC):
 
     @staticmethod
     def _energy_report_enabled() -> bool:
-        """Whether energy decompositions are reported (environment variable ``FES_ML_LOG_DEVEL=1``)."""
+        """
+        Return whether energy decompositions are reported (environment variable ``FES_ML_LOG_DEVEL=1``).
+
+        Returns
+        -------
+        bool
+            True if ``FES_ML_LOG_DEVEL`` is a non-zero integer.
+        """
         return bool(int(os.getenv("FES_ML_LOG_DEVEL", "0") or 0))
 
     @staticmethod
-    def _report_energy_decomposition(context, system) -> None:
+    def _report_energy_decomposition(context: _mm.Context, system: _mm.System) -> None:
         """
         Report the energy decomposition of the system.
 
@@ -321,7 +432,7 @@ class AlchemicalStateCreationStrategy(ABC):
             The OpenMM context.
         """
         if not AlchemicalStateCreationStrategy._energy_report_enabled():
-            return  # expensive (reinitialises the Context): only with FES_ML_LOG_DEVEL=1 (B12)
+            return  # expensive (reinitialises the Context): only with FES_ML_LOG_DEVEL=1
         logger.debug("")
         logger.debug("-" * 100)
         logger.debug("ENERGY DECOMPOSITION")

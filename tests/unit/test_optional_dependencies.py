@@ -65,5 +65,5 @@ def test_strategy_without_its_dependency_says_what_to_install():
     )
     assert result.returncode == 0, result.stderr[-3000:]
     lines = dict(line.split(" | ", 1) for line in result.stdout.strip().splitlines())
-    assert "The 'sire' strategy requires 'sire'" in lines["sire"] and "fes-ml[sire]" in lines["sire"]
-    assert "The 'openff' strategy requires 'openff'" in lines["openff"]
+    assert "The 'sire' strategy needs 'sire'" in lines["sire"] and "fes-ml[sire]" in lines["sire"]
+    assert "The 'openff' strategy needs 'openff'" in lines["openff"]

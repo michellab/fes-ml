@@ -19,6 +19,24 @@ __all__ = ["OpenFFCreationStrategy", "SireCreationStrategy", "AlchemicalStateCre
 
 
 def __getattr__(name: str) -> Any:
+    """
+    Import a lazy strategy class on first access.
+
+    Parameters
+    ----------
+    name : str
+        The name of the attribute.
+
+    Returns
+    -------
+    Any
+        The strategy class.
+
+    Raises
+    ------
+    AttributeError
+        If ``name`` is not a lazy strategy class.
+    """
     if name in _LAZY:
         return getattr(importlib.import_module(_LAZY[name], __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

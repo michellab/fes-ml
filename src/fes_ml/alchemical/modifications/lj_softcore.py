@@ -1,30 +1,15 @@
-"""Module for the LJSoftCoreModification class and its factory."""
+"""Module for the LJSoftCoreModification class."""
 
 import logging
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 import openmm as _mm
 import openmm.app as _app
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase, copy_nonbonded_exclusions
+from .base_modification import BaseModification, Phase, copy_nonbonded_exclusions
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
-
-
-class LJSoftCoreModificationFactory(BaseModificationFactory):
-    """Factory for creating LJSoftCoreModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of LJSoftCoreModification.
-
-        Returns
-        -------
-        LJSoftCoreModification
-            Instance of the modification to be applied.
-        """
-        return LJSoftCoreModification(*args, **kwargs)
 
 
 class LJSoftCoreModification(BaseModification):
@@ -54,8 +39,8 @@ class LJSoftCoreModification(BaseModification):
         include_attraction: bool = True,
         useSwitchingFunction: Optional[bool] = None,
         useLongRangeCorrection: Optional[bool] = None,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Apply the LJ soft core modification to the system.
@@ -154,14 +139,46 @@ class LJSoftCoreModification(BaseModification):
 
     @staticmethod
     def _find_softcore_force(system: _mm.System, name: str) -> Optional[_mm.CustomNonbondedForce]:
+        """
+        Return the CustomNonbondedForce called ``name``, if the system has one.
+
+        Parameters
+        ----------
+        system : openmm.System
+            The system to search.
+        name : str
+            The name of the force.
+
+        Returns
+        -------
+        openmm.CustomNonbondedForce or None
+            The first CustomNonbondedForce with that name, or None.
+        """
         for force in system.getForces():
             if isinstance(force, _mm.CustomNonbondedForce) and force.getName() == name:
                 return force
         return None
 
     @staticmethod
-    def _energy_expression(lambda_value, include_repulsion: bool, include_attraction: bool) -> str:
-        """Softcore LJ energy expression; ``lambda_value`` is a global parameter name or a product of them (R3)."""
+    def _energy_expression(lambda_value: str, include_repulsion: bool, include_attraction: bool) -> str:
+        """
+        Return the softcore LJ energy expression; ``lambda_value`` is a global parameter name or a product of them.
+
+        Parameters
+        ----------
+        lambda_value : str
+            The lambda in the expression: a global parameter name, or a product of them in brackets.
+        include_repulsion : bool
+            Include the repulsive (x^2) term.
+        include_attraction : bool
+            Include the attractive (x) term. Without the repulsion, it is damped with a
+            Tang-Toennies function.
+
+        Returns
+        -------
+        str
+            The energy expression for a CustomNonbondedForce.
+        """
         # Standard LJ: 4*epsilon*(x^2 - x) where x = (sigma/r)^6
         # Softcore LJ: 4*epsilon*(x_soft^2 - x_soft) where x_soft = (sigma/reff)^6
         terms = []
@@ -200,9 +217,29 @@ class LJSoftCoreModification(BaseModification):
         useLongRangeCorrection: Optional[bool],
     ) -> _mm.CustomNonbondedForce:
         """
-        A softcore CustomNonbondedForce with the NonbondedForce's cutoff settings and no particles yet.
+        Return a softcore CustomNonbondedForce with the NonbondedForce's cutoff settings and no particles yet.
 
         ``parameters`` maps global parameter names to their values; the force's lambda is their product.
+
+        Parameters
+        ----------
+        nb_force : openmm.NonbondedForce
+            The NonbondedForce whose cutoff settings are copied. Ewald and PME become CutoffPeriodic.
+        parameters : dict of str to float
+            The global parameters of the force and their values.
+        include_repulsion : bool
+            Include the repulsive term.
+        include_attraction : bool
+            Include the attractive term.
+        useSwitchingFunction : bool or None
+            Use a switching function. None takes the setting of ``nb_force``.
+        useLongRangeCorrection : bool or None
+            Use the long-range correction. None takes the dispersion correction setting of ``nb_force``.
+
+        Returns
+        -------
+        openmm.CustomNonbondedForce
+            The new force, with the per-particle parameters ``sigma`` and ``epsilon`` but no particles.
         """
         lambda_expression = "*".join(sorted(parameters)) if len(parameters) == 1 else "(" + "*".join(sorted(parameters)) + ")"
         expr = self._energy_expression(lambda_expression, include_repulsion, include_attraction)

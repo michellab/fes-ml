@@ -24,9 +24,8 @@ values outside [0, 1] give a warning. `None` in a window leaves that modificatio
 | `ChargeScaling` | full charges | zero charges (intermolecular electrostatics only) | — |
 | `MLInterpolation` | ML potential for the alchemical region | MM potential | `ml` extra |
 | `MLCorrection` | MM + (ML − MM) Δ-learning correction | MM | `ml` extra |
-| `EMLEPotential` | electrostatic embedding | mechanical embedding | `emle` extra |
+| `EMLEPotential` | EMLE electrostatic embedding | MM electrostatics | `emle` extra |
 | `CustomLJ` | optimised LJ parameters (from an offxml) | original LJ parameters | `openff` extra |
-| `ChargeTransfer` | short-ranged charge-transfer term on | off | `openff` extra |
 
 Intramolecular interactions of the alchemical region are kept: decoupling removes only its
 interactions with the rest of the system. Modifications such as `IntraMolecularNonBondedForces`,
@@ -51,18 +50,18 @@ The options of each modification are the keyword arguments of its `apply` method
 
 ## λ as OpenMM global parameters
 
-`LJSoftCore`, `ChargeScaling`, `ChargeTransfer`, `MLInterpolation` and `MLCorrection` keep λ in an OpenMM global
+`LJSoftCore`, `ChargeScaling`, `MLInterpolation`, `MLCorrection` and `EMLEPotential` keep λ in an OpenMM global
 parameter, so an existing Context can be moved to another λ with `context.setParameter(...)`:
 
 | Modification | Parameter |
 |---|---|
 | `LJSoftCore` | `lambda_sterics` |
 | `ChargeScaling` | `lambda_electrostatics` (NonbondedForce parameter offsets) |
-| `ChargeTransfer` | `lambda_charge_transfer` |
 | `MLInterpolation`, `MLCorrection` | `lambda_interpolate` |
+| `EMLEPotential` | `lambda_emle` (or `lambda_interpolate`, without its own λ) |
 
 For a named [group](groups.md), the name gets the suffix `_<group>`, for example
-`lambda_sterics_ligand`. `CustomLJ` and `EMLEPotential` build their λ into the System.
+`lambda_sterics_ligand`. `CustomLJ` builds its λ into the System.
 
 `{"ChargeScaling": {"use_global_parameter": False}}` writes the scaled charges into the System
 instead. The two forms agree exactly on the Reference platform. On CUDA, OpenMM's PME takes a

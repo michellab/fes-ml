@@ -1,37 +1,16 @@
-"""Module for the MLCorrectionModification class and its factory."""
+"""Module for the MLCorrectionModification class."""
 
 import logging
-from typing import List, Tuple
+from typing import Any, List, Tuple
 
 import openmm as _mm
 
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import BaseModification, Phase
 from .intramolecular import IntraMolecularBondedRemovalModification, IntraMolecularNonBondedExceptionsModification
 from .ml_base_modification import MLBaseModification
 from .ml_potential import MLPotentialModification
 
 logger = logging.getLogger(__name__)
-
-
-class MLCorrectionModificationFactory(BaseModificationFactory):
-    """Factory for creating MLCorrectionModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """Create an instance of MLCorrectionModification.
-
-        Parameters
-        ----------
-        args : list
-            Additional arguments to be passed to the modification.
-        kwargs : dict
-            Additional keyword arguments to be passed to the modification.
-
-        Returns
-        -------
-        MLCorrectionModification
-            The modification to be applied.
-        """
-        return MLCorrectionModification(*args, **kwargs)
 
 
 class MLCorrectionModification(MLBaseModification, BaseModification):
@@ -50,8 +29,8 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
         system: _mm.System,
         alchemical_atoms: List[int],
         lambda_value: float,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Apply the ML interpolation modification to the system.

@@ -55,9 +55,8 @@ options in `modifications_kwargs["MassScaling"]`.
   [groups and dependencies](groups.md).
 - If `apply` needs data that only the creation strategy has, declare it:
   `inputs = ("topology",)`. The strategy then passes it as a keyword argument, computed once per
-  group. Both strategies provide `topology` (OpenMM), `mols` (Sire), `parm7` and `mm_charges`; the
-  OpenFF strategy also provides `positions`, `topology_off`, `original_offxml`, `openmm_charges`,
-  and `top_file`/`crd_file` when EMLE needs them.
+  group. Both strategies provide `topology` (OpenMM); the OpenFF strategy also provides
+  `positions`, `topology_off` and `original_offxml`.
 - To let a Context change your λ without rebuilding the System, keep λ in an OpenMM global
   parameter named by `self.lambda_parameter` and set the class attribute `LAMBDA_PARAMETER`
   (for example `"lambda_mass"`); named groups get the suffix `_<group>` automatically.

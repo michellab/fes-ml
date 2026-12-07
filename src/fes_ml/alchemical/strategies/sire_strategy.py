@@ -2,9 +2,8 @@
 
 import logging
 from copy import deepcopy as _deepcopy
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Optional, Union
 
-import numpy as _np
 import openmm as _mm
 import openmm.app as _app
 import sire as _sr
@@ -42,6 +41,18 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         value would not depend on lambda anyway. Instead, remove that force and switch on the
         ``NonbondedForce`` dispersion correction, as older Sire releases did. The modifications
         then make the correction lambda-dependent (LJSoftCore follows the NonbondedForce setting).
+
+        Parameters
+        ----------
+        context : openmm.Context
+            The Sire Context, which holds the value of ``lrc_background``.
+        system : openmm.System
+            The system to change.
+
+        Raises
+        ------
+        ValueError
+            If the correction is not zero and the system does not have exactly one NonbondedForce.
         """
         for index in reversed(range(system.getNumForces())):
             force = system.getForce(index)
@@ -61,7 +72,19 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
     @staticmethod
     def _kelvin(temperature: Any) -> Optional[float]:
-        """Temperature in K from Sire's dynamics option (e.g. ``"298.15K"``), or None if it cannot be read."""
+        """
+        Return the temperature in K from Sire's dynamics option (e.g. ``"298.15K"``), or None if it cannot be read.
+
+        Parameters
+        ----------
+        temperature : Any
+            The temperature option, such as ``"298.15K"``.
+
+        Returns
+        -------
+        float or None
+            The temperature in kelvin, or None.
+        """
         try:
             return float(_sr.u(str(temperature)).to("K"))
         except Exception:
@@ -83,8 +106,8 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         work_dir: Optional[str] = None,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> AlchemicalState:
         """
         Create an alchemical state for the given λ values using OpenMM Systems created with Sire.
@@ -119,6 +142,10 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         work_dir : str, optional, default=None
             Directory for the files written by the strategy. By default a new ``tmp_fes_ml_sire_*``
             directory in the current directory, unique to this state.
+        *args : Any
+            Not used.
+        **kwargs : Any
+            Not used.
 
         Returns
         -------
@@ -127,7 +154,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         """
         logger.debug("=" * 100)
 
-        # Generate local copies of the dynamics and EMLE kwargs
+        # Generate a local copy of the dynamics kwargs
         dynamics_kwargs = _deepcopy(self._DYNAMIC_KWARGS) if dynamics_kwargs is None else _deepcopy(dynamics_kwargs)
 
         passed_args = locals()
@@ -145,17 +172,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         alchemical_groups = normalise_alchemical_groups(alchemical_atoms)
         all_atoms = all_alchemical_atoms(alchemical_groups)
 
-        # Select the alchemical subsystem
-        alchemical_subsystem = mols.atoms(all_atoms)
-
-        # Write the alchemical subsystem and full system parm7 to temp files
-        alchemical_prm7 = _sr.save(
-            alchemical_subsystem,
-            directory=work_dir,
-            filename="alchemical_subsystem.prm7",
-            format=["prm7"],
-        )
-
+        # Write the full system parm7, for its OpenMM topology
         parm7 = _sr.save(
             mols,
             directory=work_dir,
@@ -184,11 +201,6 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
         # Recent Sire keeps the dispersion correction in a context parameter, which the new Simulation would lose
         self._use_nonbonded_dispersion_correction(omm_context, omm_system)
 
-        def group_parm7(group: str, atoms: List[int]) -> str:
-            if sorted(atoms) == all_atoms:
-                return str(alchemical_prm7[0])
-            return str(_sr.save(mols.atoms(atoms), directory=work_dir, filename=f"alchemical_subsystem_{group}.prm7", format=["prm7"])[0])
-
         base = BaseSystem(
             system=omm_system,
             topology=topology,
@@ -198,9 +210,6 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
             work_dir=work_dir,
             created_work_dir=created_work_dir,
             inputs={
-                "mols": lambda group, atoms: mols,
-                "parm7": group_parm7,
-                "mm_charges": lambda group, atoms: _np.asarray([atom.charge().value() for atom in mols.atoms(atoms)]),
                 "topology": lambda group, atoms: topology,
             },
             platform=omm_platform,

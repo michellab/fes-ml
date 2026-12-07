@@ -6,39 +6,18 @@ At lambda = 0 the original parameters are used; at lambda = 1 those from another
 """
 
 import logging
-from typing import TYPE_CHECKING, List, Union
+from typing import TYPE_CHECKING, Any, List, Union
 
 import openmm as _mm
 import openmm.unit as _unit
 
-from ..._optional import require
-from .base_modification import BaseModification, BaseModificationFactory, Phase
+from .base_modification import BaseModification, Phase
 from .lj_softcore import LJSoftCoreModification
 
 if TYPE_CHECKING:
     from openff.toolkit.topology import Topology as _Topology
 
 logger = logging.getLogger(__name__)
-
-
-class CustomLJModificationFactory(BaseModificationFactory):
-    """Factory for creating CustomLJModification instances."""
-
-    def create_modification(self, *args, **kwargs) -> BaseModification:
-        """
-        Create an instance of CustomLJModification.
-
-        Parameters
-        ----------
-        modification_name : str, optional
-            Custom name for this modification instance.
-
-        Returns
-        -------
-        CustomLJModification
-            Instance of the modification to be applied.
-        """
-        return CustomLJModification(*args, **kwargs)
 
 
 class CustomLJModification(BaseModification):
@@ -62,8 +41,8 @@ class CustomLJModification(BaseModification):
         topology_off: "_Topology",
         alchemical_atoms_only: bool = True,
         non_alchemical_atoms_only: bool = False,
-        *args,
-        **kwargs,
+        *args: Any,
+        **kwargs: Any,
     ) -> _mm.System:
         """
         Interpolate the Lennard-Jones parameters of the alchemical atoms (CustomLJ).
@@ -96,7 +75,8 @@ class CustomLJModification(BaseModification):
         openmm.System
             The modified system.
         """
-        _ForceField = require("CustomLJ", "openff.toolkit").ForceField
+        from openff.toolkit import ForceField as _ForceField
+
         if non_alchemical_atoms_only and alchemical_atoms_only:
             raise ValueError("Cannot set both alchemical_atoms_only and non_alchemical_atoms_only to True.")
 
