@@ -1,4 +1,9 @@
-# fes-ml
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="dev-tools/figures/fes-ml-logo-dark.svg">
+    <img alt="fes-ml" src="dev-tools/figures/fes-ml-logo.svg" width="400">
+  </picture>
+</p>
 
 ![Continuous Integration](https://github.com/michellab/fes-ml/actions/workflows/main.yaml/badge.svg)
 ![Test Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/JMorado/4e01061daef80d7212844cc9cd272a01/raw/fes_ml_pytest_coverage_report_main.json)
