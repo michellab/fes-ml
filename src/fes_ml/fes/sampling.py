@@ -90,6 +90,18 @@ class SamplingMixin(CheckpointMixin):
         alchemical_state.check_integrity()
         return alchemical_state
 
+    def _check_states(self) -> None:
+        """
+        Raise if the alchemical states have not been created.
+
+        Raises
+        ------
+        RuntimeError
+            If there are no alchemical states.
+        """
+        if not self.alchemical_states:
+            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+
     def _windows(self, window: Optional[int], alchemical_state: Optional[AlchemicalState]) -> List[AlchemicalState]:
         """
         Return the states to work on: the one given, or every window if neither is given.
@@ -113,8 +125,7 @@ class SamplingMixin(CheckpointMixin):
         """
         if window is not None or alchemical_state is not None:
             return [self._state(window, alchemical_state)]
-        if not self.alchemical_states:
-            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        self._check_states()
         return [self._state(None, state) for state in self.alchemical_states]
 
     def minimize(
@@ -283,8 +294,7 @@ class SamplingMixin(CheckpointMixin):
         list of list of list of float
             The reduced potentials: for each window k, its samples evaluated in every state l.
         """
-        if not self.alchemical_states:
-            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        self._check_states()
         if self._configurations is not None:
             raise RuntimeError("The checkpoint is from run_replica_exchange: continue it with run_replica_exchange.")
         # Resume from the last checkpoint
@@ -370,8 +380,7 @@ class SamplingMixin(CheckpointMixin):
         ValueError
             If the windows have different temperatures.
         """
-        if not self.alchemical_states:
-            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        self._check_states()
         states = self.alchemical_states
         kT = thermal_energy(states[0])
         if any(abs(thermal_energy(alc) / kT - 1.0) > 1e-12 for alc in states):
@@ -482,8 +491,7 @@ class SamplingMixin(CheckpointMixin):
         ValueError
             If a direction or a number of steps is not valid, or the windows do not share one Context.
         """
-        if not self.alchemical_states:
-            raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        self._check_states()
         unknown = sorted(set(directions) - {"forward", "reverse"})
         if unknown or not directions:
             raise ValueError(f"directions must be 'forward', 'reverse' or both, not {list(directions)}.")

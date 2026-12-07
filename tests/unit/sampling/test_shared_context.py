@@ -10,8 +10,8 @@ import openmm as mm
 import openmm.unit as unit
 import pytest
 
-import fes_ml.fes as fes_module
 from fes_ml import FES, Group
+from fes_ml.alchemical import alchemical_factory
 from fes_ml.alchemical.alchemist import Alchemist
 from fes_ml.alchemical.modifications.base_modification import BaseModification
 from fes_ml.sampling import reduced_potentials
@@ -37,7 +37,7 @@ def toy_factory(monkeypatch, reference_platform):
         built.append(lambda_schedule)
         return toy_alchemical_state(system, reference_platform, _positions(), modifications=dict(lambda_schedule))
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", create)
     return built
 
 

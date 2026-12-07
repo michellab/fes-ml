@@ -4,8 +4,8 @@ import warnings
 
 import pytest
 
-import fes_ml.fes as fes_module
 from fes_ml import FES, Group
+from fes_ml.alchemical import alchemical_factory
 from fes_ml.alchemical.groups import parse_atoms, schedule_from_groups
 
 KNOWN = ["LJSoftCore", "ChargeScaling", "MLPotential", "MLInterpolation"]
@@ -78,7 +78,7 @@ def created(monkeypatch, tmp_path):
         calls.append(kwargs)
         return object()
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", fake_create)
     return FES(output_prefix=str(tmp_path / "fes"), restart=False), calls
 
 

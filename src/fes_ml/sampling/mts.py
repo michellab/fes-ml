@@ -133,8 +133,9 @@ class MTS:
             The force group of each force. A key is the name of a modification, such as
             ``"MLCorrection"``, which gives the group of its forces in every alchemical group, or
             the name of one force. The name of a force wins over the name of a modification.
-        set_reciprocal_space_force_groups: int, Optional, default=None
-            Which group to set the reciprocal space force group to. By default, it is not set separately.
+        set_reciprocal_space_force_groups : int, optional, default=None
+            The force group of the reciprocal-space (PME) part of the NonbondedForce, for example
+            the slow group. By default it stays in the group of the NonbondedForce.
 
         Returns
         -------
@@ -178,7 +179,6 @@ class MTS:
                 else:
                     force.setForceGroup(fastest_group)
 
-                # set the reciprocal force group to the defined group
                 if set_reciprocal_space_force_groups is not None and isinstance(force, _mm.NonbondedForce):
                     force.setReciprocalSpaceForceGroup(set_reciprocal_space_force_groups)
 

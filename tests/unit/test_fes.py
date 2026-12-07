@@ -11,8 +11,8 @@ import numpy as np
 import openmm as mm
 import pytest
 
-import fes_ml.fes as fes_module
 from fes_ml import FES, Group
+from fes_ml.alchemical import alchemical_factory
 
 from .toy_systems import distance, harmonic_pair, harmonic_pair_energy, kT, pair_positions, toy_alchemical_state
 
@@ -101,7 +101,7 @@ def test_recreate_uses_original_strategy_and_kwargs(tmp_path, states, monkeypatc
         calls.append({"strategy_name": strategy_name, "modifications_kwargs": kwargs.get("modifications_kwargs")})
         return states[len(calls) % len(states) - 1]
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", fake_create)
 
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
     fes.create_alchemical_states(groups=_groups([0.0, 1.0], opt=1), strategy_name="openff")
@@ -165,7 +165,7 @@ def test_extra_positional_arguments_are_rejected(tmp_path):
     ],
 )
 def test_invalid_lambda_schedules_are_rejected_before_building_states(tmp_path, schedule, message, monkeypatch):
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("state built"))
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("state built"))
     with pytest.raises(ValueError, match=message):
         group = Group("default", [0])
         for name, values in schedule.items():
@@ -174,7 +174,7 @@ def test_invalid_lambda_schedules_are_rejected_before_building_states(tmp_path, 
 
 
 def test_lambda_outside_unit_interval_warns(tmp_path, states, monkeypatch):
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: states[0])
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", lambda *a, **k: states[0])
     with pytest.warns(UserWarning, match="outside"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.2]))
 
@@ -219,7 +219,7 @@ def test_default_strategy_is_openff(tmp_path, states, monkeypatch):
         used.append(strategy_name)
         return states[0]
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", fake_create)
     FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.0]))
     assert used == ["openff"]
 
@@ -227,7 +227,7 @@ def test_default_strategy_is_openff(tmp_path, states, monkeypatch):
 @pytest.mark.parametrize("given", [{"top_file": "a.prm7"}, {"crd_file": "a.rst7"}, {"top_file": "a.prm7", "crd_file": "a.rst7"}])
 def test_sire_files_without_strategy_name_ask_for_sire(tmp_path, monkeypatch, given):
     """Amber files without strategy_name are for the Sire strategy: say so, do not send them to OpenFF."""
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("no state may be built"))
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("no state may be built"))
     with pytest.raises(ValueError, match="strategy_name='sire'"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.0]), **given)
 
@@ -291,7 +291,7 @@ def test_each_window_gets_its_own_seed(tmp_path, states, monkeypatch):
         seeds.append(kwargs["integrator"].getRandomNumberSeed())
         return states[0]
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", fake_create)
     integrator = mm.LangevinMiddleIntegrator(300, 1, 0.002)
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
     fes.create_alchemical_states(groups=_groups([0.0, 0.5, 1.0]), integrator=integrator)
@@ -408,7 +408,7 @@ def test_recreating_the_states_needs_the_schedule_and_states(tmp_path, states, m
     with pytest.raises(ValueError, match="The checkpoint has no lambda schedule: create the alchemical states again."):
         fes._recreate_alchemical_states()
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *args, **kwargs: "not a state")
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", lambda *args, **kwargs: "not a state")
     fes._lambda_schedule, fes._alchemical_atoms = {"LJSoftCore:default": [1.0, 0.0]}, {"default": [0]}
     with pytest.raises(TypeError, match="alchemical_state must be an AlchemicalState object."):
         fes._recreate_alchemical_states()
@@ -427,7 +427,7 @@ def test_a_pickled_fes_keeps_its_settings_but_not_its_states(tmp_path, states, m
 
     made = []
     monkeypatch.setattr(
-        fes_module.alchemical_factory,
+        alchemical_factory,
         "create_alchemical_state",
         lambda strategy_name, **kwargs: made.append(strategy_name) or states[len(made) - 1],
     )

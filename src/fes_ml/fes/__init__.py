@@ -10,7 +10,6 @@ import logging
 import os
 from typing import Optional
 
-from ..alchemical import AlchemicalState, alchemical_factory as alchemical_factory  # noqa: F401  (tests patch it here)
 from .base import DEFAULT_STRATEGY, Reporters  # noqa: F401  (part of this module's API)
 from .sampling import SamplingMixin
 
