@@ -1,18 +1,15 @@
-# Draft conda-forge recipe of fes-ml (rattler-build format, as staged-recipes takes).
-# To submit: copy this directory to recipes/fes-ml in a fork of conda-forge/staged-recipes,
-# fill in the sha256 of the PyPI sdist, and open a pull request there.
-
 context:
   name: fes-ml
   version: "1.0.0"
+  python_min: "3.11"
 
 package:
   name: ${{ name }}
   version: ${{ version }}
 
 source:
-  url: https://pypi.org/packages/source/f/fes_ml/fes_ml-${{ version }}.tar.gz
-  sha256: FILL_IN_THE_SHA256_OF_THE_SDIST
+  url: https://github.com/michellab/fes-ml/archive/refs/tags/v${{ version }}.tar.gz
+  sha256: FILL_IN_THE_SHA256_OF_THE_TAG_ARCHIVE
 
 build:
   number: 0
@@ -27,7 +24,7 @@ requirements:
   host:
     - python ${{ python_min }}.*
     - pip
-    - setuptools >=42
+    - setuptools >=77
     - wheel
   run:
     - python >=${{ python_min }}
@@ -35,20 +32,10 @@ requirements:
     - numpy
     - networkx
     - h5py
-    # Protocol files and analysis: small, and used by most users
     - pyyaml
     - pydantic >=2
     - pymbar
-  run_constraints:
-    # Optional: each strategy or potential imports these only when it is used
-    - openff-toolkit
-    - openff-interchange
-    - openmm-torch
-    - pytorch
-    - torchani
-    - openmm-ml
     - emle-engine
-    - sire
 
 tests:
   - python:
@@ -62,7 +49,7 @@ tests:
 
 about:
   homepage: https://github.com/michellab/fes-ml
-  summary: Alchemical free energy simulations with ML/MM potentials, on OpenMM.
+  summary: State-of-the-art engine for ML/MM free energy simulations.
   license: MIT
   license_file: LICENSE.md
   documentation: https://github.com/michellab/fes-ml
@@ -70,4 +57,4 @@ about:
 
 extra:
   recipe-maintainers:
-    - FILL_IN_GITHUB_HANDLE
+    - JMorado
