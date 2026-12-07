@@ -90,6 +90,14 @@ print(result.free_energy(unit="kcal/mol"), result.uncertainty(unit="kcal/mol"))
 ## Installation
 
 ```bash
+conda install -c conda-forge -c chemle -c jmorado fes-ml
+```
+
+The package has the core and emle-engine. Install the other packages you use, such as
+`openmm-torch` (for EMLE and the ML potentials), `openff-toolkit` or `pymbar`, from conda-forge.
+To work on fes-ml itself:
+
+```bash
 micromamba env create -f environment.yaml
 micromamba activate fes-ml
 pip install -e .
