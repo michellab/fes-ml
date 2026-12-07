@@ -61,11 +61,11 @@ alchemical_groups:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
 
 sampling:
-  equilibration: {steps: 50_000}
-  production: {iterations: 1000, steps_per_iteration: 500}
+  equilibration: {steps: 100_000}
+  production: {iterations: 1000, steps_per_iteration: 1000}
 
 output: {directory: results}
 ```
@@ -145,7 +145,7 @@ alchemical_groups:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
   nonbonded: {method: pme, cutoff: 10 A}
 ```
 

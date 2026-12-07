@@ -44,7 +44,7 @@ system:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
   nonbonded: {method: pme, cutoff: 10 A}
 ```
 
@@ -82,7 +82,7 @@ fes.create_alchemical_states(
     coordinates_file="system.rst7",
     temperature=298.15 * unit.kelvin,
     pressure=1.0 * unit.atmosphere,
-    timestep=2.0 * unit.femtosecond,
+    timestep=1.0 * unit.femtosecond,
     cutoff=1.0 * unit.nanometer,
     constraints="h-bonds",
 )
@@ -136,7 +136,7 @@ fes.create_alchemical_states(
     forcefields=["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"],
     temperature=298.15 * unit.kelvin,
     pressure=1.0 * unit.atmosphere,
-    timestep=2.0 * unit.femtosecond,
+    timestep=1.0 * unit.femtosecond,
 )
 ```
 

@@ -7,7 +7,6 @@
 
 <p align="center">
   <b>Alchemical free energies with ML/MM potentials</b><br>
-  <i>From MM to machine learning potentials, on OpenMM.</i>
 </p>
 
 <p align="center">
@@ -50,11 +49,11 @@ alchemical_groups:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
 
 sampling:
-  equilibration: {steps: 50_000}
-  production: {iterations: 1000, steps_per_iteration: 500}
+  equilibration: {steps: 100_000}
+  production: {iterations: 1000, steps_per_iteration: 1000}
 
 output: {directory: results}
 ```
@@ -90,8 +89,8 @@ fes.create_alchemical_states(
     smiles_solvent="O",
 )
 fes.minimize(max_iterations=1000)
-fes.equilibrate(50_000)
-fes.run_production_batch(niterations=1000, nsteps=500)   # writes benzene_window_<k>.h5
+fes.equilibrate(100_000)
+fes.run_production_batch(niterations=1000, nsteps=1000)   # writes benzene_window_<k>.h5
 
 result = analysis.mbar(analysis.load_windows(glob.glob("benzene_window_*.h5")), decorrelate=True)
 print(result.free_energy(unit="kcal/mol"), result.uncertainty(unit="kcal/mol"))

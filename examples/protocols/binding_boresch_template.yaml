@@ -43,14 +43,14 @@ alchemical_groups:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
   nonbonded: {method: pme, cutoff: 10 A, dispersion_correction: true}
   platform: CUDA                    # the name of an OpenMM platform
 
 sampling:
   minimisation: {max_iterations: 1000}
-  equilibration: {steps: 100_000}
-  production: {iterations: 2000, steps_per_iteration: 500}
+  equilibration: {steps: 200_000}
+  production: {iterations: 2000, steps_per_iteration: 1000}
 
 checkpoint: {every: 50}
 output: {directory: results/binding}

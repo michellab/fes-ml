@@ -35,13 +35,13 @@ alchemical_groups:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
   nonbonded: {method: pme, cutoff: 10 A}
 
 sampling:
   minimisation: {max_iterations: 1000}
-  equilibration: {steps: 50_000}                                 # 100 ps
-  production: {iterations: 1000, steps_per_iteration: 500}      # 1000 samples, 1 ps apart
+  equilibration: {steps: 100_000}                                # 100 ps
+  production: {iterations: 1000, steps_per_iteration: 1000}     # 1000 samples, 1 ps apart
 
 checkpoint: {every: 50}
 output: {directory: results/hydration}

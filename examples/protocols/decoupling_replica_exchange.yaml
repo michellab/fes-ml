@@ -36,15 +36,15 @@ alchemical_groups:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
   nonbonded: {method: pme, cutoff: 10 A}
   shared_context: true              # all windows in one Context: less GPU memory
 
 sampling:
   minimisation: {max_iterations: 1000}
-  equilibration: {steps: 50_000}
+  equilibration: {steps: 100_000}
   # A swap is tried after each iteration: every 1 ps.
-  production: {method: replica-exchange, iterations: 1000, steps_per_iteration: 500}
+  production: {method: replica-exchange, iterations: 1000, steps_per_iteration: 1000}
 
 checkpoint: {every: 50}
 output: {directory: results/replica_exchange}

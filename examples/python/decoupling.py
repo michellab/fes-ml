@@ -25,9 +25,9 @@ import openmm.unit as unit
 from fes_ml import FES, Group, analysis, config_logger
 
 OUTPUT = "decoupling"  # the directory of the output files
-EQUILIBRATION_STEPS = 50_000  # 100 ps at 2 fs
+EQUILIBRATION_STEPS = 100_000  # 100 ps at 1 fs
 ITERATIONS = 1000  # samples in each window
-STEPS_PER_ITERATION = 500  # 1 ps between samples
+STEPS_PER_ITERATION = 1000  # 1 ps between samples
 
 # Benzene is the first molecule: atoms 0 to 11. Window 0 is the coupled solute. The charges go
 # first, then the Lennard-Jones terms.
@@ -47,7 +47,7 @@ def create_states(fes: FES) -> None:
         forcefields=["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"],
         temperature=298.15 * unit.kelvin,
         pressure=1.0 * unit.atmosphere,
-        timestep=2.0 * unit.femtosecond,
+        timestep=1.0 * unit.femtosecond,
     )
 
 
