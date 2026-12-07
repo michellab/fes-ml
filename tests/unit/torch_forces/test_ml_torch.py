@@ -12,9 +12,9 @@ torch = pytest.importorskip("torch")
 torchani = pytest.importorskip("torchani")
 openmmtorch = pytest.importorskip("openmmtorch")
 
-from fes_ml._torch.models import whole  # noqa: E402
 from fes_ml.alchemical.modifications import ml_potential  # noqa: E402
 from fes_ml.alchemical.modifications.ml_potential import MLPotentialModification  # noqa: E402
+from fes_ml.torch_forces.models import whole  # noqa: E402
 
 # emle-engine's ANI-2x sums in another order than TorchANI's: float32 energies of about -2e5 kJ/mol
 ENERGY_TOLERANCE = 0.05  # kJ/mol
@@ -126,7 +126,7 @@ ALA2_ANGSTROM = [
 def test_ani_networks_match_torchani(model_index):
     """fes-ml's per-element networks in emle-engine's ANI2xEMLE give TorchANI's energy and forces."""
     emle_models = pytest.importorskip("emle.models")
-    from fes_ml._torch.models import ANINetworks
+    from fes_ml.torch_forces.models import ANINetworks
 
     model = emle_models.ANI2xEMLE(model_index=model_index, device=torch.device("cpu"), dense_aev=True)
     ANINetworks.install(model, ALA2_NUMBERS)

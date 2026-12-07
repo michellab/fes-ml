@@ -1,12 +1,18 @@
-"""Free Energy Simulation (FES) module."""
+"""
+The :class:`FES` class: it creates the alchemical states of each window and samples them.
+
+Its parts are in this package: ``base`` (shared attributes), ``states`` (building the states),
+``checkpointing`` (checkpoints, provenance and window files) and ``sampling`` (minimisation,
+equilibration, production, replica exchange and switching).
+"""
 
 import logging
 import os
 from typing import Optional
 
-from ._fes.base import DEFAULT_STRATEGY, Reporters  # noqa: F401  (part of this module's API)
-from ._fes.sampling import SamplingMixin
-from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory  # noqa: F401  (tests patch it here)
+from ..alchemical import AlchemicalState, alchemical_factory as alchemical_factory  # noqa: F401  (tests patch it here)
+from .base import DEFAULT_STRATEGY, Reporters  # noqa: F401  (part of this module's API)
+from .sampling import SamplingMixin
 
 logger = logging.getLogger(__name__)
 

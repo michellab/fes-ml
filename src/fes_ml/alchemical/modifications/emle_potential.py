@@ -206,8 +206,8 @@ class EMLEPotentialModification(BaseModification):
         import emle.models as emle_models
         import torch
 
-        from ..._torch import models
-        from ..._torch.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
+        from ...torch_forces import models
+        from ...torch_forces.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
 
         self._check_options(kwargs)
         if topology is None:

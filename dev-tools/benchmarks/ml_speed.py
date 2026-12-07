@@ -93,7 +93,7 @@ def main() -> None:
     if args.report:
         import logging
 
-        from fes_ml._torch import force as torch_force
+        from fes_ml.torch_forces import force as torch_force
 
         logging.basicConfig(level=logging.WARNING, format="%(name)s %(levelname)s: %(message)s")
         logging.getLogger("fes_ml").setLevel(logging.INFO)
@@ -212,7 +212,7 @@ def main() -> None:
         import numpy as np
         import torch
 
-        from fes_ml._torch.models import _angstrom, whole
+        from fes_ml.torch_forces.models import _angstrom, whole
 
         now = state.context.getState(getPositions=True)
         positions = torch.tensor(now.getPositions(asNumpy=True).value_in_unit(unit.nanometer), device="cuda")

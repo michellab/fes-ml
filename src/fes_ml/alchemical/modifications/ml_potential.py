@@ -108,7 +108,7 @@ def _python_torch_force() -> bool:
     """Return True if openmm-torch is installed and has PythonTorchForce."""
     if not _has_module("openmmtorch"):
         return False
-    from ..._torch.force import has_python_torch_force
+    from ...torch_forces.force import has_python_torch_force
 
     return has_python_torch_force()
 
@@ -352,8 +352,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         """
         import torch
 
-        from ..._torch import models
-        from ..._torch.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
+        from ...torch_forces import models
+        from ...torch_forces.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
         from .ml_interpolation import MLInterpolationModification
 
         device = torch.device(options.get("device") or ("cuda" if torch.cuda.is_available() else "cpu"))

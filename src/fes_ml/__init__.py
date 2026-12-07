@@ -3,12 +3,12 @@
 __version__ = "1.0.0"
 __author__ = "Joao Morado"
 
-from ._torch import cuda as _cuda
 from .alchemical.groups import Group
 from .fes import FES
 from .io import provenance
 from .io.log import config_logger
 from .sampling.mts import MTS
+from .torch_forces import cuda as _cuda
 
 __all__ = ["FES", "MTS", "Group", "config_logger", "provenance", "share_cuda_context"]
 

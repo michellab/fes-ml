@@ -109,7 +109,7 @@ def without_torch_compile():
     pytest.importorskip("torch")
     import torch._dynamo
 
-    from fes_ml._torch.models import TorchMDNetEnergy
+    from fes_ml.torch_forces.models import TorchMDNetEnergy
 
     if TorchMDNetEnergy.compile_safe:
         yield

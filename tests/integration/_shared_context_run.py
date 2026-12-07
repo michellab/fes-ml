@@ -15,7 +15,7 @@ import openmm as mm
 import openmm.unit as unit
 
 from fes_ml import share_cuda_context
-from fes_ml._torch import cuda as _cuda_context
+from fes_ml.torch_forces import cuda as _cuda_context
 
 shared = sys.argv[1].startswith("shared")
 if sys.argv[1] == "shared-serial":
@@ -25,8 +25,8 @@ if shared:
 
 import torch  # noqa: E402
 
-from fes_ml._torch import force as _torch_force  # noqa: E402
 from fes_ml.alchemical.modifications.emle_potential import EMLEPotentialModification  # noqa: E402
+from fes_ml.torch_forces import force as _torch_force  # noqa: E402
 
 calls = {"n": 0}
 _call = _torch_force.PythonComputation.__call__

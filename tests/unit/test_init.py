@@ -3,7 +3,7 @@
 import importlib
 
 import fes_ml
-from fes_ml._torch import cuda
+from fes_ml.torch_forces import cuda
 
 
 def test_share_cuda_context_asks_the_cuda_module(monkeypatch):
