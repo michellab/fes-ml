@@ -1,0 +1,31 @@
+name: Conda package
+
+# Build the conda package of a tagged release and upload it to the channel. Needs the repository
+# secret ANACONDA_API_TOKEN and the repository variable ANACONDA_OWNER (the channel).
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  conda:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag is the version
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/fes_ml/__init__.py)
+          test "v$version" = "$GITHUB_REF_NAME"
+
+      - name: Install rattler-build
+        run: |
+          curl -fsSL -o rattler-build https://github.com/prefix-dev/rattler-build/releases/latest/download/rattler-build-x86_64-unknown-linux-musl
+          chmod +x rattler-build
+
+      - name: Build
+        run: ./rattler-build build -r dev-tools/conda-recipe/recipe.yaml -c conda-forge -c chemle --output-dir output
+
+      - name: Upload
+        env:
+          ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
+        run: ./rattler-build upload anaconda -o "${{ vars.ANACONDA_OWNER }}" --api-key "$ANACONDA_API_TOKEN" output/noarch/*.conda
