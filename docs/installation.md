@@ -9,8 +9,8 @@ Install only the extras that you use.
 |---|---|---|
 | `openff` | the OpenFF creation strategy (the default), `CustomLJ` | `openff-toolkit`, `openff-interchange` |
 | `sire` | the sire creation strategy (Amber files). Only this strategy needs Sire. | `sire` |
-| `ml` | `MLPotential`, `MLInterpolation`, `MLCorrection` | `openmm-ml`, `openmm-torch`, `torch`, `torchani` |
-| `emle` | `EMLEPotential` (electrostatic embedding) | `emle-engine`, `openmm-torch`, `torch` |
+| `ml` | `MLPotential`, `MLInterpolation`, `MLCorrection` | `openmm-ml`, `openmmtorch`, `torch`, `torchani` |
+| `emle` | `EMLEPotential` (electrostatic embedding) | `emle-engine`, `openmmtorch`, `torch` |
 | `analysis` | MBAR and BAR | `pymbar` |
 | `viz` | plots | `matplotlib` |
 | `dev` | tests, linting, type checks | `pytest`, `ruff`, `mypy`, `pre-commit` |
@@ -20,7 +20,17 @@ Install only the extras that you use.
 to 1.8 gives a tenth of the true ANI forces (openmm/openmm-ml#177). The other models come from
 openmm-ml.
 
-## With conda or mamba
+## The conda package
+
+```bash
+conda install -c conda-forge -c chemle -c jmorado fes-ml
+```
+
+The package has the core and emle-engine, from the `chemle` channel. Add the packages of the
+extras you use from conda-forge. EMLE and the ML potentials need openmm-torch, for example
+`conda install -c conda-forge openmm-torch openmm-ml openff-toolkit pymbar`.
+
+## From source, with conda or mamba
 
 Install OpenMM with CUDA, PyTorch and the OpenFF toolkit with conda or mamba. The
 environment file installs all the packages but Sire:
