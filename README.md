@@ -5,9 +5,20 @@
   </picture>
 </p>
 
-![Continuous Integration](https://github.com/michellab/fes-ml/actions/workflows/main.yaml/badge.svg)
-![Test Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/JMorado/4e01061daef80d7212844cc9cd272a01/raw/fes_ml_pytest_coverage_report_main.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
+<p align="center">
+  <b>Alchemical free energies with ML/MM potentials</b><br>
+  <i>From MM to machine learning potentials, on OpenMM.</i>
+</p>
+
+<p align="center">
+  <a href="https://github.com/michellab/fes-ml/actions/workflows/main.yaml"><img src="https://github.com/michellab/fes-ml/actions/workflows/main.yaml/badge.svg" alt="CI"></a>
+  <a href="https://michellab.github.io/fes-ml"><img src="https://github.com/michellab/fes-ml/actions/workflows/docs.yaml/badge.svg" alt="Documentation"></a>
+  <img src="https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/JMorado/4e01061daef80d7212844cc9cd272a01/raw/fes_ml_pytest_coverage_report_main.json" alt="Test coverage">
+  <a href="https://anaconda.org/jmorado/fes-ml"><img src="https://img.shields.io/conda/vn/jmorado/fes-ml.svg?label=conda" alt="Conda version"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/platform-Linux-lightgrey.svg" alt="Platform: Linux">
+</p>
 
 fes-ml runs alchemical free energy calculations on [OpenMM](https://openmm.org), with MM and
 hybrid machine learning / molecular mechanics (ML/MM) potentials. You choose groups of
