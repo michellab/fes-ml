@@ -10,12 +10,12 @@ switches, and BAR on both (Crooks)::
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import numpy.typing as npt
 
-from .mbar import GAS_CONSTANT_KJ, _scale
+from .mbar import GAS_CONSTANT_KJ, _scale, restraint_correction
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +27,15 @@ class NEQResult:
 
     ``estimates`` maps each estimator ("bar", "jarzynski_forward", "jarzynski_reverse") to the free
     energy of the last state minus that of the first, in kT, and its statistical uncertainty.
+    ``standard_state_correction`` is the correction of the Boresch restraints, in kT (see
+    :func:`fes_ml.analysis.mbar.restraint_correction`).
     """
 
     estimates: Dict[str, Tuple[float, float]]
     forward_work: np.ndarray  # reduced work of each forward switch
     reverse_work: np.ndarray  # reduced work of each reverse switch
     temperature_K: float
+    standard_state_correction: float = 0.0
 
     @property
     def kT_kj_mol(self) -> float:
@@ -92,7 +95,7 @@ class NEQResult:
 
     def leg_free_energy(self, unit: str = "kJ/mol") -> float:
         """
-        Return the free energy of the leg: :meth:`free_energy` with the default estimator.
+        Return the free energy of the leg: :meth:`free_energy` with the default estimator, plus the standard-state correction.
 
         With it, :func:`fes_ml.analysis.combine_legs` takes switching results as legs.
 
@@ -104,9 +107,9 @@ class NEQResult:
         Returns
         -------
         float
-            The free energy of the last state minus that of the first, in ``unit``.
+            The free energy of the leg, in ``unit``. Its uncertainty is that of :meth:`free_energy`.
         """
-        return self.free_energy(unit=unit)
+        return self.free_energy(unit=unit) + self.standard_state_correction * _scale(self.kT_kj_mol, unit)
 
     def _estimate(self, estimator: Optional[str]) -> Tuple[float, float]:
         """
@@ -152,6 +155,7 @@ class NEQResult:
             "uncertainty_kj_mol": self.uncertainty(),
             "free_energy_kcal_mol": self.free_energy(unit="kcal/mol"),
             "uncertainty_kcal_mol": self.uncertainty(unit="kcal/mol"),
+            "standard_state_correction_kj_mol": self.standard_state_correction * self.kT_kj_mol,
             "estimates_kT": {name: {"free_energy": value, "uncertainty": error} for name, (value, error) in self.estimates.items()},
             "forward_work_kT": self.forward_work.tolist(),
             "reverse_work_kT": self.reverse_work.tolist(),
@@ -255,7 +259,12 @@ def bar(forward_work: npt.ArrayLike, reverse_work: npt.ArrayLike) -> Tuple[float
     return float(result["Delta_f"]), float(result["dDelta_f"])
 
 
-def neq(forward_work: Optional[npt.ArrayLike], reverse_work: Optional[npt.ArrayLike], temperature_K: float) -> NEQResult:
+def neq(
+    forward_work: Optional[npt.ArrayLike],
+    reverse_work: Optional[npt.ArrayLike],
+    temperature_K: float,
+    provenance: Optional[List[Dict[str, Any]]] = None,
+) -> NEQResult:
     """
     Return the free energy from the works of non-equilibrium switches.
 
@@ -269,6 +278,9 @@ def neq(forward_work: Optional[npt.ArrayLike], reverse_work: Optional[npt.ArrayL
         The work of each switch from the last state to the first, in kT.
     temperature_K : float
         The temperature of the switches.
+    provenance : list of dict, optional
+        The provenance records of the switching file. Its Boresch restraints give the
+        standard-state correction.
 
     Returns
     -------
@@ -293,4 +305,5 @@ def neq(forward_work: Optional[npt.ArrayLike], reverse_work: Optional[npt.ArrayL
         estimates["jarzynski_reverse"] = (-value, error)
     for name, (value, error) in estimates.items():
         logger.info(f"{name}: {value:.3f} +- {error:.3f} kT")
-    return NEQResult(estimates=estimates, forward_work=forward, reverse_work=reverse, temperature_K=float(temperature_K))
+    correction = restraint_correction(provenance or [], float(temperature_K))
+    return NEQResult(estimates, forward, reverse, float(temperature_K), standard_state_correction=correction)

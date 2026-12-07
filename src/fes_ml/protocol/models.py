@@ -19,7 +19,7 @@ from pydantic_core import PydanticCustomError
 
 SCHEMA_VERSION = 2
 
-_UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps", "mass": "3 amu"}
+UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps", "mass": "3 amu"}
 
 NONBONDED_METHODS = ("pme", "reaction-field", "none")
 CONSTRAINTS = ("none", "h-bonds")
@@ -232,7 +232,7 @@ def _quantity_schema(kind: str) -> Dict[str, Any]:
     dict of str to Any
         The JSON Schema: text, with an example.
     """
-    return {"type": "string", "examples": [_UNIT_EXAMPLES[kind]], "description": f"A {kind} with its unit."}
+    return {"type": "string", "examples": [UNIT_EXAMPLES[kind]], "description": f"A {kind} with its unit."}
 
 
 def _choice(options: Sequence[str], message: Optional[Callable[[Any], str]] = None) -> Callable[[Any], None]:
@@ -296,8 +296,8 @@ def _check_atoms(value: Any) -> None:
 
 def _check_windows(value: Any) -> None:
     """Raise if ``value`` is not "all" or a list of window indices."""
-    if value != "all" and (not isinstance(value, list) or not all(isinstance(w, int) and not isinstance(w, bool) for w in value)):
-        raise _problem("use 'all' or a list of window indices.")
+    if value != "all" and (not isinstance(value, list) or not value or not all(isinstance(w, int) and not isinstance(w, bool) for w in value)):
+        raise _problem("use 'all' or a non-empty list of window indices.")
 
 
 # "ligand", or "resname" and one or more residue names
@@ -388,7 +388,7 @@ Selection = Annotated[
     _keep(_check_selection),
     WithJsonSchema(_optional({"type": "string", "pattern": f"^({SELECTION_PATTERN})$", "examples": ["ligand", "resname LIG"]})),
 ]
-Windows = Annotated[Any, _keep(_check_windows), WithJsonSchema({"anyOf": [{"const": "all"}, {"type": "array", "items": _INT}]})]
+Windows = Annotated[Any, _keep(_check_windows), WithJsonSchema({"anyOf": [{"const": "all"}, {"type": "array", "items": _INT, "minItems": 1}]})]
 Strategy = Annotated[Any, _keep(_choice(STRATEGIES, _strategy_message)), WithJsonSchema({"enum": list(STRATEGIES)})]
 NonbondedMethod = Annotated[Any, _keep(_choice(NONBONDED_METHODS)), WithJsonSchema({"enum": list(NONBONDED_METHODS)})]
 ConstraintsName = Annotated[Any, _keep(_choice(CONSTRAINTS)), WithJsonSchema({"enum": list(CONSTRAINTS)})]

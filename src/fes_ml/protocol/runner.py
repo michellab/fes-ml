@@ -101,7 +101,8 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
             reporters=_trajectory_reporters(protocol, append=restarted),
         )
 
-    if analyse and len(protocol.window_files()) == protocol.n_windows:
+    # Other jobs may still be running windows: analyse only when every window has all its samples
+    if analyse and all(_window_complete(protocol, w) for w in range(protocol.n_windows)):
         return analyse_protocol(protocol)
     return None
 
@@ -321,7 +322,7 @@ def analyse_protocol(protocol: Protocol) -> Any:
     settings = protocol.data["analysis"]
     if protocol.data["sampling"]["production"]["method"] == "switching":
         data = read_switching(switching_file(protocol.prefix))
-        result: Any = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K)
+        result: Any = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K, data.provenance)
     else:
         windows = analysis.load_windows(protocol.window_files())
         result = analysis.mbar(windows, discard=settings["discard"], decorrelate=settings["decorrelate"])

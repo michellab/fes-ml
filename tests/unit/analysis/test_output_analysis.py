@@ -177,7 +177,7 @@ def test_windows_from_another_setup_need_allow_mixed(tmp_path, states):
 def test_command_prints_and_writes_the_result(tmp_path, capsys):
     pytest.importorskip("pymbar")
     paths = _harmonic_windows(tmp_path, n_samples=500)
-    assert analyse_command.main([*paths, "--json", str(tmp_path / "result.json")]) == 0
+    assert analyse_command.main([*paths, "--no-decorrelate", "--json", str(tmp_path / "result.json")]) == 0
     printed = capsys.readouterr().out
     assert "kJ/mol" in printed and "kcal/mol" in printed
     with open(tmp_path / "result.json") as handle:
@@ -193,3 +193,19 @@ def test_newer_file_format_is_refused(tmp_path):
         handle.attrs["format"] = output.FORMAT + 1
     with pytest.raises(ValueError, match="update fes-ml"):
         output.read_window(path)
+
+
+def test_switching_result_adds_the_standard_state_correction_to_the_leg(monkeypatch):
+    import sys
+
+    from fes_ml.analysis import neq
+
+    # The module, not the function of the same name that fes_ml.analysis exports
+    neq_module = sys.modules["fes_ml.analysis.neq"]
+    monkeypatch.setattr(neq_module, "restraint_correction", lambda provenance, temperature_K: 2.0 if provenance else 0.0)
+    works = [1.0, 1.2, 0.8, 1.1]
+    plain = neq(works, None, 300.0)
+    restrained = neq(works, None, 300.0, provenance=[{"boresch_restraints": [{}]}])
+    assert plain.standard_state_correction == 0.0
+    assert restrained.leg_free_energy(unit="kT") == pytest.approx(plain.leg_free_energy(unit="kT") + 2.0)
+    assert restrained.free_energy() == pytest.approx(plain.free_energy())

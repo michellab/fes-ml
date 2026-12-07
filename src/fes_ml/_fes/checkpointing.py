@@ -71,6 +71,9 @@ class CheckpointMixin(StatesMixin):
         """
         Restore the state of the run from a checkpoint.
 
+        The output prefix and the checkpoint frequency are not restored: the values given to this
+        run apply, so a moved output directory or a new frequency takes effect.
+
         Parameters
         ----------
         checkpoint : Checkpoint
@@ -88,10 +91,6 @@ class CheckpointMixin(StatesMixin):
         self._strategy_name = checkpoint.strategy_name
         self._create_alchemical_states_args = checkpoint.create_args
         self._create_alchemical_states_kwargs = checkpoint.create_kwargs
-        if checkpoint.output_prefix is not None:
-            self.output_prefix = checkpoint.output_prefix
-        if checkpoint.checkpoint_frequency is not None:
-            self.checkpoint_frequency = checkpoint.checkpoint_frequency
         self._provenance = list(checkpoint.provenance or [])
         self._configurations = None
         if checkpoint.replica_positions_nm is not None:

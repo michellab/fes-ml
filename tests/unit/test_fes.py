@@ -229,7 +229,8 @@ def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
         pickle.dump(legacy, handle)
 
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=True)
-    assert (fes._iter, fes._alc_id, fes.checkpoint_frequency, fes._strategy_name) == (2, 1, 5, "sire")
+    # The checkpoint frequency of this run applies, not the one in the checkpoint
+    assert (fes._iter, fes._alc_id, fes.checkpoint_frequency, fes._strategy_name) == (2, 1, 10, "sire")
     assert fes._U_kl == legacy["_U_kl"] and fes._U_kln == legacy["_U_kln"]
     np.testing.assert_allclose(fes._positions, np.array(positions.value_in_unit(unit.nanometer)))
 

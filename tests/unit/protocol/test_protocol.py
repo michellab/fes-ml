@@ -576,7 +576,7 @@ def test_sire_takes_the_platform():
             "alchemical_groups.ligand.atoms: give a list of atom indices, or text such as '0-11'.",
         ),
         (_with(SIRE, "dynamics.shared_context", "yes"), "dynamics.shared_context: expected true or false."),
-        (_with(SIRE, "execution.windows", "first"), "execution.windows: use 'all' or a list of window indices."),
+        (_with(SIRE, "execution.windows", "first"), "execution.windows: use 'all' or a non-empty list of window indices."),
         (_with(SIRE, "dynamics.platform", "GPU"), "dynamics.platform: use one of ['Reference', 'CPU', 'CUDA', 'OpenCL', 'HIP', 'Metal']."),
         (_with(OPENFF, "system.ligand.sdf", "benzene.sdf"), "system.ligand: give one of smiles or sdf"),
     ],
@@ -800,3 +800,10 @@ def test_the_command_module_runs_as_a_script(monkeypatch, capsys):
             runpy.run_module("fes_ml.cli.main", run_name="__main__")
     assert error.value.code == 0
     assert json.loads(capsys.readouterr().out)["title"] == "fes-ml protocol"
+
+
+def test_a_mass_without_a_unit_gives_an_example():
+    from fes_ml.protocol import schema
+
+    with pytest.raises(ValueError, match="for example '3 amu'"):
+        schema.quantity("3", "mass")

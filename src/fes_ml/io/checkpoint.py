@@ -9,6 +9,7 @@ arbitrary objects (integrators, quantities). Checkpoints written by older versio
 ``FES.__dict__``, are read too.
 """
 
+import os
 import pickle
 from dataclasses import dataclass, fields
 from typing import Any, Dict, List, Optional, Tuple
@@ -61,8 +62,11 @@ class Checkpoint:
             The path of the checkpoint file.
         """
         data = {"format": FORMAT, **{f.name: getattr(self, f.name) for f in fields(self)}}
-        with open(path, "wb") as handle:
+        # Write a new file and then rename it, so a job killed while writing keeps the last checkpoint
+        tmp = f"{path}.tmp"
+        with open(tmp, "wb") as handle:
             pickle.dump(data, handle)
+        os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: str) -> "Checkpoint":

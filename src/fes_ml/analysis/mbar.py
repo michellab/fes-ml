@@ -455,8 +455,27 @@ def standard_state_correction(windows: Windows) -> float:
     float
         The correction in kT, summed over the restraints. 0 if the run has no restraint.
     """
+    return restraint_correction(windows.provenance, windows.temperature_K)
+
+
+def restraint_correction(provenance: List[Dict[str, Any]], temperature_K: float) -> float:
+    """
+    Return the standard-state correction of the Boresch restraints in provenance records, in kT.
+
+    Parameters
+    ----------
+    provenance : list of dict
+        The provenance records of a run. The restraints are those of the first record.
+    temperature_K : float
+        The temperature of the run.
+
+    Returns
+    -------
+    float
+        The correction in kT, summed over the restraints. 0 if the run has no restraint.
+    """
     from ..alchemical.modifications.boresch_restraint import BoreschRestraintModification
 
-    restraints = windows.provenance[0].get("boresch_restraints", []) if windows.provenance else []
-    correction = sum(BoreschRestraintModification.standard_state_correction(r, windows.temperature_K) for r in restraints)
-    return float(correction) / (GAS_CONSTANT_KJ * windows.temperature_K)
+    restraints = provenance[0].get("boresch_restraints", []) if provenance else []
+    correction = sum(BoreschRestraintModification.standard_state_correction(r, temperature_K) for r in restraints)
+    return float(correction) / (GAS_CONSTANT_KJ * temperature_K)

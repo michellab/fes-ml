@@ -42,7 +42,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     run = commands.add_parser("run", help="run a protocol")
     run.add_argument("protocol")
     run.add_argument("--window", type=int, action="append", help="run this window only (give it more than once for more windows)")
-    run.add_argument("--no-analysis", action="store_true", help="do not run MBAR when all windows are complete")
+    run.add_argument("--no-analysis", action="store_true", help="do not compute the free energies when all windows are complete")
 
     commands.add_parser("schema", help="print the JSON Schema of protocol files, for editors")
 
@@ -80,6 +80,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except _protocol.ProtocolError as error:
         print(f"fes-ml: {error}", file=sys.stderr)
         return 2
+    except ValueError as error:
+        if args.command != "analyse":
+            raise
+        print(f"fes-ml: {error}", file=sys.stderr)
+        return 2
 
 
 def _analyse(inputs: List[str]) -> int:
@@ -96,7 +101,10 @@ def _analyse(inputs: List[str]) -> int:
     int
         The exit status: 0 on success.
     """
-    if len(inputs) == 1 and inputs[0].endswith((".yaml", ".yml")):
+    protocols = [path for path in inputs if path.endswith((".yaml", ".yml"))]
+    if protocols and len(inputs) > 1:
+        raise _protocol.ProtocolError("give a protocol file alone: set the analysis options in its analysis section.")
+    if protocols:
         protocol = _protocol.load(inputs[0])
         print_result(_protocol.analyse_protocol(protocol))
         return 0

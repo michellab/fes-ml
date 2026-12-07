@@ -386,8 +386,10 @@ class SamplingMixin(CheckpointMixin):
             "acceptance_rates": self.acceptance_rates,
             "replicas": self._replicas,
         }
-        with open(self.replica_exchange_file, "w") as handle:
+        tmp = f"{self.replica_exchange_file}.tmp"
+        with open(tmp, "w") as handle:
             json.dump(statistics, handle, indent=1)
+        os.replace(tmp, self.replica_exchange_file)
 
     def run_replica_exchange(
         self, niterations: int, nsteps: int, reporters: Reporters = None, seed: Optional[int] = None

@@ -7,7 +7,6 @@ filled in. See the "Protocol files" page of the user guide for the format.
 
 import copy
 import difflib
-import glob
 import logging
 import os
 import re
@@ -260,12 +259,13 @@ class Protocol:
         Returns
         -------
         list of str
-            The sorted paths of the window output files in the output directory.
+            The paths of the window output files in the output directory, in window order.
         """
-        pattern = os.path.join(self.output_dir, "window_*", f"{self.data['name']}_window_*.h5")
-        if self.replica_exchange:
-            pattern = f"{self.prefix}_window_*.h5"
-        return sorted(glob.glob(pattern))
+        from ..io.output import window_file
+
+        prefixes = [self.prefix if self.replica_exchange else self.window_prefix(k) for k in range(self.n_windows)]
+        paths = [window_file(prefix, k) for k, prefix in enumerate(prefixes)]
+        return [path for path in paths if os.path.exists(path)]
 
     def windows(self) -> List[int]:
         """
@@ -527,28 +527,11 @@ def quantity(text: Any, kind: str) -> _unit.Quantity:
     match = re.fullmatch(r"\s*([-+]?[0-9][0-9_]*\.?[0-9_]*(?:[eE][-+]?[0-9]+)?)\s*(\S.*?)?\s*", str(text))
     units = _UNITS[kind]
     if not match or not match.group(2):
-        raise ValueError(f"{text!r} is not a {kind} with a unit, for example '{_example(kind)}'.")
+        raise ValueError(f"{text!r} is not a {kind} with a unit, for example '{models.UNIT_EXAMPLES[kind]}'.")
     unit = match.group(2).replace(" ", "")
     if unit not in units:
         raise ValueError(f"{text!r} has the unit {unit!r}. Use one of {sorted(units)}.")
     return float(match.group(1).replace("_", "")) * units[unit]
-
-
-def _example(kind: str) -> str:
-    """
-    Return an example of a quantity of ``kind``, for error messages.
-
-    Parameters
-    ----------
-    kind : str
-        The kind of quantity: "temperature", "time", "length", "pressure" or "rate".
-
-    Returns
-    -------
-    str
-        An example value with its unit.
-    """
-    return {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps"}[kind]
 
 
 def _atoms_text(group: Dict[str, Any]) -> str:
