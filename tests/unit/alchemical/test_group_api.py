@@ -93,13 +93,10 @@ def test_fes_builds_windows_from_groups(created):
     assert calls[0]["modifications_kwargs"] == {"LJSoftCore:ligand": {"alpha": 0.5}}
 
 
-@pytest.mark.parametrize("removed", ["lambda_schedule", "alchemical_atoms", "modifications_kwargs", "emle_kwargs"])
-def test_the_arguments_of_fes_ml_0_4_are_refused(created, removed):
+def test_groups_must_be_a_list_of_groups(created):
     fes, calls = created
-    with pytest.raises(TypeError, match=f"{removed}.*since fes-ml 1.0"):
-        fes.create_alchemical_states(groups=[Group("a", [0]).add("LJSoftCore", [1.0])], **{removed: {}})
-    with pytest.raises(TypeError, match="Give groups"):
-        fes.create_alchemical_states({"LJSoftCore": [1.0, 0.0]}, [0, 1])  # the positional form of 0.4
+    with pytest.raises(TypeError, match="groups must be a list of fes_ml.Group"):
+        fes.create_alchemical_states({"LJSoftCore": [1.0, 0.0]})
     assert not calls
 
 

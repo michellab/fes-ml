@@ -22,8 +22,6 @@ from ..alchemical.groups import GROUP_NAME_PATTERN
 from ..alchemical.presets import PRESETS
 from ..utils import is_number
 
-SCHEMA_VERSION = 2
-
 UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps", "mass": "3 amu"}
 
 NONBONDED_METHODS = ("pme", "reaction-field", "none")
@@ -654,7 +652,6 @@ class Analysis(_Section):
 class ProtocolModel(_Section):
     """A protocol file."""
 
-    schema_version: int = SCHEMA_VERSION
     name: Name = "fes"
     description: str = ""
     system: System = Field(default_factory=System)

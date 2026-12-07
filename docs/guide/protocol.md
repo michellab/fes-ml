@@ -29,10 +29,6 @@ errors while you type. Add this line at the top of a protocol file:
 # yaml-language-server: $schema=fes-ml-protocol.schema.json
 ```
 
-fes-ml 1.0 reads only version 2. A file of version 1, with the sections `lambda_schedule` and
-`modifications`, gives an error. See [Moving from fes-ml 0.4](groups.md#moving-from-fes-ml-04)
-to change it.
-
 A protocol file gives the same arguments as the Python API. To see the arguments of
 `FES.create_alchemical_states` that a file gives, use
 `fes_ml.protocol.load(path).create_kwargs()`.
@@ -44,7 +40,6 @@ This file decouples benzene from water. The
 file for each task.
 
 ```yaml
-schema_version: 2
 name: benzene
 
 system:
@@ -82,7 +77,6 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 
 | Key | Default | Meaning |
 |---|---|---|
-| `schema_version` | `2` | The version of the format. fes-ml reads only version 2. |
 | `name` | `fes` | Names the output files. |
 | `description` | `""` | Free text. |
 | `system.strategy` | `openff` | `openmm`, `openff` or `sire` (see [strategies](strategies.md)). |

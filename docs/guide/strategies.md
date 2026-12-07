@@ -15,8 +15,8 @@ same call.
 To start from files that you prepared, use the `openmm` strategy. Sire is optional: only the
 `sire` strategy needs it.
 
-Before 0.3.0, the default was `"sire"`. If you give `top_file` or `crd_file` without
-`strategy_name`, fes-ml stops with an error that tells you to give `strategy_name="sire"`.
+If you give `top_file` or `crd_file` without `strategy_name`, fes-ml stops with an error that
+tells you to give `strategy_name="sire"`.
 
 ## OpenMM
 
@@ -211,6 +211,3 @@ The results can depend on the Sire version that built the system. The
 ```python
 ligand.add("EMLEPotential", [0.0, 0.5, 1.0], method="electrostatic")
 ```
-
-fes-ml 1.0 does not accept the `emle_kwargs` argument of 0.4. Give the options to
-`EMLEPotential` instead (see [Moving from fes-ml 0.4](groups.md#moving-from-fes-ml-04)).

@@ -12,7 +12,6 @@
 # The acceptance rates of the swaps are in
 # results/replica_exchange/benzene_rex_replica_exchange.json. A rate near 0 between two windows
 # means that they overlap too little: add a window between them.
-schema_version: 2
 name: benzene_rex
 description: Decouple benzene from water with replica exchange.
 

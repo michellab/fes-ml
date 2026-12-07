@@ -3,7 +3,7 @@ Logging for the fes-ml package.
 
 Importing fes-ml does not configure logging: the ``fes_ml`` logger only has a ``NullHandler``,
 so applications decide where messages go. Scripts can call :func:`config_logger` to print
-fes-ml's messages to stdout, as fes-ml did on import before 0.3.
+fes-ml's messages to stdout.
 """
 
 import logging

@@ -93,7 +93,7 @@ def test_restart_from_a_checkpoint_without_window_file(tmp_path, states):
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False, checkpoint_frequency=1, write_window_files=False)
     fes.alchemical_states = states
     fes.run_single_state(niterations=2, nsteps=2, window=0)
-    fes._U_kl, fes._iter = [[1.0, 2.0], [3.0, 4.0]], 2  # a checkpoint with two samples, as from fes-ml 0.3
+    fes._U_kl, fes._iter = [[1.0, 2.0], [3.0, 4.0]], 2  # a checkpoint with two samples and no window file
     fes._save_state()
 
     restarted = FES(output_prefix=str(tmp_path / "fes"), checkpoint_frequency=1, restart=True)
@@ -121,23 +121,6 @@ def test_mbar_matches_the_analytic_free_energies(tmp_path):
     kT = analysis.GAS_CONSTANT_KJ * T
     assert result.free_energy() == pytest.approx(result.delta_f[0, -1] * kT)
     assert result.free_energy(unit="kcal/mol") == pytest.approx(result.delta_f[0, -1] * kT / 4.184)
-
-
-def test_mbar_reads_npy_files_of_earlier_versions(tmp_path):
-    pytest.importorskip("pymbar")
-    paths = _harmonic_windows(tmp_path)
-    u_kln = np.stack([output.read_window(path).u_kn for path in paths])
-    np.save(tmp_path / "u_kln.npy", u_kln)
-    for k, u_kn in enumerate(u_kln):
-        np.save(tmp_path / f"window_{k}.npy", u_kn)
-
-    reference = analysis.mbar(analysis.load_windows(paths)).delta_f
-    one_file = analysis.mbar(analysis.load_windows([str(tmp_path / "u_kln.npy")], temperature_K=T)).delta_f
-    per_window = analysis.mbar(analysis.load_windows([str(tmp_path / f"window_{k}.npy") for k in range(5)], temperature_K=T)).delta_f
-    np.testing.assert_allclose(one_file, reference, atol=1e-8)
-    np.testing.assert_allclose(per_window, reference, atol=1e-8)
-    with pytest.raises(ValueError, match="temperature"):
-        analysis.load_windows([str(tmp_path / "u_kln.npy")])
 
 
 def test_discard_and_stride_select_the_samples(tmp_path):

@@ -33,9 +33,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     description = "Free energy of a fes-ml run: MBAR on window files, or the works of a switching file."
     parser = argparse.ArgumentParser(prog="fes-ml-analyse", description=description)
-    parser.add_argument("files", nargs="*", help="window output files (.h5), .npy files of fes-ml 0.3 in window order, or one switching file")
+    parser.add_argument("files", nargs="*", help="window output files (.h5), or one switching file")
     parser.add_argument("--leg", nargs="+", action="append", metavar=("NAME", "FILES"), help="a leg and its files; give two legs")
-    parser.add_argument("--temperature", type=float, help="temperature in K (needed for .npy files)")
     parser.add_argument("--discard", type=int, default=0, help="samples to remove from the start of each window")
     parser.add_argument("--stride", type=int, default=1, help="keep every n-th sample")
     parser.add_argument(
@@ -110,7 +109,7 @@ def _analyse(files: Sequence[str], args: argparse.Namespace) -> "MBARResult":
     from .. import analysis
     from ..io.output import read_exchange_statistics
 
-    windows = analysis.load_windows(files, temperature_K=args.temperature, strict=not args.allow_mixed)
+    windows = analysis.load_windows(files, strict=not args.allow_mixed)
     result = analysis.mbar(windows, args.discard, args.stride, args.decorrelate)
     statistics = read_exchange_statistics(files)
     if statistics is not None:

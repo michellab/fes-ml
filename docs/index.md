@@ -15,7 +15,6 @@ window, samples the windows, and computes the free energy.
 A [protocol file](guide/protocol.md) describes the run. This one decouples benzene from water:
 
 ```yaml
-schema_version: 2
 name: benzene
 
 system:

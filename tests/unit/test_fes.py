@@ -203,39 +203,16 @@ def test_checkpoint_holds_plain_data(tmp_path, states):
     assert restored._iter == 3 and restored._U_kl == fes._U_kl and restored._lambda_schedule == {"Toy": [0.0, 1.0]}
 
 
-def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
-    """Older checkpoints pickled FES.__dict__ (attribute names); they must still restart."""
+def test_a_file_that_is_not_a_checkpoint_is_refused(tmp_path):
     import pickle
 
-    import openmm.unit as unit
-
-    positions = states[0].context.getState(getPositions=True).getPositions()
-    legacy = {
-        "output_prefix": str(tmp_path / "fes"),
-        "checkpoint_frequency": 5,
-        "_iter": 2,
-        "_alc_id": 1,
-        "_pos": positions,  # older name of the attribute
-        "_pbc": states[0].context.getState().getPeriodicBoxVectors(),
-        "_U_kl": [[1.0, 2.0], [3.0, 4.0]],
-        "_U_kln": [[[0.0], [0.0]]],
-        "_lambda_schedule": {"Toy": [0.0, 1.0]},
-        "_alchemical_atoms": [0],
-        "_create_alchemical_states_args": (),
-        "_create_alchemical_states_kwargs": {},
-    }
     with open(tmp_path / "fes.pickle", "wb") as handle:
-        pickle.dump(legacy, handle)
-
-    fes = FES(output_prefix=str(tmp_path / "fes"), restart=True)
-    # The checkpoint frequency of this run applies, not the one in the checkpoint
-    assert (fes._iter, fes._alc_id, fes.checkpoint_frequency, fes._strategy_name) == (2, 1, 10, "sire")
-    assert fes._U_kl == legacy["_U_kl"] and fes._U_kln == legacy["_U_kln"]
-    np.testing.assert_allclose(fes._positions, np.array(positions.value_in_unit(unit.nanometer)))
+        pickle.dump({"_iter": 2, "_U_kl": [[1.0]]}, handle)
+    with pytest.raises(ValueError, match="is not a checkpoint of this fes-ml"):
+        FES(output_prefix=str(tmp_path / "fes"), restart=True)
 
 
 def test_default_strategy_is_openff(tmp_path, states, monkeypatch):
-    """Since 0.3.0 the default creation strategy is OpenFF."""
     used = []
 
     def fake_create(strategy_name, *args, **kwargs):
@@ -249,7 +226,7 @@ def test_default_strategy_is_openff(tmp_path, states, monkeypatch):
 
 @pytest.mark.parametrize("given", [{"top_file": "a.prm7"}, {"crd_file": "a.rst7"}, {"top_file": "a.prm7", "crd_file": "a.rst7"}])
 def test_sire_files_without_strategy_name_ask_for_sire(tmp_path, monkeypatch, given):
-    """Amber files without strategy_name were the Sire default before 0.3.0: say so, do not send them to OpenFF."""
+    """Amber files without strategy_name are for the Sire strategy: say so, do not send them to OpenFF."""
     monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("no state may be built"))
     with pytest.raises(ValueError, match="strategy_name='sire'"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.0]), **given)

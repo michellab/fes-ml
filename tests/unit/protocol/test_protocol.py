@@ -151,15 +151,6 @@ def test_problems_are_reported_with_their_place(path, value, message):
     assert message in _problems(_with(SIRE, path, value))
 
 
-def test_protocol_files_of_fes_ml_0_4_are_refused_with_a_pointer():
-    old = {key: value for key, value in SIRE.items() if key != "alchemical_groups"}
-    old["alchemical_groups"] = {"ligand": {"atoms": "0-11"}}
-    old["lambda_schedule"] = {"LJSoftCore:ligand": [1.0, 0.0]}
-    assert "lambda_schedule: not in protocol files since fes-ml 1.0" in _problems(old)
-    with pytest.raises(protocol.ProtocolError, match="reads version 2, not 1"):
-        protocol.check({**old, "schema_version": 1})
-
-
 def test_openff_refuses_settings_it_cannot_apply():
     data = _with(_with(OPENFF, "dynamics.platform", "CUDA"), "dynamics.nonbonded.dispersion_correction", True)
     problems = _problems(data)
@@ -181,11 +172,6 @@ def test_atom_ranges():
     assert protocol.schema._atoms("0-3, 7, 10-11", "x") == [0, 1, 2, 3, 7, 10, 11]
     with pytest.raises(protocol.ProtocolError, match="more than once"):
         protocol.schema._atoms("0-3, 2", "x")
-
-
-def test_newer_schema_is_refused():
-    with pytest.raises(protocol.ProtocolError, match="reads version 2, not 3"):
-        protocol.check(_with(SIRE, "schema_version", 3))
 
 
 def test_the_resolved_protocol_reads_back_the_same(tmp_path):
@@ -598,11 +584,6 @@ def test_switching_runs_all_windows():
     assert "execution.windows: the switching method runs all windows in one job. Use 'all'." in _problems(data)
     one_window = _with(_with(data, "execution.windows", "all"), "alchemical_groups.ligand.modifications", {"LJSoftCore": {"lambdas": [1.0]}})
     assert "alchemical_groups: the switching method needs at least two windows" in _problems(one_window)
-
-
-def test_other_validation_errors_keep_the_message_of_pydantic():
-    problems = protocol.schema._validation_problems(_with(SIRE, "schema_version", "two"))
-    assert problems == ["schema_version: Input should be a valid integer, unable to parse string as an integer."]
 
 
 def test_the_known_keys_of_a_section():

@@ -4,8 +4,7 @@ Checkpoints of a free-energy run, as plain data.
 A checkpoint stores what is needed to resume: progress counters, the reduced potentials sampled
 so far, the last configuration (NumPy arrays in nm), and the arguments that created the
 alchemical states, as plain data rather than the ``FES`` object. The file is a pickle, because the
-creation arguments may hold any object (integrators, quantities). Checkpoints of fes-ml 0.x,
-which pickled ``FES.__dict__``, are read too.
+creation arguments may hold any object (integrators, quantities).
 """
 
 import os
@@ -86,38 +85,7 @@ class Checkpoint:
         if isinstance(data, dict) and data.get("format") == FORMAT:
             known = {f.name for f in fields(cls)}
             return cls(**{key: value for key, value in data.items() if key in known})
-        return cls.from_legacy(data)
-
-    @classmethod
-    def from_legacy(cls, state: Dict[str, Any]) -> "Checkpoint":
-        """
-        Convert the attribute dictionary that older versions pickled.
-
-        Parameters
-        ----------
-        state : dict of str to Any
-            The pickled ``FES.__dict__`` of an older fes-ml.
-
-        Returns
-        -------
-        Checkpoint
-            The checkpoint with the values found in ``state``.
-        """
-        return cls(
-            iteration=state.get("_iter"),
-            window=state.get("_alc_id"),
-            u_kl=state.get("_U_kl"),
-            u_kln=state.get("_U_kln"),
-            positions_nm=positions_to_nm(state.get("_positions") if "_positions" in state else state.get("_pos")),
-            box_nm=box_to_nm(state.get("_pbc")),
-            lambda_schedule=state.get("_lambda_schedule"),
-            alchemical_atoms=state.get("_alchemical_atoms"),
-            modifications_kwargs=state.get("_modifications_kwargs"),
-            strategy_name=state.get("_strategy_name", "sire"),  # older checkpoints: the old default
-            create_kwargs=state.get("_create_alchemical_states_kwargs"),
-            output_prefix=state.get("output_prefix"),
-            checkpoint_frequency=state.get("checkpoint_frequency"),
-        )
+        raise ValueError(f"{path} is not a checkpoint of this fes-ml: start the run again without restart.")
 
 
 def positions_to_nm(positions: Any) -> Optional[np.ndarray]:

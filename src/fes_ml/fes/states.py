@@ -239,16 +239,12 @@ class StatesMixin(FESBase):
         Raises
         ------
         TypeError
-            If ``groups`` is not a sequence of groups, or an argument of fes-ml 0.4 is given.
+            If ``groups`` is not a sequence of groups.
         ValueError
             If the groups are not valid (see :func:`fes_ml.alchemical.groups.schedule_from_groups`).
         """
-        removed = sorted(set(kwargs) & {"lambda_schedule", "alchemical_atoms", "modifications_kwargs", "emle_kwargs"})
-        if removed or isinstance(groups, Mapping):
-            raise TypeError(
-                f"{removed or ['lambda_schedule']} are not arguments since fes-ml 1.0. Give groups=[fes_ml.Group(...)]: each group "
-                "holds its atoms and its modifications, with their lambda values and options."
-            )
+        if isinstance(groups, Mapping):
+            raise TypeError("groups must be a list of fes_ml.Group: each holds its atoms and its modifications.")
         alchemical_atoms, lambda_schedule, modifications_kwargs = schedule_from_groups(groups, known=Alchemist._modification_factories.keys())
         return self._create_states(lambda_schedule, alchemical_atoms, modifications_kwargs, strategy_name, **kwargs)
 
@@ -296,7 +292,7 @@ class StatesMixin(FESBase):
         if strategy_name is None:
             sire_inputs = sorted(key for key in ("top_file", "crd_file") if key in kwargs)
             if sire_inputs:
-                # The default was "sire" before 0.3.0: do not send Amber files to OpenFF
+                # Amber files are for the Sire strategy: do not send them to OpenFF
                 raise ValueError(
                     f"{sire_inputs} are inputs of the Sire strategy, and the default strategy is 'openff'. Pass strategy_name='sire'."
                 )

@@ -22,7 +22,6 @@ Documentation: <https://michellab.github.io/fes-ml>.
 Write a protocol file, `benzene.yaml`. This one decouples benzene from water:
 
 ```yaml
-schema_version: 2
 name: benzene
 
 system:

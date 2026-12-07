@@ -9,7 +9,6 @@
 # Analyse:  fes-ml analyse hydration_benzene.yaml
 #
 # The result is in results/hydration/result.json.
-schema_version: 2
 name: benzene
 description: Hydration free energy of benzene (OpenFF 2.0, TIP3P).
 

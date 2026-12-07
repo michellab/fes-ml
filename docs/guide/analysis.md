@@ -91,16 +91,6 @@ From Python, use `analysis.combine_legs(["vacuum", "water"], [vacuum_result, wat
 protocol file with [legs](protocol.md#two-legs) does this when the windows of both legs are
 complete.
 
-### Results of fes-ml 0.3 and earlier
-
-`fes-ml-analyse` also reads the `.npy` files of earlier versions. These files have no
-temperature, so give it:
-
-```bash
-fes-ml-analyse U_kln.npy --temperature 298.15            # shape (windows, states, samples)
-fes-ml-analyse window_0.npy window_1.npy ... --temperature 298.15   # shape (states, samples), in window order
-```
-
 ## Free energies from switches
 
 [Non-equilibrium switches](running.md#non-equilibrium-switching) write

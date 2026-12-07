@@ -10,7 +10,6 @@
 # Run:      fes-ml run mm_to_emle_windows.yaml             (all windows, then MBAR)
 #           fes-ml run mm_to_emle_windows.yaml --window 3  (one window, one job per window)
 # Analyse:  fes-ml analyse mm_to_emle_windows.yaml
-schema_version: 2
 name: benzene_emle
 description: MM to ANI-2x/EMLE correction of benzene in water.
 

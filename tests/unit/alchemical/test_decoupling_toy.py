@@ -357,7 +357,7 @@ def test_charge_scaling_uses_a_parameter_by_default(reference_platform):
 
 
 def test_charge_scaling_can_build_lambda_in(reference_platform):
-    """With use_global_parameter=False the charges are scaled in place (as in older versions) and there is no parameter."""
+    """With use_global_parameter=False the charges are scaled in place and there is no parameter."""
     system = _apply(_toy_system(periodic=False), _schedule(0.3, None), {"ChargeScaling": {"use_global_parameter": False}})
     force = next(f for f in system.getForces() if isinstance(f, mm.NonbondedForce))
     assert force.getNumParticleParameterOffsets() == 0 and force.getNumGlobalParameters() == 0

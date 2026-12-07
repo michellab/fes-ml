@@ -17,7 +17,6 @@
 # Run:      fes-ml run binding_boresch_template.yaml --window $SLURM_ARRAY_TASK_ID
 #           (see submit_windows.slurm; window k runs in both legs)
 # Analyse:  fes-ml analyse binding_boresch_template.yaml
-schema_version: 2
 name: binding
 description: Absolute binding free energy with a Boresch restraint.
 

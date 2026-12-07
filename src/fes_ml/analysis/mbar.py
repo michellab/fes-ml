@@ -7,10 +7,6 @@ setup in the provenance. :func:`mbar` gives the free energies. The ``fes-ml-anal
 (:mod:`fes_ml.cli.analyse`) does both::
 
     fes-ml-analyse OUTPUT_*/fes_window_*.h5
-
-It also reads the ``.npy`` files of fes-ml 0.3 and earlier: one file of shape (states, samples)
-for each window, in window order, or one file of shape (windows, states, samples). These files
-have no temperature, so give it with ``temperature_K``.
 """
 
 import logging
@@ -222,33 +218,6 @@ def _scale(kT_kj_mol: float, unit: str) -> float:
     return scales[unit]
 
 
-def _read_legacy(path: str) -> List[np.ndarray]:
-    """
-    Return the windows in a ``.npy`` file of fes-ml 0.3 or earlier.
-
-    Parameters
-    ----------
-    path : str
-        The path of the ``.npy`` file.
-
-    Returns
-    -------
-    list of numpy.ndarray
-        One (states, samples) array for each window in the file.
-
-    Raises
-    ------
-    ValueError
-        If the array has neither 2 nor 3 dimensions.
-    """
-    array = np.load(path)
-    if array.ndim == 2:
-        return [np.asarray(array, dtype=float)]
-    if array.ndim == 3:
-        return [np.asarray(u, dtype=float) for u in array]
-    raise ValueError(f"{path} has shape {array.shape}: expected (states, samples) or (windows, states, samples).")
-
-
 def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, strict: bool = True) -> Windows:
     """
     Read the output files of the windows of a run, and check that they belong together.
@@ -256,10 +225,9 @@ def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, st
     Parameters
     ----------
     paths : list of str
-        Window output files (``.h5``), in any order, or ``.npy`` files of fes-ml 0.3 and earlier,
-        in window order.
+        Window output files (``.h5``), in any order.
     temperature_K : float, optional
-        The temperature. Needed for ``.npy`` files. For ``.h5`` files it must agree with the files.
+        The temperature of the run. If given, it must agree with the files.
     strict : bool, optional, default=True
         Raise a ``ValueError`` when the provenance shows that the windows ran with other package
         versions, another fes-ml commit, or another platform or integrator. With False, log a
@@ -272,16 +240,6 @@ def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, st
     """
     if not paths:
         raise ValueError("No window files given.")
-    legacy = [path for path in paths if str(path).endswith(".npy")]
-    if legacy and len(legacy) != len(paths):
-        raise ValueError("Give either .h5 window files or .npy files, not both.")
-    if legacy:
-        if temperature_K is None:
-            raise ValueError(".npy files have no temperature: give temperature_K.")
-        u_kn = [u for path in paths for u in _read_legacy(path)]
-        _check_shapes(u_kn, [str(i) for i in range(len(u_kn))])
-        return Windows(u_kn=u_kn, temperature_K=float(temperature_K))
-
     data: List[WindowData] = sorted((read_window(path) for path in paths), key=lambda d: d.window)
     windows = [d.window for d in data]
     if len(set(windows)) != len(windows):

@@ -21,7 +21,7 @@ from pydantic import BaseModel, ValidationError
 from ..alchemical.groups import Group
 from ..alchemical.modifications.base_modification import ModificationName
 from . import models
-from .models import SCHEMA_VERSION, ProtocolModel
+from .models import ProtocolModel
 
 logger = logging.getLogger(__name__)
 
@@ -734,12 +734,6 @@ def _messages(errors: List[Any]) -> List[str]:
         elif kind == "missing":
             problems.append(f"{where}: required.")
         elif kind == "extra_forbidden":
-            if where in ("lambda_schedule", "modifications"):
-                problems.append(
-                    f"{where}: not in protocol files since fes-ml 1.0. Give each modification under its group, with its lambdas and options:"
-                    " alchemical_groups: {ligand: {atoms: '0-11', modifications: {LJSoftCore: {lambdas: [1.0, 0.0]}}}}."
-                )
-                continue
             known = _known_keys(loc[:-1])
             close = difflib.get_close_matches(str(loc[-1]), known, n=1)
             hint = f" Did you mean '{close[0]}'?" if close else f" Known keys: {', '.join(known)}."
@@ -776,15 +770,9 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
     Raises
     ------
     ProtocolError
-        If the schema version is not supported, or the protocol has problems.
+        If the protocol has problems.
     """
     problems: List[str] = []
-    version = data.get("schema_version", SCHEMA_VERSION) if isinstance(data, dict) else SCHEMA_VERSION
-    if version != SCHEMA_VERSION:
-        raise ProtocolError(
-            f"schema_version: this fes-ml reads version {SCHEMA_VERSION}, not {version}. In version 2 (fes-ml 1.0), each "
-            "modification is under its group, with its lambdas and options: see the 'Protocol files' page of the user guide."
-        )
     if not isinstance(data, dict):
         raise ProtocolError(f"{path or 'the protocol'}: expected a mapping of keys to values, such as the sections of the user guide.")
     expanded = copy.deepcopy(data)
