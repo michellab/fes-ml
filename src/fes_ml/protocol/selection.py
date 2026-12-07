@@ -12,6 +12,7 @@ A group gives ``atoms`` (indices) or a ``selection``:
 import os
 from typing import Any, Dict, List, Optional
 
+# The topologies that the sire strategy reads; the openmm strategy reads more
 AMBER_TOPOLOGIES = (".prm7", ".parm7", ".prmtop")
 
 
@@ -50,9 +51,14 @@ def select_atoms(selection: str, system: Dict[str, Any], resolve_path: Any) -> L
     if words[0] == "resname" and len(words) > 1:
         if system["strategy"] == "openff":
             raise SelectionError("'resname' reads a topology file, which openff does not have. Use 'ligand'.")
+        topology = resolve_path(system["topology"])
         if system["strategy"] == "openmm":
-            return _residue_atoms_openmm(system, resolve_path, set(words[1:]))
-        return _residue_atoms(resolve_path(system["topology"]), set(words[1:]))
+            return _residue_atoms(topology, set(words[1:]), system["options"].get("include_dir"))
+        if not topology.lower().endswith(AMBER_TOPOLOGIES):  # the sire strategy
+            raise SelectionError(
+                f"'resname' reads Amber topologies ({', '.join(AMBER_TOPOLOGIES)}), not {os.path.basename(topology)}. Give atoms."
+            )
+        return _residue_atoms(topology, set(words[1:]))
     raise SelectionError(f"{selection!r} is not a selection. Use 'ligand' or 'resname' and residue names.")
 
 
@@ -81,60 +87,36 @@ def _ligand_atoms(ligand: Optional[Dict[str, Any]], resolve_path: Any) -> int:
     return int(Molecule.from_file(resolve_path(ligand["sdf"]), allow_undefined_stereo=True).n_atoms)
 
 
-def _residue_atoms_openmm(system: Dict[str, Any], resolve_path: Any, names: set) -> List[int]:
+def _residue_atoms(topology_file: str, names: set, include_dir: Optional[str] = None) -> List[int]:
     """
-    Return the atoms of the residues with the given names, from the files of the openmm strategy.
+    Return the atoms of the residues with the given names in a topology file.
 
     Parameters
     ----------
-    system : dict of str to Any
-        The ``system`` section of the protocol.
-    resolve_path : callable
-        A function that makes a path of the protocol file absolute.
+    topology_file : str
+        The path of the topology file, in a format that OpenMM reads.
     names : set of str
         The residue names.
+    include_dir : str, optional, default=None
+        The directory of the files that a GROMACS topology includes.
 
     Returns
     -------
     list of int
         The atoms of the residues.
+
+    Raises
+    ------
+    SelectionError
+        If the file cannot be read, or has no residue with these names.
     """
     from ..alchemical.strategies.openmm_strategy import read_topology
 
-    topology_file = resolve_path(system["topology"])
     try:
-        topology = read_topology(topology_file, system["options"].get("include_dir"))
+        topology = read_topology(topology_file, include_dir)
     except ValueError as error:
         raise SelectionError(str(error)) from error
     atoms = [atom.index for atom in topology.atoms() if atom.residue.name in names]
     if not atoms:
         raise SelectionError(f"no residue of {topology_file} is named {' or '.join(sorted(names))}.")
-    return atoms
-
-
-def _residue_atoms(topology: str, names: set) -> List[int]:
-    """
-    Return the atoms of the residues with the given names in an Amber topology.
-
-    Parameters
-    ----------
-    topology : str
-        The path of the topology file.
-    names : set of str
-        The residue names.
-
-    Returns
-    -------
-    list of int
-        The atoms of the residues.
-    """
-    from openmm.app import AmberPrmtopFile
-
-    if not topology.lower().endswith(AMBER_TOPOLOGIES):
-        raise SelectionError(f"'resname' reads Amber topologies ({', '.join(AMBER_TOPOLOGIES)}), not {os.path.basename(topology)}. Give atoms.")
-    if not os.path.exists(topology):
-        raise SelectionError(f"{topology} does not exist.")
-    atoms = [atom.index for atom in AmberPrmtopFile(topology).topology.atoms() if atom.residue.name in names]
-    if not atoms:
-        raise SelectionError(f"no residue of {topology} is named {' or '.join(sorted(names))}.")
     return atoms

@@ -10,7 +10,17 @@ The ``fes-ml-analyse`` command (:mod:`fes_ml.cli.analyse`) runs them from the sh
 """
 
 from .legs import LegsResult, combine_legs
-from .mbar import GAS_CONSTANT_KJ, KJ_PER_KCAL, MBARResult, Windows, load_windows, mbar, select_samples, standard_state_correction
+from .mbar import (
+    GAS_CONSTANT_KJ,
+    KJ_PER_KCAL,
+    MBARResult,
+    Windows,
+    analyse_windows,
+    load_windows,
+    mbar,
+    select_samples,
+    standard_state_correction,
+)
 from .neq import NEQResult, bar, jarzynski, neq
 
 __all__ = [
@@ -20,6 +30,7 @@ __all__ = [
     "MBARResult",
     "NEQResult",
     "Windows",
+    "analyse_windows",
     "bar",
     "combine_legs",
     "jarzynski",

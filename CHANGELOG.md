@@ -58,6 +58,8 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- `fes_ml.analysis.analyse_windows`: MBAR on the window files of a run, with the swap acceptance
+  rates of replica exchange.
 - Protocol files: `dynamics.hydrogen_mass` (openmm and openff),
   `dynamics.nonbonded.ewald_error_tolerance` (openmm), `dynamics.nonbonded.switching_distance`
   (openff) and `sampling.minimisation.tolerance`.

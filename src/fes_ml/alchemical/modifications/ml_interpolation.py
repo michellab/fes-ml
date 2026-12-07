@@ -7,7 +7,7 @@ from typing import Any, Iterable, List, Optional, Tuple
 import openmm as _mm
 
 from .base_modification import BaseModification, Phase
-from .intramolecular import IntraMolecularBondedRemovalModification, IntraMolecularNonBondedExceptionsModification
+from .intramolecular import IntraMolecularBondedRemovalModification, IntraMolecularNonBondedExceptionsModification, is_bonded
 from .ml_base_modification import MLBaseModification
 from .ml_potential import MLPotentialModification
 
@@ -299,8 +299,7 @@ def scaled_copies(
     skip = set(skip)
     copies, unscalable = [], []
     for index, force in enumerate(system.getForces()):
-        bonded = hasattr(force, "addBond") or hasattr(force, "addAngle") or hasattr(force, "addTorsion")
-        if index in skip or not bonded:
+        if index in skip or not is_bonded(force):
             continue
         try:
             copy = scaled_copy(force, atoms, factor, parameter, value)

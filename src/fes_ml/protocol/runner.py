@@ -345,7 +345,7 @@ def analyse_protocol(protocol: Protocol) -> Any:
         the second. For a switching run, a NEQResult.
     """
     from .. import analysis
-    from ..io.output import read_exchange_statistics, read_switching, switching_file
+    from ..io.output import read_switching, switching_file
 
     if protocol.legs:
         return _combine_legs(protocol, [analyse_protocol(leg) for leg in protocol.legs.values()])
@@ -354,15 +354,26 @@ def analyse_protocol(protocol: Protocol) -> Any:
         data = read_switching(switching_file(protocol.prefix))
         result: Any = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K, data.provenance)
     else:
-        windows = analysis.load_windows(protocol.window_files())
-        result = analysis.mbar(windows, discard=settings["discard"], decorrelate=settings["decorrelate"])
-        statistics = read_exchange_statistics(protocol.window_files())
-        if statistics is not None:
-            result.acceptance_rates = statistics["acceptance_rates"]
-    with open(os.path.join(protocol.output_dir, "result.json"), "w") as handle:
-        json.dump(result.summary(), handle, indent=1)
+        result = analysis.analyse_windows(protocol.window_files(), discard=settings["discard"], decorrelate=settings["decorrelate"])
+    _write_result(protocol, result)
     logger.info(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
     return result
+
+
+def _write_result(protocol: Protocol, result: Any) -> None:
+    """
+    Write the summary of a result to ``result.json`` in the output directory of the protocol.
+
+    Parameters
+    ----------
+    protocol : Protocol
+        The protocol.
+    result : MBARResult, LegsResult or NEQResult
+        The result.
+    """
+    os.makedirs(protocol.output_dir, exist_ok=True)
+    with open(os.path.join(protocol.output_dir, "result.json"), "w") as handle:
+        json.dump(result.summary(), handle, indent=1)
 
 
 def _combine_legs(protocol: Protocol, results: List[Any]) -> Any:
@@ -384,9 +395,7 @@ def _combine_legs(protocol: Protocol, results: List[Any]) -> Any:
     from .. import analysis
 
     combined = analysis.combine_legs(list(protocol.legs), results)
-    os.makedirs(protocol.output_dir, exist_ok=True)
-    with open(os.path.join(protocol.output_dir, "result.json"), "w") as handle:
-        json.dump(combined.summary(), handle, indent=1)
+    _write_result(protocol, combined)
     names = " minus ".join(combined.names)
     logger.info(f"{names} = {combined.free_energy_kj_mol:.3f} +- {combined.uncertainty_kj_mol:.3f} kJ/mol")
     return combined

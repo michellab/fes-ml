@@ -11,6 +11,23 @@ from .base_modification import BaseModification, Phase, nonbonded_force
 logger = logging.getLogger(__name__)
 
 
+def is_bonded(force: _mm.Force) -> bool:
+    """
+    Return True if the force has bonded terms: bonds, angles or torsions.
+
+    Parameters
+    ----------
+    force : openmm.Force
+        The force.
+
+    Returns
+    -------
+    bool
+        True for bond, angle and torsion forces, standard or custom.
+    """
+    return hasattr(force, "addBond") or hasattr(force, "addAngle") or hasattr(force, "addTorsion")
+
+
 class IntraMolecularNonBondedExceptionsModification(BaseModification):
     """Class to add zeroed exceptions between alchemical atoms."""
 
@@ -330,7 +347,7 @@ class IntraMolecularBondedRemovalModification(BaseModification):
                     force.setTorsionParameters(i, zero_maps[size], *atoms)
         elif isinstance(force, (_mm.CustomBondForce, _mm.CustomAngleForce, _mm.CustomTorsionForce, _mm.CustomCompoundBondForce)):
             IntraMolecularBondedRemovalModification._remove_custom_terms(force, remove)
-        elif hasattr(force, "addBond") or hasattr(force, "addAngle") or hasattr(force, "addTorsion"):
+        elif is_bonded(force):
             raise NotImplementedError(f"Removing bonded terms from a {type(force).__name__} ('{force.getName()}') is not supported.")
 
         return force

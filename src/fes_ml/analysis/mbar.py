@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 
 from ..io import provenance as _provenance
-from ..io.output import WindowData, read_window
+from ..io.output import WindowData, read_exchange_statistics, read_window
 
 logger = logging.getLogger(__name__)
 
@@ -416,3 +416,32 @@ def restraint_correction(provenance: List[Dict[str, Any]], temperature_K: float)
     restraints = provenance[0].get("boresch_restraints", []) if provenance else []
     correction = sum(BoreschRestraintModification.standard_state_correction(r, temperature_K) for r in restraints)
     return float(correction) / (GAS_CONSTANT_KJ * temperature_K)
+
+
+def analyse_windows(paths: Sequence[str], discard: int = 0, stride: int = 1, decorrelate: bool = True, strict: bool = True) -> MBARResult:
+    """
+    Return the MBAR free energies of the window files of a run, with the swap acceptance rates.
+
+    Parameters
+    ----------
+    paths : list of str
+        The window output files, in any order.
+    discard : int, optional, default=0
+        The samples to remove from the start of each window.
+    stride : int, optional, default=1
+        Keep every ``stride``-th sample.
+    decorrelate : bool, optional, default=True
+        Detect the equilibration and keep uncorrelated samples.
+    strict : bool, optional, default=True
+        Refuse windows that ran with another setup (see :func:`load_windows`).
+
+    Returns
+    -------
+    MBARResult
+        The result. ``acceptance_rates`` is set if the windows ran with replica exchange.
+    """
+    result = mbar(load_windows(paths, strict=strict), discard, stride, decorrelate)
+    statistics = read_exchange_statistics(paths)
+    if statistics is not None:
+        result.acceptance_rates = statistics["acceptance_rates"]
+    return result

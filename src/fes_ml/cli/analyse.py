@@ -107,15 +107,11 @@ def _analyse(files: Sequence[str], args: argparse.Namespace) -> "MBARResult":
         The MBAR result.
     """
     from .. import analysis
-    from ..io.output import read_exchange_statistics
 
-    windows = analysis.load_windows(files, strict=not args.allow_mixed)
-    result = analysis.mbar(windows, args.discard, args.stride, args.decorrelate)
-    statistics = read_exchange_statistics(files)
-    if statistics is not None:
-        result.acceptance_rates = statistics["acceptance_rates"]
-    overlap = min(result.overlap[i, i + 1] for i in range(windows.n_states - 1)) if windows.n_states > 1 else 1.0
-    print(f"{windows.n_states} states at {result.temperature_K:g} K, samples per window: {result.n_samples}")
+    result = analysis.analyse_windows(files, args.discard, args.stride, args.decorrelate, strict=not args.allow_mixed)
+    n_states = result.delta_f.shape[0]
+    overlap = min(result.overlap[i, i + 1] for i in range(n_states - 1)) if n_states > 1 else 1.0
+    print(f"{n_states} states at {result.temperature_K:g} K, samples per window: {result.n_samples}")
     print_result(result)
     print(f"Smallest overlap between neighbouring states: {overlap:.3f}")
     if overlap < 0.03:
