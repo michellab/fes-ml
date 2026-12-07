@@ -24,8 +24,8 @@ def test_plain_numbers_are_kelvin_and_per_picosecond():
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        ({"temperature": "300 K"}, "Temperature must be a float or a Quantity."),
-        ({"friction": "1/ps"}, "Friction must be a float or a Quantity."),
+        ({"temperature": "300 K"}, "The temperature must be a number or a Quantity"),
+        ({"friction": "1/ps"}, "The friction must be a number or a Quantity"),
     ],
 )
 def test_temperature_and_friction_must_be_numbers_or_quantities(arguments, message):

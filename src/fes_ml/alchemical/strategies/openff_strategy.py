@@ -16,7 +16,7 @@ from openff.toolkit import Molecule as _Molecule, Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 
-from ...utils import is_number
+from ...utils import in_unit
 from ..alchemical_state import AlchemicalState
 from ..groups import AlchemicalAtoms
 from .base_strategy import AlchemicalStateCreationStrategy, BaseSystem
@@ -184,18 +184,11 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         ValueError
             If a value is not a number or a Quantity.
         """
-        values = []
-        for name, value, unit in (
-            ("temperature", temperature, _unit.kelvin),
-            ("friction", friction, _unit.picosecond**-1),
-            ("timestep", timestep, _unit.picosecond),
-        ):
-            if isinstance(value, _unit.Quantity):
-                value = value.value_in_unit(unit)
-            elif not is_number(value):
-                raise ValueError(f"The {name} must be a number or a Quantity, not {value!r}.")
-            values.append(value)
-        return _mm.LangevinMiddleIntegrator(*values)
+        return _mm.LangevinMiddleIntegrator(
+            in_unit(temperature, _unit.kelvin, "temperature"),
+            in_unit(friction, _unit.picosecond**-1, "friction"),
+            in_unit(timestep, _unit.picosecond, "timestep"),
+        )
 
     @staticmethod
     def _create_ligand_molecule(sdf_file_ligand: Optional[str], smiles_ligand: Optional[str]) -> _Molecule:
@@ -364,19 +357,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         _mm.MonteCarloBarostat or None
             The Monte Carlo Barostat.
         """
-        if pressure is not None:
-            if isinstance(pressure, _unit.Quantity):
-                pressure = pressure.value_in_unit(_unit.bar)
-            elif not is_number(pressure):
-                raise ValueError("Pressure must be a float or a Quantity.")
-
-            if isinstance(temperature, _unit.Quantity):
-                temperature = temperature.value_in_unit(_unit.kelvin)
-            elif not is_number(temperature):
-                raise ValueError("Temperature must be a float or a Quantity.")
-
-            return _mm.MonteCarloBarostat(pressure, temperature, frequency)
-        return None
+        if pressure is None:
+            return None
+        return _mm.MonteCarloBarostat(in_unit(pressure, _unit.bar, "pressure"), in_unit(temperature, _unit.kelvin, "temperature"), frequency)
 
     def create_alchemical_state(
         self,
@@ -482,10 +465,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         logger.debug("")
         logger.debug("=" * 100)
 
-        if any([sdf_file_solvent, smiles_solvent]):
-            mdconfig_dict = _deepcopy(self._MDCONFIG_DICT) if mdconfig_dict is None else _deepcopy(mdconfig_dict)
-        else:
-            mdconfig_dict = _deepcopy(self._MDCONFIG_DICT_VACUUM) if mdconfig_dict is None else _deepcopy(mdconfig_dict)
+        if mdconfig_dict is None:
+            mdconfig_dict = self._MDCONFIG_DICT if sdf_file_solvent or smiles_solvent else self._MDCONFIG_DICT_VACUUM
+        mdconfig_dict = _deepcopy(mdconfig_dict)
 
         passed_args = locals()
         passed_args["mdconfig_kwargs"] = mdconfig_dict
@@ -496,7 +478,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Directory for the files written here, unique to this state unless given
         work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
 
-        additional_forces: List[Union[_mm.Force, None]] = []
         molecules: Dict[str, Union[_Molecule, None]] = {}
 
         molecules["ligand"] = self._create_ligand_molecule(sdf_file_ligand, smiles_ligand)
@@ -539,14 +520,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             dict_name="MDConfig settings",
         )
 
-        if hydrogen_mass is None:
-            hmr = None  # leave the masses unchanged
-        elif isinstance(hydrogen_mass, _unit.Quantity):
-            hmr = hydrogen_mass.value_in_unit(_unit.amu)
-        elif is_number(hydrogen_mass):
-            hmr = float(hydrogen_mass)
-        else:
-            raise ValueError("Hydrogen mass must be None, a float (amu) or a Quantity.")
+        hmr = None if hydrogen_mass is None else in_unit(hydrogen_mass, _unit.amu, "hydrogen mass")  # None: masses unchanged
 
         # Create the simulation from the Interchange object
         export_kwargs = {"combine_nonbonded_forces": True, "add_constrained_forces": True}
@@ -562,12 +536,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 system = self._apply_hmr(interchange, system, hmr * _unit.amu)
 
         # Create barostat (only if system is periodic: a packmol box with a non-periodic MDConfig is not)
-        if system.usesPeriodicBoundaryConditions():
-            additional_forces.append(self._create_barostat(pressure, temperature))
-
-        for force in additional_forces:
-            if force is not None:
-                system.addForce(force)
+        barostat = self._create_barostat(pressure, temperature) if system.usesPeriodicBoundaryConditions() else None
+        if barostat is not None:
+            system.addForce(barostat)
 
         # Infer the alchemical atoms if not provided; a dict gives several alchemical groups
         alchemical_groups: AlchemicalAtoms
@@ -578,19 +549,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         # Report the energy decomposition before applying the alchemical modifications
         positions = interchange.get_positions(include_virtual_sites=True).to_openmm()
-        if self._energy_report_enabled():
-            # Only build this Context when reporting: it may allocate a GPU
-            tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
-            tmp_context.setPositions(positions)
-            self._report_energy_decomposition(tmp_context, system)
+        self._report_system_energy(system, positions)
 
-        inputs: Dict[str, Any] = {}
-        inputs.update(
-            {
-                "original_offxml": lambda group, atoms: ffs,
-                "topology_off": lambda group, atoms: topology_off,
-            }
-        )
+        inputs: Dict[str, Any] = {"original_offxml": lambda group, atoms: ffs, "topology_off": lambda group, atoms: topology_off}
 
         def write_files(state: AlchemicalState) -> None:
             """

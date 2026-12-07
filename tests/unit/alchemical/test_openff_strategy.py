@@ -110,7 +110,7 @@ def test_hydrogen_mass_repartitioning_conserves_the_mass(hydrogen_mass):
 
 
 def test_hydrogen_mass_of_a_wrong_type():
-    with pytest.raises(ValueError, match="Hydrogen mass must be None, a float"):
+    with pytest.raises(ValueError, match="The hydrogen mass must be a number or a Quantity"):
         _create(hydrogen_mass="heavy")
 
 
@@ -287,7 +287,7 @@ def test_barostat():
     assert barostat.getDefaultPressure().value_in_unit(unit.bar) == pytest.approx(1.01325)
     assert barostat.getDefaultTemperature().value_in_unit(unit.kelvin) == pytest.approx(300.0)
     assert barostat.getFrequency() == 50
-    with pytest.raises(ValueError, match="Pressure must be"):
+    with pytest.raises(ValueError, match="The pressure must be"):
         Strategy._create_barostat("high", 300.0)
-    with pytest.raises(ValueError, match="Temperature must be"):
+    with pytest.raises(ValueError, match="The temperature must be"):
         Strategy._create_barostat(1.0, "hot")

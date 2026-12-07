@@ -18,7 +18,7 @@ from ..io.checkpoint import box_vectors
 from ..sampling import replica_exchange
 from ..sampling.shared_context import reduced_potentials, thermal_energy
 from ..sampling.switching import run_switches, switching_path
-from ..utils import is_number
+from ..utils import in_unit
 from .base import Reporters, _NoWindowFile
 from .checkpointing import CheckpointMixin
 
@@ -51,10 +51,7 @@ class SamplingMixin(CheckpointMixin):
         list of AlchemicalState
             The alchemical states.
         """
-        if isinstance(temperature, _unit.Quantity):
-            temperature = temperature.value_in_unit(_unit.kelvin)
-        elif not is_number(temperature):
-            raise ValueError("Temperature must be a float or a Quantity.")
+        temperature = in_unit(temperature, _unit.kelvin, "temperature")
 
         for state in self._windows(window, alchemical_state):
             state.activate()

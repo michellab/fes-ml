@@ -31,19 +31,6 @@ from .base_modification import AlchemicalContext, BaseModification, Phase, nonbo
 logger = logging.getLogger(__name__)
 
 
-# Options of the Sire EMLE path that the EMLE force does not use
-_REMOVED_OPTIONS = {
-    "backend": "The ML energy of the ML atoms comes from MLPotential or MLInterpolation.",
-    "torch_model": "The EMLE force always uses the EMLE torch model.",
-    "neighbour_list_frequency": "The EMLE force does not use a neighbour list.",
-    "lambda_interpolate": "Set lambda in the lambda schedule.",
-    "interpolate_steps": "Set lambda in the lambda schedule.",
-    "dispersion_mode": "The EMLE force does not change the Lennard-Jones parameters.",
-}
-# Inputs that the Sire strategy gave to the Sire EMLE path
-_OLD_INPUTS = ("mols", "parm7", "mm_charges", "openmm_charges", "top_file", "crd_file")
-
-
 # MLPotential names that emle-engine has a combined model for
 COMBINED_MODELS = ("ani2x", "mace-off23-small", "mace-off23-medium", "mace-off23-large")
 
@@ -210,7 +197,8 @@ class EMLEPotentialModification(BaseModification):
         from ...torch_forces import models
         from ...torch_forces.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
 
-        self._check_options(kwargs)
+        if kwargs:
+            warnings.warn(f"EMLEPotential ignores the options {sorted(kwargs)}.", stacklevel=2)
         if topology is None:
             raise ValueError("EMLEPotential needs the topology, for the elements of the ML atoms.")
         if not 0.0 < switch_width <= 1.0:
@@ -333,29 +321,6 @@ class EMLEPotentialModification(BaseModification):
             logger.debug(f"EMLE force also computes the in vacuo energy of '{ml_model}' (lambda in '{vacuum_parameter or 1}')")
         logger.debug(f"EMLE ({method}, {electrostatics}) on {len(alchemical_atoms)} atoms, lambda in '{parameter}' = {lambda_value}")
         return system
-
-    @staticmethod
-    def _check_options(kwargs: dict) -> None:
-        """
-        Check the extra keyword arguments of :meth:`apply`.
-
-        Parameters
-        ----------
-        kwargs : dict
-            The extra keyword arguments.
-
-        Raises
-        ------
-        ValueError
-            If a removed option is set to a value other than None, False or 0.
-        """
-        removed = sorted(set(kwargs) & set(_REMOVED_OPTIONS))
-        for name in removed:
-            if kwargs[name] not in (None, False, 0):
-                raise ValueError(f"EMLEPotential no longer takes '{name}'. {_REMOVED_OPTIONS[name]}")
-        unknown = sorted(set(kwargs) - set(_REMOVED_OPTIONS) - set(_OLD_INPUTS))
-        if unknown:
-            warnings.warn(f"EMLEPotential ignores the options {unknown}.", stacklevel=3)
 
 
 def _angstrom(cutoff: Union[str, float]) -> float:

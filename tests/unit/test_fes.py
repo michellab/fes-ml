@@ -316,7 +316,7 @@ def test_velocities_from_a_temperature_with_a_unit(tmp_path, reference_platform)
 
     kinetic = state.context.getState(getEnergy=True).getKineticEnergy().value_in_unit(mm.unit.kilojoule_per_mole)
     assert kinetic == pytest.approx(0.5 * (3 * n - 3) * kT(400.0), rel=0.05)
-    with pytest.raises(ValueError, match="Temperature must be a float or a Quantity."):
+    with pytest.raises(ValueError, match="The temperature must be a number or a Quantity"):
         fes.set_velocities("400 K")
 
 

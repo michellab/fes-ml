@@ -194,7 +194,7 @@ All notable changes to fes-ml are listed here.
 
 - The `emle` extra no longer needs Sire. PME needs an emle-engine with `electrostatics="pme"`.
 - The `EMLEPotential` options `backend`, `torch_model`, `neighbour_list_frequency`,
-  `lambda_interpolate`, `interpolate_steps` and `dispersion_mode` raise an error. New options:
+  `lambda_interpolate`, `interpolate_steps` and `dispersion_mode` are removed. New options:
   `electrostatics`, `pme_cutoff`, `pme_tolerance`, `switch_width`, `cuda_graph`, `dense_aev`,
   `combine_ml` and `torch_force`.
 - `EMLEPotential` and `ChargeScaling` on the same atoms raise an error.

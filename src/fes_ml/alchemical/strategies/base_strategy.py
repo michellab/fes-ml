@@ -72,62 +72,6 @@ class AlchemicalStateCreationStrategy(ABC):
         """
         pass
 
-    def _run_alchemist(
-        self,
-        system: _mm.System,
-        alchemical_atoms: AlchemicalAtoms,
-        lambda_schedule: Dict[str, Union[float, int]],
-        modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
-        *args: Any,
-        **kwargs: Any,
-    ) -> Alchemist:
-        """
-        Run the alchemist to apply the alchemical modifications to the system; returns the Alchemist.
-
-        Parameters
-        ----------
-        lambda_schedule : dict
-            A dictionary containing a mapping of the alchemical modifications to the λ values.
-        system : openmm.System
-            The system to be modified.
-        alchemical_atoms : list of int or dict of str to list of int
-            The alchemical atoms, or the atoms of each alchemical group (see ``fes_ml.alchemical.groups``).
-        modifications_kwargs : dict, optional
-            A dictionary of keyword arguments for the modifications.
-            It is structured as follows:
-            {
-                "modification_name": {
-                    "key1": value1,
-                    "key2": value2,
-                    ...
-                },
-                ...
-            }
-        args : list
-            Additional arguments to be passed to the Alchemist ``apply_modifications`` method.
-        kwargs : dict
-            Additional keyword arguments to be passed to the Alchemist ``apply_modifications`` method.
-
-        Returns
-        -------
-        Alchemist
-            The Alchemist that applied the modifications.
-        """
-        alchemist = Alchemist()
-        alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=alchemical_atoms)
-
-        if modifications_kwargs is None:
-            modifications_kwargs = {}
-
-        alchemist.apply_modifications(
-            system,
-            all_alchemical_atoms(normalise_alchemical_groups(alchemical_atoms)),
-            modifications_kwargs,
-            *args,
-            **kwargs,
-        )
-        return alchemist
-
     @staticmethod
     def _report_dict(
         dict_to_report: Dict[str, Any],
@@ -222,7 +166,10 @@ class AlchemicalStateCreationStrategy(ABC):
             self._remove_constraints(base.system, all_atoms)
 
         modifications_kwargs = deepcopy(modifications_kwargs) or {}
-        planned = self._planned_modifications(lambda_schedule, base.alchemical_atoms, modifications_kwargs)
+        alchemist = Alchemist()
+        alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=base.alchemical_atoms)
+        # The inputs go to every modification that will run, dependencies included
+        planned = alchemist.application_order()
         # Every strategy provides the topology and positions; strategies add their own inputs
         providers: Dict[str, InputProvider] = {
             "topology": lambda group, atoms: base.topology,
@@ -230,7 +177,7 @@ class AlchemicalStateCreationStrategy(ABC):
             **base.inputs,
         }
         self._provide_inputs(planned, modifications_kwargs, providers, groups, all_atoms)
-        self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
+        alchemist.apply_modifications(base.system, all_atoms, modifications_kwargs)
 
         integrator = deepcopy(integrator)
         simulation_topology = base.topology if base.simulation_topology is None else base.simulation_topology
@@ -359,36 +306,6 @@ class AlchemicalStateCreationStrategy(ABC):
         return None
 
     @staticmethod
-    def _planned_modifications(
-        lambda_schedule: Dict[str, Union[float, int]],
-        alchemical_atoms: AlchemicalAtoms,
-        modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
-    ) -> List[str]:
-        """
-        Names (``Name:group``) of every modification the Alchemist will apply, dependencies included.
-
-        Strategies use this to prepare inputs for modifications that are only added as
-        dependencies, and so do not appear in the lambda schedule.
-
-        Parameters
-        ----------
-        lambda_schedule : dict of str to float
-            The lambda value of each requested modification.
-        alchemical_atoms : list of int or dict of str to list of int
-            The alchemical atoms, or the atoms of each alchemical group.
-        modifications_kwargs : dict of str to dict, optional, default=None
-            The keyword arguments of the modifications.
-
-        Returns
-        -------
-        list of str
-            The ``Name:group`` names, in application order.
-        """
-        alchemist = Alchemist()
-        alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=alchemical_atoms)
-        return alchemist.application_order()
-
-    @staticmethod
     def _instance_kwargs(modifications_kwargs: Dict[str, Dict[str, Any]], name: str) -> Dict[str, Any]:
         """
         Return the keyword-argument dictionary of one modification, created if needed, for a strategy to add inputs to.
@@ -429,6 +346,25 @@ class AlchemicalStateCreationStrategy(ABC):
             True if ``FES_ML_LOG_DEVEL`` is a non-zero integer.
         """
         return bool(int(os.getenv("FES_ML_LOG_DEVEL", "0") or 0))
+
+    @staticmethod
+    def _report_system_energy(system: _mm.System, positions: Any) -> None:
+        """
+        Report the energy decomposition of a System that has no Context yet.
+
+        The temporary Context is only built when the report is enabled, because it may allocate a GPU.
+
+        Parameters
+        ----------
+        system : openmm.System
+            The OpenMM system.
+        positions : Any
+            The positions of the atoms.
+        """
+        if AlchemicalStateCreationStrategy._energy_report_enabled():
+            context = _mm.Context(system, _mm.VerletIntegrator(1))
+            context.setPositions(positions)
+            AlchemicalStateCreationStrategy._report_energy_decomposition(context, system)
 
     @staticmethod
     def _report_energy_decomposition(context: _mm.Context, system: _mm.System) -> None:

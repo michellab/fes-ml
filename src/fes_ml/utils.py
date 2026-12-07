@@ -4,6 +4,7 @@ import numbers
 from typing import Any, Dict, Optional
 
 import openmm as _mm
+import openmm.unit as _unit
 
 
 def is_number(value: Any) -> bool:
@@ -21,6 +22,36 @@ def is_number(value: Any) -> bool:
         True if ``value`` is a real number and not a bool.
     """
     return isinstance(value, numbers.Real) and not isinstance(value, bool)
+
+
+def in_unit(value: Any, unit: _unit.Unit, name: str) -> float:
+    """
+    Return a number, or a Quantity in ``unit``, as a float in ``unit``.
+
+    Parameters
+    ----------
+    value : float or openmm.unit.Quantity
+        The value. A number is taken to be in ``unit`` already.
+    unit : openmm.unit.Unit
+        The unit.
+    name : str
+        The name of the value, for the error message.
+
+    Returns
+    -------
+    float
+        The value in ``unit``.
+
+    Raises
+    ------
+    ValueError
+        If the value is neither a number nor a Quantity.
+    """
+    if isinstance(value, _unit.Quantity):
+        return float(value.value_in_unit(unit))
+    if is_number(value):
+        return float(value)
+    raise ValueError(f"The {name} must be a number or a Quantity, not {value!r}.")
 
 
 def energy_decomposition(system: _mm.System, context: _mm.Context) -> dict:

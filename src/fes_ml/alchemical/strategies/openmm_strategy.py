@@ -324,11 +324,7 @@ class OpenMMCreationStrategy(AlchemicalStateCreationStrategy):
             system.addForce(_mm.MonteCarloBarostat(_quantity(pressure, _unit.bar), temperature))
 
         work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
-        if self._energy_report_enabled():
-            context = _mm.Context(system, _mm.VerletIntegrator(1))
-            context.setPositions(positions)
-            self._report_energy_decomposition(context, system)
-            del context
+        self._report_system_energy(system, positions)
 
         base = BaseSystem(
             system=system,

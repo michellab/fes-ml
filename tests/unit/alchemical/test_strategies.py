@@ -4,6 +4,7 @@ import os
 
 import pytest
 
+from fes_ml.alchemical.alchemist import Alchemist
 from fes_ml.alchemical.strategies import base_strategy
 from fes_ml.alchemical.strategies.base_strategy import AlchemicalStateCreationStrategy as Strategy
 
@@ -100,7 +101,7 @@ def test_integrator_without_temperature_is_rejected_before_the_modifications(mon
         integrator = mm.VerletIntegrator(0.001)
         alchemical_atoms = [0]
 
-    monkeypatch.setattr(Strategy, "_run_alchemist", lambda *a, **k: pytest.fail("the modifications must not run"))
+    monkeypatch.setattr(Alchemist, "apply_modifications", lambda *a, **k: pytest.fail("the modifications must not run"))
     with pytest.raises(ValueError, match="'temperature'"):
         Strategy._finish_state(None, Base(), {"Toy": 1.0}, None, remove_constraints=False, integrator=None, keep_tmp_files=True)
 

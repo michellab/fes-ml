@@ -67,7 +67,40 @@ class WindowData:
     path: Optional[str] = None
 
 
-class WindowWriter:
+class _Writer:
+    """The provenance records and the closing of an output file, shared by the writers."""
+
+    _file: h5py.File
+
+    def add_provenance(self, record: Dict[str, Any]) -> None:
+        """
+        Add a provenance record.
+
+        Parameters
+        ----------
+        record : dict of str to Any
+            The provenance record. It is stored as JSON text.
+        """
+        records = self._file["provenance"]
+        records.resize(records.shape[0] + 1, axis=0)
+        records[-1] = json.dumps(record, sort_keys=True)
+        self._file.flush()
+
+    def close(self) -> None:
+        """Close the file."""
+        if self._file.id.valid:
+            self._file.close()
+
+    def __enter__(self) -> "_Writer":
+        """Return the writer."""
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        """Close the file."""
+        self.close()
+
+
+class WindowWriter(_Writer):
     """
     Write the output file of one window, one sample at a time.
 
@@ -140,33 +173,6 @@ class WindowWriter:
         samples.resize(n + 1, axis=1)
         samples[:, n] = np.asarray(reduced_potentials, dtype=float)
         self._file.flush()
-
-    def add_provenance(self, record: Dict[str, Any]) -> None:
-        """
-        Add a provenance record.
-
-        Parameters
-        ----------
-        record : dict of str to Any
-            The provenance record. It is stored as JSON text.
-        """
-        records = self._file["provenance"]
-        records.resize(records.shape[0] + 1, axis=0)
-        records[-1] = json.dumps(record, sort_keys=True)
-        self._file.flush()
-
-    def close(self) -> None:
-        """Close the file."""
-        if self._file.id.valid:
-            self._file.close()
-
-    def __enter__(self) -> "WindowWriter":
-        """Return the writer."""
-        return self
-
-    def __exit__(self, *exc: Any) -> None:
-        """Close the file."""
-        self.close()
 
 
 def replica_exchange_file(output_prefix: str) -> str:
@@ -244,7 +250,7 @@ class SwitchingData:
     lambda_interval: int = 1  # steps between changes of the parameters
 
 
-class SwitchingWriter:
+class SwitchingWriter(_Writer):
     """
     Write the output file of a run of non-equilibrium switches, one work value at a time.
 
@@ -293,7 +299,7 @@ class SwitchingWriter:
         }
         if append:
             self._file = h5py.File(path, "a")
-            found = {key: self._file.attrs.get(key, 1 if key == "lambda_interval" else None) for key in attributes}
+            found = {key: self._file.attrs.get(key) for key in attributes}
             changed = [key for key, value in attributes.items() if found[key] != value]
             if changed:
                 self._file.close()
@@ -322,32 +328,26 @@ class SwitchingWriter:
         works[-1] = float(work)
         self._file.flush()
 
-    def add_provenance(self, record: Dict[str, Any]) -> None:
-        """
-        Add a provenance record.
 
-        Parameters
-        ----------
-        record : dict of str to Any
-            The provenance record. It is stored as JSON text.
-        """
-        records = self._file["provenance"]
-        records.resize(records.shape[0] + 1, axis=0)
-        records[-1] = json.dumps(record, sort_keys=True)
-        self._file.flush()
+def _check_format(handle: h5py.File, path: str) -> None:
+    """
+    Raise if an output file has a newer format than this fes-ml can read.
 
-    def close(self) -> None:
-        """Close the file."""
-        if self._file.id.valid:
-            self._file.close()
+    Parameters
+    ----------
+    handle : h5py.File
+        The open file.
+    path : str
+        The path of the file, for the error message.
 
-    def __enter__(self) -> "SwitchingWriter":
-        """Return the writer."""
-        return self
-
-    def __exit__(self, *exc: Any) -> None:
-        """Close the file."""
-        self.close()
+    Raises
+    ------
+    ValueError
+        If the format of the file is newer than :data:`FORMAT`.
+    """
+    version = int(handle.attrs.get("format", 0))
+    if version > FORMAT:
+        raise ValueError(f"{path} has format {version}. This fes-ml reads format {FORMAT} or older: update fes-ml.")
 
 
 def read_switching(path: str) -> SwitchingData:
@@ -370,15 +370,13 @@ def read_switching(path: str) -> SwitchingData:
         If the file has a newer format than this fes-ml can read.
     """
     with h5py.File(path, "r") as handle:
-        version = int(handle.attrs.get("format", 0))
-        if version > FORMAT:
-            raise ValueError(f"{path} has format {version}. This fes-ml reads format {FORMAT} or older: update fes-ml.")
+        _check_format(handle, path)
         return SwitchingData(
             temperature_K=float(handle.attrs["temperature_K"]),
             forward_work=np.array(handle["forward_work"], dtype=float),
             reverse_work=np.array(handle["reverse_work"], dtype=float),
             nsteps=int(handle.attrs["nsteps"]),
-            lambda_interval=int(handle.attrs.get("lambda_interval", 1)),
+            lambda_interval=int(handle.attrs["lambda_interval"]),
             state_labels=json.loads(handle.attrs["state_labels"]),
             lambda_schedule=json.loads(handle.attrs["lambda_schedule"]),
             provenance=[json.loads(text) for text in handle["provenance"].asstr()[()]],
@@ -406,9 +404,7 @@ def read_window(path: str) -> WindowData:
         If the file has a newer format than this fes-ml can read.
     """
     with h5py.File(path, "r") as handle:
-        version = int(handle.attrs.get("format", 0))
-        if version > FORMAT:
-            raise ValueError(f"{path} has format {version}. This fes-ml reads format {FORMAT} or older: update fes-ml.")
+        _check_format(handle, path)
         return WindowData(
             window=int(handle.attrs["window"]),
             temperature_K=float(handle.attrs["temperature_K"]),

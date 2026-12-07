@@ -196,16 +196,7 @@ def test_pme_without_periodic_boundaries_is_refused():
         EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, electrostatics="pme", device="cpu")
 
 
-@pytest.mark.parametrize("option", ["backend", "torch_model", "neighbour_list_frequency", "dispersion_mode"])
-def test_options_of_the_sire_path_are_refused(option):
-    system, topology = _system()
-    with pytest.raises(ValueError, match=option):
-        EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, **OPTIONS, **{option: "torchani"})
-
-
-def test_inputs_of_the_sire_path_are_ignored_and_unknown_options_warn():
-    system, topology = _system()
-    EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, **OPTIONS, parm7="x.prm7", backend=None)
+def test_unknown_options_warn():
     system, topology = _system()
     with pytest.warns(UserWarning, match="mesh_spacing"):
         EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, **OPTIONS, mesh_spacing=1.0)
