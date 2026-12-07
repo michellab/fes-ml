@@ -6,7 +6,7 @@ from typing import Any, Callable, List, Sequence, Tuple
 import openmm as _mm
 import openmm.unit as _unit
 
-from .base_modification import BaseModification, Phase
+from .base_modification import BaseModification, Phase, nonbonded_force
 
 logger = logging.getLogger(__name__)
 
@@ -91,13 +91,8 @@ class IntraMolecularNonBondedForcesModification(BaseModification):
         -------
         system : openmm.System
             The modified System.
-
-        Notes
-        -----
-        This code is heavily inspired on REF.
         """
-        forces = {force.__class__.__name__: force for force in system.getForces()}
-        nb_force = forces["NonbondedForce"]
+        nb_force = nonbonded_force(system, "IntraMolecularNonBondedForces")
 
         if reaction_field:
             # See https://github.com/openmm/openmm/issues/3281
@@ -154,17 +149,6 @@ class IntraMolecularBondedRemovalModification(BaseModification):
 
     NAME = "IntraMolecularBondedRemoval"
     phase = Phase.CLEANUP
-
-    def __init__(self, modification_name: str = None) -> None:
-        """
-        Initialize the IntraMolecularBondedRemovalModification.
-
-        Parameters
-        ----------
-         modification_name : str, optional
-            Custom name for this modification instance.
-        """
-        super().__init__(modification_name)
 
     @staticmethod
     def _should_remove(term_atoms: tuple, atom_set: set, remove_in_set: bool) -> bool:

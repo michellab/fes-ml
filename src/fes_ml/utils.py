@@ -1,7 +1,7 @@
 """Module with utility functions."""
 
 import numbers
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import openmm as _mm
 
@@ -89,7 +89,7 @@ def write_system_to_xml(system: _mm.System, filename: str) -> None:
         outfile.write(_mm.XmlSerializer.serialize(system))
 
 
-def plot_lambda_schedule(lambda_schedule: dict, output_file: str = None, *args: Any, **kwargs: Any) -> None:
+def plot_lambda_schedule(lambda_schedule: dict, output_file: Optional[str] = None, *args: Any, **kwargs: Any) -> None:
     """
     Plot the lambda schedule.
 
@@ -107,14 +107,17 @@ def plot_lambda_schedule(lambda_schedule: dict, output_file: str = None, *args: 
     """
     import matplotlib.pyplot as plt
 
+    if not lambda_schedule:
+        raise ValueError("The lambda schedule is empty.")
+    n_windows = max(len(values) for values in lambda_schedule.values())
     fig, ax = plt.subplots(figsize=(8, 6))
 
     for lambda_param, lambda_values in lambda_schedule.items():
         ax.plot(lambda_values, "-o", label=lambda_param, *args, **kwargs)
 
     ax.set_ylim(-0.05, 1.05)
-    ax.set_xlim(-0.5, len(lambda_values) - 0.5)
-    ax.set_xticks(list(range(0, len(lambda_values), 1)))
+    ax.set_xlim(-0.5, n_windows - 0.5)
+    ax.set_xticks(list(range(n_windows)))
     ax.set_title(r"$\lambda$ schedule")
     ax.set_xlabel(r"$\lambda$ windows")
     ax.set_ylabel(r"$\lambda$ values")

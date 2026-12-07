@@ -11,6 +11,7 @@ The values keep the form of the file: a quantity stays text such as ``"300 K"``,
 atoms stays text such as ``"0-11"``. The checks give errors in the words of the user guide.
 """
 
+import difflib
 import re
 from typing import Annotated, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -18,6 +19,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WithJsonSche
 from pydantic_core import PydanticCustomError
 
 from ..alchemical.groups import GROUP_NAME_PATTERN
+from ..alchemical.presets import PRESETS
+from ..utils import is_number
 
 SCHEMA_VERSION = 2
 
@@ -26,7 +29,8 @@ UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "p
 NONBONDED_METHODS = ("pme", "reaction-field", "none")
 CONSTRAINTS = ("none", "h-bonds")
 PRODUCTION_METHODS = ("independent", "replica-exchange", "switching")
-DIRECTIONS = ("both", "forward", "reverse")
+# The directions of the switches that each value of ``directions`` runs
+DIRECTIONS = {"both": ("forward", "reverse"), "forward": ("forward",), "reverse": ("reverse",)}
 STRATEGIES = ("openff", "openmm", "sire")
 PDB_FORMATS = (".pdb", ".cif", ".pdbx")
 
@@ -99,15 +103,8 @@ def _known_modifications() -> List[str]:
 
 def _unknown_name(name: str, known: List[str], what: str) -> str:
     """Return the message of an unknown name, with the closest known one."""
-    import difflib
-
     close = difflib.get_close_matches(str(name), known, n=1)
     return f"unknown {what}." + (f" Did you mean '{close[0]}'?" if close else f" Known {what}s: {', '.join(known)}.")
-
-
-def _is_number(value: Any) -> bool:
-    """Return whether ``value`` is an int or a float (not a bool)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _keep(check: Callable[[Any], None]) -> BeforeValidator:
@@ -264,7 +261,7 @@ def _choice(options: Sequence[str], message: Optional[Callable[[Any], str]] = No
 
 def _positive_number(value: Any) -> None:
     """Raise if ``value`` is not null or a number above 0."""
-    if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0):
+    if value is not None and (not is_number(value) or value <= 0):
         raise _problem("expected a number above 0, such as 0.0005.")
 
 
@@ -320,8 +317,6 @@ def _check_optional_atoms(value: Any) -> None:
 
 def _check_preset(value: Any) -> None:
     """Raise if ``value`` is not null or a mapping with the name of a preset."""
-    from ..alchemical.presets import PRESETS
-
     if value is None:
         return
     if not isinstance(value, dict) or value.get("name") not in PRESETS:
@@ -350,7 +345,7 @@ def _strategy_message(value: Any) -> str:
 
 def _production_message(value: Any) -> str:
     """Return the error message of an unknown production method."""
-    return f"{value!r} is not supported yet. Use one of {list(PRODUCTION_METHODS)}."
+    return f"{value!r} is not a production method. Use one of {list(PRODUCTION_METHODS)}."
 
 
 # Field types. Each keeps the value as given (for example "300 K"), after its check.
@@ -377,7 +372,7 @@ Names = Annotated[Any, _keep(_check_names), WithJsonSchema({"type": "array", "it
 Preset = Annotated[
     Any,
     _keep(_check_preset),
-    WithJsonSchema(_optional({"type": "object", "properties": {"name": {"enum": ["decoupling", "ml-interpolation"]}}, "required": ["name"]})),
+    WithJsonSchema(_optional({"type": "object", "properties": {"name": {"enum": sorted(PRESETS)}}, "required": ["name"]})),
 ]
 Platform = Annotated[Any, _keep(_check_platform), WithJsonSchema(_optional({"type": "string", "examples": list(PLATFORMS)}))]
 OptionalAtoms = Annotated[
@@ -508,7 +503,7 @@ class AlchemicalGroup(_Section):
             if name not in known:
                 problems.add(f"modifications.{name}", _unknown_name(name, known, "modification"))
             row = entry.get("lambdas", [])
-            if "lambdas" in entry and (not isinstance(row, list) or not row or not all(v is None or _is_number(v) for v in row)):
+            if "lambdas" in entry and (not isinstance(row, list) or not row or not all(v is None or is_number(v) for v in row)):
                 problems.add(f"modifications.{name}.lambdas", "expected a list of numbers (or null), one per window.")
 
     def windows(self) -> Dict[int, str]:
@@ -523,7 +518,7 @@ class AlchemicalGroup(_Section):
         return {
             len(entry["lambdas"]): name
             for name, entry in self.modifications.items()
-            if isinstance(entry.get("lambdas"), list) and entry["lambdas"] and all(v is None or _is_number(v) for v in entry["lambdas"])
+            if isinstance(entry.get("lambdas"), list) and entry["lambdas"] and all(v is None or is_number(v) for v in entry["lambdas"])
         }
 
 
@@ -647,7 +642,7 @@ class Output(_Section):
 
 
 class Analysis(_Section):
-    """The MBAR analysis."""
+    """The analysis: the samples that MBAR uses. Switching runs use all their works."""
 
     discard: Count = Field(0, description="Samples removed from the start of each window.")
     decorrelate: Bool = Field(True, description="Keep only uncorrelated samples.")
@@ -728,8 +723,8 @@ class ProtocolModel(_Section):
             used = sorted({modification for group in groups.values() for modification in group.modifications})
             for name in dynamics.mts.slow:
                 if name not in known:
-                    hint = _unknown_name(name, known, "modification").split(". ", 1)[1] if name else ""
-                    problems.add("dynamics.mts.slow", f"unknown modification '{name}'." + (f" {hint}" if hint.startswith("Did") else ""))
+                    close = difflib.get_close_matches(str(name), known, n=1)
+                    problems.add("dynamics.mts.slow", f"unknown modification '{name}'." + (f" Did you mean '{close[0]}'?" if close else ""))
                 elif name != "MLPotential" and name not in used:
                     problems.add("dynamics.mts.slow", f"no alchemical group has the modification '{name}'. Use one of {used}.")
 

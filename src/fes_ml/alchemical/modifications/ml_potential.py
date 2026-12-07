@@ -17,8 +17,6 @@ from .ml_base_modification import MLBaseModification
 logger = logging.getLogger(__name__)
 
 
-# TorchANI models that fes-ml runs itself, as a torch force. openmm-ml 1.6 to 1.8 runs them as a
-# PythonForce that gives a tenth of the true forces (openmm/openmm-ml#177).
 # MACE models that fes-ml runs itself, with emle-engine, if it is installed
 MACE_OFF_MODELS = ("mace-off23-small", "mace-off23-medium", "mace-off23-large")
 

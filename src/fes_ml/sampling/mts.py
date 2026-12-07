@@ -1,4 +1,4 @@
-"""Module that contains the MTS class with various utility functions for the Multiple Timestep (MTS) integrator."""
+"""Multiple time stepping: force groups for the alchemical states, and the MTS integrator."""
 
 import logging
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -74,32 +74,27 @@ class MTS:
         """
         Create the MTS integrator.
 
-        For more information on the MTS integrator, see the OpenMM documentation:
-        - Langevin: http://docs.openmm.org/latest/api-python/generated/openmm.mtsintegrator.MTSLangevinIntegrator.html
-        - MTS: http://docs.openmm.org/7.0.0/api-python/generated/simtk.openmm.mtsintegrator.MTSIntegrator.html
+        See ``openmm.MTSLangevinIntegrator`` and ``openmm.MTSIntegrator`` in the OpenMM
+        documentation.
 
         Parameters
         ----------
-        dt
-            The largest (outermost) integration timestep.
-        groups
-            A list of tuples defining the force groups.
-            The first element of each tuple is the force group index,
-            and the second element is the number of times that force
-            group should be evaluated in one time step.
-            0 should be the slowest force group.
-        temperature
-            The temperature of the system.
-        friction
-            The friction coefficient.
-        type
-            The type of integrator. Options are "langevin" or "mts".
-
+        dt : float or openmm.unit.Quantity
+            The outer time step, in ps if a number.
+        groups : list of tuple of (int, int)
+            The force groups: each tuple is a force group and the number of times it is evaluated
+            in one outer step. Group 0 is the slowest.
+        temperature : float or openmm.unit.Quantity, optional, default=298.15 K
+            The temperature, in K if a number ("langevin" only).
+        friction : float or openmm.unit.Quantity, optional, default=1/ps
+            The friction coefficient, in 1/ps if a number ("langevin" only).
+        type : str, optional, default="langevin"
+            The integrator: "langevin" (MTSLangevinIntegrator) or "mts" (MTSIntegrator, no thermostat).
 
         Returns
         -------
-        integrator : Any
-            MTS integrator.
+        openmm.MTSLangevinIntegrator or openmm.MTSIntegrator
+            The integrator.
         """
         if type.lower() == "langevin":
             if is_number(temperature):
@@ -146,7 +141,7 @@ class MTS:
             ``"MLCorrection"``, which gives the group of its forces in every alchemical group, or
             the name of one force. The name of a force wins over the name of a modification.
         set_reciprocal_space_force_groups: int, Optional, default=None
-            Which group to set the reciprocal space force group to. By default, this is not set seperately.
+            Which group to set the reciprocal space force group to. By default, it is not set separately.
 
         Returns
         -------
@@ -196,7 +191,7 @@ class MTS:
 
             unassigned_dict_forces = [name for name in force_group_dict if name not in assigned_names and name in given]
             if unassigned_dict_forces:
-                logger.warning(f"Warning: the following forces {unassigned_dict_forces} were not found in {state}.")
+                logger.warning(f"The following forces {unassigned_dict_forces} were not found in {state}.")
 
             state.context.reinitialize(preserveState=True)
 

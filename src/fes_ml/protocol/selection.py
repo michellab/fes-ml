@@ -12,8 +12,6 @@ A group gives ``atoms`` (indices) or a ``selection``:
 import os
 from typing import Any, Dict, List, Optional
 
-from .models import SELECTION_PATTERN  # noqa: F401  (the grammar of a selection)
-
 AMBER_TOPOLOGIES = (".prm7", ".parm7", ".prmtop")
 
 

@@ -132,7 +132,7 @@ def test_options_go_to_the_strategy():
         ("alchemical_groups.ligand.modifications.ChargeScaling.lambdas", "half", "expected a list of numbers"),
         ("alchemical_groups.ligand.modifications.LJSoftcore", {"lambdas": [1.0, 0.5, 0.0]}, "Did you mean 'LJSoftCore'?"),
         ("alchemical_groups.ligand.modifications", {"MLPotential": {"name": "ani2x"}}, "give lambdas to at least one modification"),
-        ("sampling.production.method", "hremd", "'hremd' is not supported yet"),
+        ("sampling.production.method", "hremd", "'hremd' is not a production method"),
         ("sampling.seed", 0, "sampling.seed"),
         ("alchemical_groups.ligand", {"atoms": "11-0"}, "the range '11-0' goes down"),
         ("system.ligand", {"smiles": "C"}, "system.ligand: used only by the openff strategy."),

@@ -3,10 +3,9 @@ Checkpoints of a free-energy run, as plain data.
 
 A checkpoint stores what is needed to resume: progress counters, the reduced potentials sampled
 so far, the last configuration (NumPy arrays in nm), and the arguments that created the
-alchemical states. It no longer pickles the ``FES`` object, so renaming an attribute of ``FES``
-cannot break restarts. The file is still a pickle, because the creation arguments may hold
-arbitrary objects (integrators, quantities). Checkpoints written by older versions, which pickled
-``FES.__dict__``, are read too.
+alchemical states, as plain data rather than the ``FES`` object. The file is a pickle, because the
+creation arguments may hold any object (integrators, quantities). Checkpoints of fes-ml 0.x,
+which pickled ``FES.__dict__``, are read too.
 """
 
 import os
@@ -35,8 +34,7 @@ class Checkpoint:
     lambda_schedule: Optional[Dict[str, List[Optional[float]]]] = None
     alchemical_atoms: Any = None
     modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None
-    strategy_name: str = "sire"
-    create_args: Tuple[Any, ...] = ()
+    strategy_name: str = "openff"
     create_kwargs: Optional[Dict[str, Any]] = None
     # FES settings
     output_prefix: Optional[str] = None
@@ -116,7 +114,6 @@ class Checkpoint:
             alchemical_atoms=state.get("_alchemical_atoms"),
             modifications_kwargs=state.get("_modifications_kwargs"),
             strategy_name=state.get("_strategy_name", "sire"),  # older checkpoints: the old default
-            create_args=tuple(state.get("_create_alchemical_states_args") or ()),
             create_kwargs=state.get("_create_alchemical_states_kwargs"),
             output_prefix=state.get("output_prefix"),
             checkpoint_frequency=state.get("checkpoint_frequency"),

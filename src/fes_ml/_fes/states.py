@@ -28,9 +28,8 @@ class StatesMixin(FESBase):
         self._create_states(
             self._lambda_schedule,
             self._alchemical_atoms,
-            getattr(self, "_modifications_kwargs", None),
-            getattr(self, "_strategy_name", "sire"),
-            *(self._create_alchemical_states_args or ()),
+            self._modifications_kwargs,
+            self._strategy_name,
             **(self._create_alchemical_states_kwargs or {}),
         )
         for alc in self.alchemical_states:
@@ -215,7 +214,6 @@ class StatesMixin(FESBase):
         self,
         groups: Sequence[Group],
         strategy_name: Optional[str] = None,
-        *args: Any,
         **kwargs: Any,
     ) -> List[AlchemicalState]:
         """
@@ -229,8 +227,6 @@ class StatesMixin(FESBase):
         strategy_name : str, optional, default='openff'
             The name of the strategy that builds the System: "openff" (SMILES or SDF input)
             or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
-        *args : Any
-            Not allowed: a TypeError is raised if given.
         **kwargs : Any
             Keyword arguments for the ``create_alchemical_state`` method of the strategy.
             ``shared_context=True`` makes all windows share one System and Context.
@@ -254,7 +250,7 @@ class StatesMixin(FESBase):
                 "holds its atoms and its modifications, with their lambda values and options."
             )
         alchemical_atoms, lambda_schedule, modifications_kwargs = schedule_from_groups(groups, known=Alchemist._modification_factories.keys())
-        return self._create_states(lambda_schedule, alchemical_atoms, modifications_kwargs, strategy_name, *args, **kwargs)
+        return self._create_states(lambda_schedule, alchemical_atoms, modifications_kwargs, strategy_name, **kwargs)
 
     def _create_states(
         self,
@@ -262,7 +258,6 @@ class StatesMixin(FESBase):
         alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         strategy_name: Optional[str] = None,
-        *args: Any,
         **kwargs: Any,
     ) -> List[AlchemicalState]:
         """
@@ -289,8 +284,6 @@ class StatesMixin(FESBase):
         strategy_name : str, optional, default='openff'
             The name of the strategy that builds the System: "openff" (SMILES or SDF input)
             or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
-        *args : Any
-            Not allowed: a TypeError is raised if given.
         **kwargs : Any
             Keyword arguments for the ``create_alchemical_state`` method of the strategy.
             ``shared_context=True`` makes all windows share one System and Context.
@@ -300,10 +293,6 @@ class StatesMixin(FESBase):
         alchemical_states : list of AlchemicalState
             List of alchemical states.
         """
-        if args:
-            # They would be passed positionally after keyword arguments ("multiple values")
-            raise TypeError("create_alchemical_states takes keyword arguments only after strategy_name.")
-
         if strategy_name is None:
             sire_inputs = sorted(key for key in ("top_file", "crd_file") if key in kwargs)
             if sire_inputs:
@@ -316,9 +305,8 @@ class StatesMixin(FESBase):
         kwargs = dict(kwargs)
         shared_context = bool(kwargs.pop("shared_context", False))
 
-        # Store the arguments and keyword arguments to recreate the alchemical states
+        # Store the keyword arguments to recreate the alchemical states
         # when the object is deserialized
-        self._create_alchemical_states_args = args
         self._create_alchemical_states_kwargs = {**kwargs, "shared_context": True} if shared_context else kwargs
         self._lambda_schedule = lambda_schedule
         self._alchemical_atoms = alchemical_atoms
@@ -348,7 +336,6 @@ class StatesMixin(FESBase):
                 alchemical_atoms=alchemical_atoms,
                 lambda_schedule={k: v[i] for k, v in lambda_schedule.items() if v[i] is not None},
                 modifications_kwargs=modifications_kwargs,
-                *args,
                 **window_kwargs,
             )
 

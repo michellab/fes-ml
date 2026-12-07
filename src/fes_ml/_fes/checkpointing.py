@@ -53,7 +53,6 @@ class CheckpointMixin(StatesMixin):
             alchemical_atoms=self._alchemical_atoms,
             modifications_kwargs=self._modifications_kwargs,
             strategy_name=self._strategy_name,
-            create_args=tuple(self._create_alchemical_states_args or ()),
             create_kwargs=self._create_alchemical_states_kwargs,
             output_prefix=self.output_prefix,
             checkpoint_frequency=self.checkpoint_frequency,
@@ -89,7 +88,6 @@ class CheckpointMixin(StatesMixin):
         self._alchemical_atoms = checkpoint.alchemical_atoms
         self._modifications_kwargs = checkpoint.modifications_kwargs
         self._strategy_name = checkpoint.strategy_name
-        self._create_alchemical_states_args = checkpoint.create_args
         self._create_alchemical_states_kwargs = checkpoint.create_kwargs
         self._provenance = list(checkpoint.provenance or [])
         self._configurations = None

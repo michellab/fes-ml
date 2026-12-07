@@ -26,7 +26,7 @@ import numpy as np
 import openmm as _mm
 import openmm.unit as _unit
 
-from .base_modification import AlchemicalContext, BaseModification, Phase
+from .base_modification import AlchemicalContext, BaseModification, Phase, nonbonded_force
 
 logger = logging.getLogger(__name__)
 
@@ -238,14 +238,11 @@ class EMLEPotentialModification(BaseModification):
             raise ValueError(f"'{self.modification_name}' needs a lambda value.")
         parameter = str(self.lambda_parameter)
 
-        nonbonded = [force for force in system.getForces() if isinstance(force, _mm.NonbondedForce)]
-        if len(nonbonded) != 1:
-            raise ValueError(f"EMLEPotential needs one NonbondedForce, not {len(nonbonded)}.")
-        nonbonded_force = nonbonded[0]
+        nonbonded = nonbonded_force(system, "EMLEPotential")
         ml_atoms = set(alchemical_atoms)
-        charges = [nonbonded_force.getParticleParameters(i)[0].value_in_unit(_unit.elementary_charge) for i in range(system.getNumParticles())]
-        for offset in range(nonbonded_force.getNumParticleParameterOffsets()):
-            _, index, charge_scale, _, _ = nonbonded_force.getParticleParameterOffset(offset)
+        charges = [nonbonded.getParticleParameters(i)[0].value_in_unit(_unit.elementary_charge) for i in range(system.getNumParticles())]
+        for offset in range(nonbonded.getNumParticleParameterOffsets()):
+            _, index, charge_scale, _, _ = nonbonded.getParticleParameterOffset(offset)
             if index in ml_atoms and charge_scale != 0.0:
                 raise ValueError("EMLEPotential and ChargeScaling cannot both scale the charges of the same atoms.")
             if charge_scale != 0.0 and charges[index] == 0.0:
@@ -261,11 +258,11 @@ class EMLEPotentialModification(BaseModification):
         atomic_numbers = [elements[i].atomic_number for i in alchemical_atoms]
 
         # The MM charges of the ML atoms are (1 - lambda) q: no ML-MM MM electrostatics at lambda = 1
-        if parameter not in [nonbonded_force.getGlobalParameterName(i) for i in range(nonbonded_force.getNumGlobalParameters())]:
-            nonbonded_force.addGlobalParameter(parameter, float(lambda_value))
+        if parameter not in [nonbonded.getGlobalParameterName(i) for i in range(nonbonded.getNumGlobalParameters())]:
+            nonbonded.addGlobalParameter(parameter, float(lambda_value))
         for index, charge in zip(alchemical_atoms, ml_charges):
             if charge != 0.0:
-                nonbonded_force.addParticleParameterOffset(parameter, index, -charge, 0.0, 0.0)
+                nonbonded.addParticleParameterOffset(parameter, index, -charge, 0.0, 0.0)
 
         torch_device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         if fused_ops is None:

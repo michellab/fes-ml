@@ -9,11 +9,12 @@ protocol with legs runs each leg in ``<output.directory>/<leg>/``.
 import json
 import logging
 import os
-from typing import Any, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import openmm as _mm
 
-from .schema import _DIRECTIONS, Protocol, ProtocolError
+from .models import DIRECTIONS
+from .schema import Protocol, ProtocolError
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +81,7 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
 
     sampling, checkpoint = protocol.data["sampling"], protocol.data["checkpoint"]
     fes = FES(output_prefix=protocol.window_prefix(windows[0]), checkpoint_frequency=checkpoint["every"], restart=False)
-    fes.create_alchemical_states(**protocol.create_kwargs())
-    protocol.set_force_groups(fes.alchemical_states)
+    _create_states(fes, protocol)
 
     for window in windows:
         os.makedirs(protocol.window_dir(window), exist_ok=True)
@@ -90,9 +90,7 @@ def run(protocol: Protocol, windows: Optional[Sequence[int]] = None, analyse: bo
             continue
         restarted = _select_window(fes, protocol.window_prefix(window), restart=checkpoint["restart"])
         if not restarted:
-            fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"], window=window)
-            if sampling["equilibration"]["steps"]:
-                fes.equilibrate(sampling["equilibration"]["steps"], window=window)
+            _prepare(fes, sampling, window)
         production = sampling["production"]
         fes.run_single_state(
             production["iterations"],
@@ -126,14 +124,11 @@ def _run_replica_exchange(protocol: Protocol) -> None:
     restart = checkpoint["restart"] and os.path.exists(f"{protocol.prefix}.pickle")
     fes = FES(output_prefix=protocol.prefix, checkpoint_frequency=checkpoint["every"], restart=restart)
     restarted = bool(fes._U_kln)
-    fes.create_alchemical_states(**protocol.create_kwargs())
-    protocol.set_force_groups(fes.alchemical_states)
+    _create_states(fes, protocol)
     if restarted:
         logger.info(f"Restarting replica exchange from iteration {fes._iter}")
     else:
-        fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"])
-        if sampling["equilibration"]["steps"]:
-            fes.equilibrate(sampling["equilibration"]["steps"])
+        _prepare(fes, sampling)
     if protocol.data["output"]["trajectory_every"]:
         for window in range(protocol.n_windows):
             os.makedirs(protocol.window_dir(window), exist_ok=True)
@@ -144,6 +139,39 @@ def _run_replica_exchange(protocol: Protocol) -> None:
         reporters=_trajectory_reporters(protocol, append=restarted),
         seed=sampling["seed"],
     )
+
+
+def _create_states(fes: Any, protocol: Protocol) -> None:
+    """
+    Create the alchemical states of a protocol, with the force groups of its integrator.
+
+    Parameters
+    ----------
+    fes : FES
+        The FES object that runs the protocol.
+    protocol : Protocol
+        The protocol.
+    """
+    fes.create_alchemical_states(**protocol.create_kwargs())
+    protocol.set_force_groups(fes.alchemical_states)
+
+
+def _prepare(fes: Any, sampling: Dict[str, Any], window: Optional[int] = None) -> None:
+    """
+    Minimise, then equilibrate if the protocol asks for it.
+
+    Parameters
+    ----------
+    fes : FES
+        The FES object that runs the protocol.
+    sampling : dict
+        The ``sampling`` section of the protocol.
+    window : int, optional
+        The window to prepare. None prepares every window.
+    """
+    fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"], window=window)
+    if sampling["equilibration"]["steps"]:
+        fes.equilibrate(sampling["equilibration"]["steps"], window=window)
 
 
 def _window_complete(protocol: Protocol, window: int) -> bool:
@@ -199,7 +227,7 @@ def _run_switching(protocol: Protocol, analyse: bool) -> Optional[Any]:
 
     sampling = protocol.data["sampling"]
     production, switching = sampling["production"], sampling["switching"]
-    directions = _DIRECTIONS[switching["directions"]]
+    directions = DIRECTIONS[switching["directions"]]
     path = switching_file(protocol.prefix)
     done = os.path.exists(path) and protocol.data["checkpoint"]["restart"]
     if done:
@@ -209,13 +237,10 @@ def _run_switching(protocol: Protocol, analyse: bool) -> Optional[Any]:
         logger.info(f"{path} is complete: not run again")
     else:
         fes = FES(output_prefix=protocol.prefix, checkpoint_frequency=0, restart=False)
-        fes.create_alchemical_states(**protocol.create_kwargs())
-        protocol.set_force_groups(fes.alchemical_states)
+        _create_states(fes, protocol)
         for direction in directions:
             window = 0 if direction == "forward" else protocol.n_windows - 1
-            fes.minimize(max_iterations=sampling["minimisation"]["max_iterations"], window=window)
-            if sampling["equilibration"]["steps"]:
-                fes.equilibrate(sampling["equilibration"]["steps"], window=window)
+            _prepare(fes, sampling, window)
         fes.run_switching(
             production["iterations"],
             switching["steps"],
@@ -343,7 +368,7 @@ def _combine_legs(protocol: Protocol, results: List[Any]) -> Any:
     ----------
     protocol : Protocol
         The protocol with legs.
-    results : list of MBARResult
+    results : list of MBARResult or NEQResult
         The analysis of each leg, in the order of the legs.
 
     Returns

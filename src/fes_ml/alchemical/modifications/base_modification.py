@@ -12,8 +12,8 @@ class Phase(IntEnum):
     """
     Coarse stage of a modification, used to order modifications that have no dependency between them.
 
-    Dependencies always take precedence; the phase only breaks ties, so the order no longer
-    depends on the order of the keys in the lambda schedule.
+    Dependencies always take precedence; the phase only breaks ties, so the order does not
+    depend on the order of the modifications in a group.
     """
 
     PREPARE = 0  # read the unmodified system (e.g. copy intramolecular nonbonded terms)
@@ -145,7 +145,6 @@ class BaseModification(ABC):
       ``post_dependencies`` class-level attribute.
     - If B must not be applied to the same alchemical group when A is,
       even if another modification requires it, add B to A's ``excludes``.
-      (``skip_dependencies`` is the old name and is still read.)
     - Dependencies belong to the alchemical group of the modification that
       requires them, and inherit its ``alchemical_atoms`` unless they are
       given their own in ``modifications_kwargs``.
@@ -154,21 +153,17 @@ class BaseModification(ABC):
       graph. Ties are broken by ``phase`` (see :class:`Phase`), then by name.
     - A modification must have a default key controlled by the class-level
       attribute ``NAME``.
-    - A modication can also have a custom name by passing a string
+    - A modification can also have a custom name by passing a string
       ``modification_name`` when instantiating the modification. This
       allows multiple instances of the same modification to coexist in
       the same system, each with its own parameters.
-    - Modifications can be applied by passing a lambda schedule
-      dictionary when creating alchemical states. This dictionary
-      maps ``NAME``s to λ values for each ``AlchemicalState``.
+    - Users add modifications to an alchemical group with :class:`fes_ml.Group`, with a λ
+      value per window.
 
     Implementing new modifications:
 
-    - To define a new modification, create a subclass of ``BaseModification``
-      and ``BaseModificationFactory``.
-    - Every ``BaseModification`` subclass must implement the apply method to
-    define the modification on the OpenMM system and override the ``NAME``
-    class-level attribute.
+    - Subclass ``BaseModification``, set ``NAME``, implement ``apply``, and register the class
+      with :meth:`fes_ml.alchemical.Alchemist.register_modification`.
     """
 
     NAME: str = NotImplemented
@@ -215,10 +210,9 @@ class BaseModification(ABC):
     pre_dependencies: Sequence[str] = ()
     post_dependencies: Sequence[str] = ()
     excludes: Sequence[str] = ()
-    skip_dependencies: Sequence[str] = ()  # old name of ``excludes``
     alchemical_context: Optional[AlchemicalContext] = None
 
-    def __init__(self, modification_name: str = None) -> None:
+    def __init__(self, modification_name: Optional[str] = None) -> None:
         """
         Initialize the BaseModification.
 
@@ -255,7 +249,7 @@ class BaseModification(ABC):
         if cls.NAME is NotImplemented:
             raise NotImplementedError(f"Modification {cls.__name__} must override 'NAME' class-level attribute.")
         # Store dependency lists as tuples, so that no list is shared between classes
-        for attribute in ("pre_dependencies", "post_dependencies", "excludes", "skip_dependencies"):
+        for attribute in ("pre_dependencies", "post_dependencies", "excludes"):
             setattr(cls, attribute, tuple(getattr(cls, attribute) or ()))
 
     @abstractmethod
@@ -311,18 +305,18 @@ class BaseModification(ABC):
             raise ValueError(f"{name} is not in the {attribute} of {cls.NAME}.")
 
     @classmethod
-    def add_pre_dependency(cls, name: str, beggining: bool = False) -> None:
+    def add_pre_dependency(cls, name: str, beginning: bool = False) -> None:
         """
-        Add a pre-dependency to this modification class (``beggining`` puts it first).
+        Add a pre-dependency to this modification class (``beginning`` puts it first).
 
         Parameters
         ----------
         name : str
             The name of the dependency.
-        beggining : bool, optional, default=False
+        beginning : bool, optional, default=False
             Put the dependency first instead of last.
         """
-        cls._edit_dependencies("pre_dependencies", name, add=True, beginning=beggining)
+        cls._edit_dependencies("pre_dependencies", name, add=True, beginning=beginning)
 
     @classmethod
     def remove_pre_dependency(cls, name: str) -> None:
@@ -342,18 +336,18 @@ class BaseModification(ABC):
         cls._edit_dependencies("pre_dependencies", name, add=False)
 
     @classmethod
-    def add_post_dependency(cls, name: str, beggining: bool = False) -> None:
+    def add_post_dependency(cls, name: str, beginning: bool = False) -> None:
         """
-        Add a post-dependency to this modification class (``beggining`` puts it first).
+        Add a post-dependency to this modification class (``beginning`` puts it first).
 
         Parameters
         ----------
         name : str
             The name of the dependency.
-        beggining : bool, optional, default=False
+        beginning : bool, optional, default=False
             Put the dependency first instead of last.
         """
-        cls._edit_dependencies("post_dependencies", name, add=True, beginning=beggining)
+        cls._edit_dependencies("post_dependencies", name, add=True, beginning=beginning)
 
     @classmethod
     def remove_post_dependency(cls, name: str) -> None:
@@ -418,7 +412,7 @@ class BaseModificationFactory(ABC):
     """
 
     @abstractmethod
-    def create_modification(self, modification_name: str = None, *args: Any, **kwargs: Any) -> BaseModification:
+    def create_modification(self, modification_name: Optional[str] = None, *args: Any, **kwargs: Any) -> BaseModification:
         """
         Create an instance of the modification.
 
@@ -437,6 +431,33 @@ class BaseModificationFactory(ABC):
             Instance of the modification to be applied.
         """
         pass
+
+
+def nonbonded_force(system: _mm.System, modification: str) -> _mm.NonbondedForce:
+    """
+    Return the one NonbondedForce of a System.
+
+    Parameters
+    ----------
+    system : openmm.System
+        The System.
+    modification : str
+        The name of the modification that needs it, for the error message.
+
+    Returns
+    -------
+    openmm.NonbondedForce
+        The force.
+
+    Raises
+    ------
+    ValueError
+        If the System does not have exactly one NonbondedForce.
+    """
+    forces = [force for force in system.getForces() if isinstance(force, _mm.NonbondedForce)]
+    if len(forces) != 1:
+        raise ValueError(f"{modification} needs one NonbondedForce in the System, not {len(forces)}.")
+    return forces[0]
 
 
 def copy_nonbonded_exclusions(system: _mm.System, force: _mm.CustomNonbondedForce) -> None:

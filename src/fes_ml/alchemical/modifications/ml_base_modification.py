@@ -24,36 +24,13 @@ class MLBaseModification:
 
     ML_FORCE_NAMES: Tuple[str, ...] = ("TorchForce", "PythonForce")
 
-    @staticmethod
-    def _is_default_group(group: str) -> bool:
-        """
-        Return True if ``group`` is the default alchemical group.
-
-        Parameters
-        ----------
-        group : str
-            The alchemical group.
-
-        Returns
-        -------
-        bool
-            True for ``""`` and ``"default"``.
-        """
-        return group in ("", "default")
-
     LAMBDA_PARAMETER: Optional[str] = "lambda_interpolate"
-
-    @property
-    def lambda_parameter_name(self) -> str:
-        """Name of the global parameter that holds this group's lambda."""
-        group = self.alchemical_group
-        return "lambda_interpolate" if self._is_default_group(group) else f"lambda_interpolate_{group}"
 
     @property
     def ml_force_names(self) -> Tuple[str, ...]:
         """Names of this group's ML forces."""
         group = self.alchemical_group
-        if self._is_default_group(group):
+        if group in ("", ModificationName.DEFAULT_GROUP):
             return self.ML_FORCE_NAMES
         return tuple(str(ModificationName(name, group)) for name in self.ML_FORCE_NAMES)
 
@@ -62,7 +39,7 @@ class MLBaseModification:
         system: _mm.System,
         alchemical_atoms: List[int],
         lambda_value: float,
-        lambda_paramter_name: str = "lambda_interpolate",
+        lambda_parameter_name: str = "lambda_interpolate",
         *args: Any,
         ml_force_names: Sequence[str] = ML_FORCE_NAMES,
         require_ml: bool = True,
@@ -79,7 +56,7 @@ class MLBaseModification:
             The indices of the alchemical atoms.
         lambda_value : float
             The value of the lambda parameter.
-        lambda_paramter_name : str
+        lambda_parameter_name : str
             The name of the lambda parameter.
         *args : Any
             Not used.
@@ -109,7 +86,7 @@ class MLBaseModification:
             If there are no ML forces and ``require_ml`` is True.
         """
         cv = _mm.CustomCVForce("")
-        cv.addGlobalParameter(lambda_paramter_name, lambda_value)
+        cv.addGlobalParameter(lambda_parameter_name, lambda_value)
 
         # Add ML forces to the CV
         ml_forces = []

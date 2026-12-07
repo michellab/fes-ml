@@ -30,7 +30,6 @@ from .base_strategy import AlchemicalStateCreationStrategy, BaseSystem
 logger = logging.getLogger(__name__)
 
 AMBER_TOPOLOGIES = (".prm7", ".parm7", ".prmtop")
-AMBER_COORDINATES = (".rst7", ".inpcrd", ".crd", ".ncrst", ".rst")
 NONBONDED_METHODS = {"pme": _app.PME, "reaction-field": _app.CutoffPeriodic, "none": _app.NoCutoff}
 CONSTRAINTS = {"none": None, "h-bonds": _app.HBonds}
 

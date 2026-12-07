@@ -58,21 +58,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     _N_MOLECULES = {
         "ligand": 1,
         "solvent": 1000,
-        "protein": 1,
     }
 
     _DEFAULT_FORCEFIELDS = ["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"]
-
-    _OFF_TO_OMM_MAPPING = {
-        # Constraints
-        "h-bonds": _app.HBonds,
-        "all-bonds": _app.AllBonds,
-        "all-angles": _app.HAngles,
-        # Nonbonded methods
-        "no-cutoff": _app.NoCutoff,
-        "pme": _app.PME,
-        "cutoff": _app.CutoffPeriodic,
-    }
 
     @staticmethod
     def is_mapped_smiles(smiles: str) -> bool:
@@ -212,14 +200,14 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     @staticmethod
     def _create_ligand_molecule(sdf_file_ligand: Optional[str], smiles_ligand: Optional[str]) -> _Molecule:
         """
-        Create a ligand molecule from an SDF file or a SMARTS pattern.
+        Create a ligand molecule from an SDF file or a SMILES.
 
         Parameters
         ----------
         sdf_file_ligand : str
             The path to the SDF file containing the ligand.
         smiles_ligand : str
-            The SMARTS pattern for the ligand.
+            The SMILES of the ligand.
 
         Returns
         -------
@@ -234,20 +222,20 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             else:
                 ligand = _Molecule.from_smiles(smiles_ligand)
         else:
-            raise ValueError("Please provide either an SDF file or a SMARTS pattern for the ligand.")
+            raise ValueError("Give an SDF file or a SMILES for the ligand.")
         return ligand
 
     @staticmethod
     def _create_solvent_molecule(sdf_file_solvent: Optional[str], smiles_solvent: Optional[str]) -> Union[_Molecule, None]:
         """
-        Create a solvent molecule from an SDF file or a SMARTS pattern.
+        Create a solvent molecule from an SDF file or a SMILES.
 
         Parameters
         ----------
         sdf_file_solvent : str
             The path to the SDF file containing the solvent.
         smiles_solvent : str
-            The SMARTS pattern for the solvent.
+            The SMILES of the solvent.
 
         Returns
         -------
@@ -266,18 +254,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             logger.debug("No solvent provided. Assuming the ligand is in vacuum.")
 
         return solvent
-
-    @staticmethod
-    def _create_protein_molecule() -> Union[_Molecule, None]:
-        """
-        Return the protein molecule. Proteins are not supported yet.
-
-        Returns
-        -------
-        None
-            Always None.
-        """
-        return None
 
     @staticmethod
     def _solvate(
@@ -359,8 +335,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 logger.warning(f"The size of the alchemical region is {len(alchemical_atoms)}. This seems like too much.")
 
         else:
-            if not isinstance(alchemical_atoms, list):
-                raise TypeError("Alchemical_atoms must be a list of int.")
+            if not isinstance(alchemical_atoms, (list, tuple)):
+                raise TypeError("alchemical_atoms must be a list of int.")
+            alchemical_atoms = list(alchemical_atoms)
         logger.debug(f"Alchemical atoms: {alchemical_atoms}")
         return alchemical_atoms
 
@@ -430,7 +407,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         **kwargs: Any,
     ) -> AlchemicalState:
         """
-        Create an alchemical state for the given λ values using OpenMM Systems created with Sire.
+        Create an alchemical state for the given λ values, with a System built by OpenFF Interchange.
 
         Parameters
         ----------
@@ -458,14 +435,15 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             The list of molecules is already passed and should not be provided.
             An attempt is made to infer the number of molecules from the number of copies if not provided.
             See the OpenFF section of docs/guide/strategies.md.
-        hydrogen_mass : float or _unit.Quantity, optional, default=None
-            The mass of the hydrogen atom. If None, the mass is not changed.
+        hydrogen_mass : float or _unit.Quantity, optional, default=1.007947 amu
+            The mass of the hydrogen atoms, in amu if a number. Heavier hydrogens take the extra mass
+            from the atoms they are bonded to. None leaves the masses unchanged.
         forcefields : list of str, optional, default=None
             The list of forcefields to use. If None, those in _DEFAULT_FORCEFIELDS are used.
         remove_constraints : bool, optional, default=True
             Whether to remove constraints involving the alchemical atoms.
-        pressure : float or _unit.Quantity or None, optional, default=1.0
-            The pressure in bar. If None, the Monte Carlo Barostat is not added.
+        pressure : float or _unit.Quantity or None, optional, default=1 atm
+            The pressure, in atm if a number. If None, no Monte Carlo barostat is added.
         integrator : Any, optional, default=None
             The OpenMM integrator to use. If None, the default is a LangevinMiddle integrator with a 1 fs
             timestep and a 298.15 K temperature (if temperature is not None). Otherwise, a Verlet integrator
@@ -521,14 +499,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         additional_forces: List[Union[_mm.Force, None]] = []
         molecules: Dict[str, Union[_Molecule, None]] = {}
 
-        # Create the ligand, protein, and solvent molecules
-        ligand = self._create_ligand_molecule(sdf_file_ligand, smiles_ligand)
-        protein = self._create_protein_molecule()
-        solvent = self._create_solvent_molecule(sdf_file_solvent, smiles_solvent)
-
-        molecules["ligand"] = ligand
-        molecules["protein"] = protein
-        molecules["solvent"] = solvent
+        molecules["ligand"] = self._create_ligand_molecule(sdf_file_ligand, smiles_ligand)
+        molecules["solvent"] = self._create_solvent_molecule(sdf_file_solvent, smiles_solvent)
 
         # Generate conformers for the ligand and assign partial charges
         if molecules["ligand"] is not None:

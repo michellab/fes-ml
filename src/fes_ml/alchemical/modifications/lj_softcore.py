@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Union
 
 import openmm as _mm
 
-from .base_modification import BaseModification, Phase, copy_nonbonded_exclusions
+from .base_modification import BaseModification, Phase, copy_nonbonded_exclusions, nonbonded_force
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
@@ -66,8 +66,7 @@ class LJSoftCoreModification(BaseModification):
         openmm.System
             The modified system.
         """
-        forces = {force.__class__.__name__: force for force in system.getForces()}
-        nb_force = forces["NonbondedForce"]
+        nb_force = nonbonded_force(system, "LJSoftCore")
         self._check_vdw_layout(system, alchemical_atoms)
 
         if not include_repulsion and not include_attraction:

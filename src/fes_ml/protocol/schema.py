@@ -99,8 +99,6 @@ _UNITS = {
     "rate": {"/ps": _unit.picosecond**-1, "1/ps": _unit.picosecond**-1, "/fs": _unit.femtosecond**-1, "1/fs": _unit.femtosecond**-1},
 }
 
-_DIRECTIONS = {"both": ("forward", "reverse"), "forward": ("forward",), "reverse": ("reverse",)}
-
 
 @dataclass
 class Protocol:
@@ -642,6 +640,9 @@ def _known_keys(path: Tuple[Any, ...]) -> List[str]:
     return list(current.model_fields) if isinstance(current, type) and issubclass(current, BaseModel) else []
 
 
+_PASSES = 5  # each pass takes out invalid values; a value inside an invalid section needs one more
+
+
 def _validation_problems(data: Any) -> List[str]:
     """
     Validate a protocol with :class:`ProtocolModel`, and return its problems in the words of the guide.
@@ -676,9 +677,6 @@ def _validation_problems(data: Any) -> List[str]:
             break
         taken_out |= invalid
     return problems
-
-
-_PASSES = 5  # each pass takes out invalid values; a value inside an invalid section needs one more
 
 
 def _take_out(data: Any, loc: Tuple[Any, ...]) -> bool:
@@ -785,7 +783,6 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
             "modification is under its group, with its lambdas and options: see the 'Protocol files' page of the user guide."
         )
     if not isinstance(data, dict):
-        problems += _validation_problems(data)
         raise ProtocolError(f"{path or 'the protocol'}: expected a mapping of keys to values, such as the sections of the user guide.")
     expanded = copy.deepcopy(data)
     _expand_presets(expanded, problems)

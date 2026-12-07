@@ -9,7 +9,7 @@ import openmm.app as _app
 import sire as _sr
 
 from ..alchemical_state import AlchemicalState
-from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
+from ..groups import AlchemicalAtoms, normalise_alchemical_groups
 from .base_strategy import AlchemicalStateCreationStrategy, BaseSystem
 
 logger = logging.getLogger(__name__)
@@ -166,9 +166,7 @@ class SireCreationStrategy(AlchemicalStateCreationStrategy):
 
         mols = _sr.load(top_file, crd_file, show_warnings=True)
 
-        # Alchemical groups (a list of atoms is the default group) and the union of their atoms
-        alchemical_groups = normalise_alchemical_groups(alchemical_atoms)
-        all_atoms = all_alchemical_atoms(alchemical_groups)
+        normalise_alchemical_groups(alchemical_atoms)  # check the groups before the slow steps
 
         # Write the full system parm7, for its OpenMM topology
         parm7 = _sr.save(

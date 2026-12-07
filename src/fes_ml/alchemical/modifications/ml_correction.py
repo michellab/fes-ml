@@ -40,7 +40,7 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
         **kwargs: Any,
     ) -> _mm.System:
         """
-        Apply the ML interpolation modification to the system.
+        Apply the ML correction to the system.
 
         Parameters
         ----------
@@ -68,7 +68,7 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
         from .ml_interpolation import _restricted, scaled_copies
         from .ml_potential import scales_itself
 
-        lam = self.lambda_parameter_name
+        lam = str(self.lambda_parameter)
         group = self.alchemical_group or "default"
         context = getattr(self, "alchemical_context", None)
         if combined_model(context, group) is None and scales_itself(context, group):
@@ -104,11 +104,11 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
 
         ml_sum = "+".join(ml_vars) if len(ml_vars) > 0 else "0"
         mm_sum = "+".join(mm_vars) if len(mm_vars) > 0 else "0"
-        ml_interpolation_function = f"{lam}*({ml_sum} - ({mm_sum}))"
-        cv.setEnergyFunction(ml_interpolation_function)
+        energy_function = f"{lam}*({ml_sum} - ({mm_sum}))"
+        cv.setEnergyFunction(energy_function)
         cv.setName(self.modification_name)
         system.addForce(cv)
 
-        logger.debug(f"ML correction function: {ml_interpolation_function}")
+        logger.debug(f"ML correction function: {energy_function}")
 
         return system

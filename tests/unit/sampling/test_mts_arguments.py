@@ -55,4 +55,4 @@ def test_a_name_that_no_force_has_is_reported(state, caplog):
     with caplog.at_level("WARNING", logger="fes_ml"):
         groups = mts.set_force_groups(force_group_dict={"HarmonicBondForce": 0, "MLCorrection": 0})
     assert groups == {"HarmonicBondForce": 0}
-    assert "the following forces ['MLCorrection'] were not found" in caplog.text
+    assert "The following forces ['MLCorrection'] were not found" in caplog.text

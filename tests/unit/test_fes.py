@@ -149,8 +149,7 @@ def test_set_velocities_accepts_int_temperature(states, tmp_path):
 
 
 def test_extra_positional_arguments_are_rejected(tmp_path):
-    """Positional extras were passed after keyword arguments ("multiple values")."""
-    with pytest.raises(TypeError, match="keyword arguments only"):
+    with pytest.raises(TypeError, match="positional argument"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(_groups([1.0]), "sire", "extra")
 
 

@@ -214,7 +214,7 @@ def test_molecules_from_smiles_mapped_smiles_and_sdf(tmp_path):
     assert Strategy.is_mapped_smiles("[H:2][O:1][H:3]") and not Strategy.is_mapped_smiles("O")
     assert [atom.symbol for atom in Strategy._create_ligand_molecule(None, "[H:2][O:1][H:3]").atoms] == ["O", "H", "H"]
     assert [atom.symbol for atom in Strategy._create_ligand_molecule(None, "O").atoms] == ["O", "H", "H"]
-    with pytest.raises(ValueError, match="either an SDF file or a SMARTS"):
+    with pytest.raises(ValueError, match="an SDF file or a SMILES"):
         Strategy._create_ligand_molecule(None, None)
 
     sdf = tmp_path / "methanol.sdf"
@@ -263,8 +263,9 @@ def test_alchemical_atoms(caplog):
         assert Strategy._get_alchemical_atoms(topology, None) == list(range(101))  # the first chain
     assert "alchemical region is 101" in caplog.text
     assert Strategy._get_alchemical_atoms(topology, [3, 1]) == [3, 1]
+    assert Strategy._get_alchemical_atoms(topology, (3, 1)) == [3, 1]
     with pytest.raises(TypeError, match="must be a list of int"):
-        Strategy._get_alchemical_atoms(topology, (3, 1))
+        Strategy._get_alchemical_atoms(topology, {3, 1})
 
 
 def test_integrator():

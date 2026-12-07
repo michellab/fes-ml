@@ -87,7 +87,7 @@ class AlchemicalStateCreationStrategy(ABC):
         Parameters
         ----------
         lambda_schedule : dict
-            A dicitonary containing a mapping of the alchemical modifications to the λ values.
+            A dictionary containing a mapping of the alchemical modifications to the λ values.
         system : openmm.System
             The system to be modified.
         alchemical_atoms : list of int or dict of str to list of int
@@ -272,7 +272,7 @@ class AlchemicalStateCreationStrategy(ABC):
         Give each planned modification the inputs it declares and the strategy provides.
 
         A provider is called once per (input, group). Strategy inputs replace values given in
-        ``modifications_kwargs``, as before.
+        ``modifications_kwargs``.
 
         Parameters
         ----------

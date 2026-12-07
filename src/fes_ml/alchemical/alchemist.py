@@ -28,7 +28,6 @@ class _Node:
     lambda_value: Optional[float]
     alchemical_atoms: Optional[FrozenSet[int]]  # None: use the atoms passed to apply_modifications
     requested: bool
-    index: int  # order of first appearance (the first copy of a duplicate is kept)
     edges: Set[Tuple[str, str]] = field(default_factory=set)
 
 
@@ -40,7 +39,7 @@ class Alchemist:
 
     1. **Inclusion.** Starting from the requested modifications, follow ``pre_dependencies`` and
        ``post_dependencies`` within each alchemical group. Modifications named in ``excludes``
-       (or the old ``skip_dependencies``) by any included modification of the same group are
+       by any included modification of the same group are
        left out before any edge is made.
     2. **Merging.** Dependencies of the same kind with the same alchemical atoms are one node,
        which keeps the ordering edges of every copy. Partly overlapping atoms are an error.
@@ -56,7 +55,7 @@ class Alchemist:
         """
         Register a modification under ``name`` (the ``Name`` in ``Name:group``).
 
-        ``modification`` is a ``BaseModification`` subclass (preferred), or, as before, a
+        ``modification`` is a ``BaseModification`` subclass (preferred), or a
         ``BaseModificationFactory`` instance or subclass.
 
         Parameters
@@ -74,36 +73,9 @@ class Alchemist:
         Alchemist._modification_factories[name] = _as_factory(modification)
         return Alchemist._modification_factories
 
-    @staticmethod
-    def register_modification_factory(name: str, factory: Any) -> Dict[str, BaseModificationFactory]:
-        """
-        Register a modification (kept for compatibility; see :meth:`register_modification`).
-
-        Parameters
-        ----------
-        name : str
-            The name of the modification.
-        factory : Any
-            A ``BaseModificationFactory`` instance or subclass, or a ``BaseModification`` subclass.
-
-        Returns
-        -------
-        dict of str to BaseModificationFactory
-            The registered factories, by name.
-        """
-        return Alchemist.register_modification(name, factory)
-
     def __init__(self) -> None:
         """Initialize the Alchemist object."""
-        logger.debug("-" * 100)
-        logger.debug("⌬ ALCHEMIST ⌬")
-        logger.debug("-" * 100)
-
         self._graph = nx.DiGraph()
-
-    def __del__(self) -> None:
-        """Delete the Alchemist object."""
-        logger.debug("-" * 100)
 
     def __repr__(self) -> str:
         """Return the string representation of the Alchemist object."""
@@ -297,7 +269,7 @@ class Alchemist:
                 return True
 
             modification = self._create(name)
-            node = _Node(modification, lambda_value, atoms, requested_here, index=len(nodes))
+            node = _Node(modification, lambda_value, atoms, requested_here)
             nodes[name] = node
             for dependency in modification.pre_dependencies:
                 dependency = ModificationName(dependency, name.group)
@@ -388,12 +360,12 @@ class Alchemist:
         Returns
         -------
         set of ModificationName
-            The names in ``excludes`` and ``skip_dependencies`` of each modification, in its group.
+            The names in ``excludes`` of each modification, in its group.
         """
         excluded = set()
         for name, node in nodes.items():
             group = ModificationName(name).group
-            for other in (*node.modification.excludes, *node.modification.skip_dependencies):
+            for other in node.modification.excludes:
                 excluded.add(ModificationName(other, group))
         return excluded
 
@@ -502,7 +474,6 @@ class Alchemist:
                 lambda_value=node.lambda_value,
                 alchemical_atoms=None if node.alchemical_atoms is None else sorted(node.alchemical_atoms),
                 phase=node.modification.phase,
-                index=node.index,
             )
         for node in nodes.values():
             for u, v in node.edges:

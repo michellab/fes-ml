@@ -70,12 +70,44 @@ class SamplingMixin(CheckpointMixin):
 
         return self.alchemical_states
 
+    def _state(self, window: Optional[int], alchemical_state: Optional[AlchemicalState]) -> AlchemicalState:
+        """
+        Return the alchemical state to work on, after checking it.
+
+        Parameters
+        ----------
+        window : int or None
+            The index of the window, used when ``alchemical_state`` is None.
+        alchemical_state : AlchemicalState or None
+            The state, if given.
+
+        Returns
+        -------
+        AlchemicalState
+            The state.
+
+        Raises
+        ------
+        ValueError
+            If neither is given.
+        TypeError
+            If the state is not an AlchemicalState.
+        """
+        if alchemical_state is None:
+            if window is None:
+                raise ValueError("Either alchemical_state or window must be provided.")
+            alchemical_state = self.alchemical_states[window]
+        if not isinstance(alchemical_state, AlchemicalState):
+            raise TypeError("alchemical_state must be an AlchemicalState object.")
+        alchemical_state.check_integrity()
+        return alchemical_state
+
     def _minimize_state(
         self,
         tolerance: _unit.Quantity = 10 * _unit.kilojoules_per_mole / _unit.nanometer,
         max_iterations: int = 0,
-        alchemical_state: AlchemicalState = None,
-        window: int = None,
+        alchemical_state: Optional[AlchemicalState] = None,
+        window: Optional[int] = None,
         reporter: Any = None,
     ) -> AlchemicalState:
         """
@@ -91,7 +123,7 @@ class SamplingMixin(CheckpointMixin):
             Alchemical state to minimize.
         window : int, optional, default=None
             Window index, used if ``alchemical_state`` is None.
-        reporter: OpenMM Minimization Report, optional, default=None
+        reporter : openmm.MinimizationReporter, optional, default=None
             A reporter object to report the minimization progress.
             See http://docs.openmm.org/latest/api-python/generated/openmm.openmm.MinimizationReporter.html
 
@@ -100,15 +132,7 @@ class SamplingMixin(CheckpointMixin):
         alchemical_state : AlchemicalState
             Alchemical state.
         """
-        if alchemical_state is None:
-            if window is None:  # pragma: no cover  (minimize runs every window when given neither)
-                raise ValueError("Either alchemical_state or window must be provided.")
-            else:
-                alchemical_state = self.alchemical_states[window]
-
-        if not isinstance(alchemical_state, AlchemicalState):
-            raise TypeError("alchemical_state must be an AlchemicalState object.")
-        alchemical_state.check_integrity()
+        alchemical_state = self._state(window, alchemical_state)
 
         logger.info(f"Minimizing {alchemical_state} with tolerance {tolerance} and max_iterations {max_iterations}")
         alchemical_state.activate()
@@ -121,8 +145,8 @@ class SamplingMixin(CheckpointMixin):
         tolerance: _unit.Quantity = 10 * _unit.kilojoules_per_mole / _unit.nanometer,
         max_iterations: int = 0,
         reporter: Any = None,
-        window: int = None,
-        alchemical_state: AlchemicalState = None,
+        window: Optional[int] = None,
+        alchemical_state: Optional[AlchemicalState] = None,
     ) -> List[AlchemicalState]:
         """
         Minimize the energy of the alchemical states.
@@ -133,7 +157,7 @@ class SamplingMixin(CheckpointMixin):
             The energy tolerance to which the system should be minimized.
         max_iterations : int, optional, default=0
             The maximum number of iterations to run the minimization.
-        reporter : OpenMM Minimization Report, optional, default=None
+        reporter : openmm.MinimizationReporter, optional, default=None
             A reporter object to report the minimization progress.
             See http://docs.openmm.org/latest/api-python/generated/openmm.openmm.MinimizationReporter.html
         window : int, optional, default=None
@@ -160,8 +184,8 @@ class SamplingMixin(CheckpointMixin):
     def _equilibrate_state(
         self,
         nsteps: int,
-        alchemical_state: AlchemicalState = None,
-        window: int = None,
+        alchemical_state: Optional[AlchemicalState] = None,
+        window: Optional[int] = None,
         reporters: Reporters = None,
     ) -> AlchemicalState:
         """
@@ -186,15 +210,7 @@ class SamplingMixin(CheckpointMixin):
         alchemical_state : AlchemicalState
             Alchemical state.
         """
-        if alchemical_state is None:
-            if window is None:  # pragma: no cover  (equilibrate runs every window when given neither)
-                raise ValueError("Either alchemical_state or window must be provided.")
-            else:
-                alchemical_state = self.alchemical_states[window]
-
-        if not isinstance(alchemical_state, AlchemicalState):
-            raise TypeError("alchemical_state must be an AlchemicalState object.")
-        alchemical_state.check_integrity()
+        alchemical_state = self._state(window, alchemical_state)
 
         logger.info(f"Equilibrating {alchemical_state}")
         alchemical_state.activate()
@@ -206,21 +222,21 @@ class SamplingMixin(CheckpointMixin):
     def equilibrate(
         self,
         nsteps: int,
-        alchemical_state: AlchemicalState = None,
-        window: int = None,
+        alchemical_state: Optional[AlchemicalState] = None,
+        window: Optional[int] = None,
         reporters: Reporters = None,
     ) -> List[AlchemicalState]:
         """
-        Equilibrate batch of alchemical states..
+        Equilibrate one window, or every window.
 
         Parameters
         ----------
         nsteps : int
             Number of steps to run each equilibration.
-        window : int, optional, default=None
-            Window index.
-        alchemical_state : AlchemicalState
-            Alchemical state to equilibrate.
+        alchemical_state : AlchemicalState, optional
+            The state to equilibrate.
+        window : int, optional
+            The index of the window to equilibrate. With neither, every window is equilibrated.
         reporters : list of OpenMM reporters, or function, optional, default=None
             Reporters for the simulation. A list goes to every window. A function gets the
             window index and gives the reporters of that window, for example
@@ -229,8 +245,8 @@ class SamplingMixin(CheckpointMixin):
 
         Returns
         -------
-        alchemical_states : list of AlchemicalState
-            List of alchemical states.
+        list of AlchemicalState
+            The equilibrated states.
         """
         if window is None and alchemical_state is None:
             # All windows in one call
@@ -247,8 +263,8 @@ class SamplingMixin(CheckpointMixin):
         self,
         niterations: int,
         nsteps: int,
-        alchemical_state: AlchemicalState = None,
-        window: int = None,
+        alchemical_state: Optional[AlchemicalState] = None,
+        window: Optional[int] = None,
         reporters: Reporters = None,
     ) -> List[List[float]]:
         """
@@ -275,16 +291,7 @@ class SamplingMixin(CheckpointMixin):
         U_kl : list of list float
             Potential energies of the sampled configurations evaluated for the various alchemical states.
         """
-        if alchemical_state is None:
-            if window is None:
-                raise ValueError("Either alchemical_state or window must be provided.")
-            else:
-                alchemical_state = self.alchemical_states[window]
-
-        # Check the integrity of the alchemical state
-        if not isinstance(alchemical_state, AlchemicalState):
-            raise TypeError("alchemical_state must be an AlchemicalState object.")
-        alchemical_state.check_integrity()
+        alchemical_state = self._state(window, alchemical_state)
         alchemical_state.activate()
 
         if not self._U_kl:
@@ -343,8 +350,8 @@ class SamplingMixin(CheckpointMixin):
 
         Returns
         -------
-        u_kln : np.ndarray
-            Array with the potential energies of the simulations.
+        list of list of list of float
+            The reduced potentials: for each window k, its samples evaluated in every state l.
         """
         if not self.alchemical_states:
             raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
@@ -571,14 +578,14 @@ class SamplingMixin(CheckpointMixin):
         if getattr(self, "write_window_files", True):
             temperature = (kT / (_unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB)).value_in_unit(_unit.kelvin)
             labels = [str(state) for state in self.alchemical_states]
-            path_file = output.switching_file(self.output_prefix)
-            append = resume and os.path.exists(path_file)
+            works_file = output.switching_file(self.output_prefix)
+            append = resume and os.path.exists(works_file)
             if append:
-                done = output.read_switching(path_file)
+                done = output.read_switching(works_file)
                 works = {direction: getattr(done, f"{direction}_work").tolist() for direction in directions}
-                logger.info(f"Resuming {path_file}: " + ", ".join(f"{len(w)} {d} switches done" for d, w in works.items()))
+                logger.info(f"Resuming {works_file}: " + ", ".join(f"{len(w)} {d} switches done" for d, w in works.items()))
             writer = output.SwitchingWriter(
-                path_file, temperature, labels, nsteps, self._lambda_schedule, lambda_interval=lambda_interval, append=append
+                works_file, temperature, labels, nsteps, self._lambda_schedule, lambda_interval=lambda_interval, append=append
             )
             writer.add_provenance(self.provenance[-1])
 

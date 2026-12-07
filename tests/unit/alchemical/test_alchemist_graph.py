@@ -6,7 +6,7 @@ The expected behaviour is taken from the specification in the
 
 - if A implies B, B is in A's ``post_dependencies`` and is applied after A;
 - if A requires B, B is in A's ``pre_dependencies`` and is applied before A;
-- if A is incompatible with B, B is in A's ``skip_dependencies`` and must not be in the graph;
+- if A is incompatible with B, B is in A's ``excludes`` and must not be in the graph;
 - if several modifications imply B, B is applied only once (per alchemical group);
 - modifications are applied in topological order;
 - a modification name may carry an alchemical group suffix (``Name:group``).
@@ -35,7 +35,7 @@ def make_mod(registry):
     """Create and register a fake modification that records its application."""
     calls = []
 
-    def _make(name, pre=None, post=None, skip=None, excludes=None, phase=Phase.PARAMETERS):
+    def _make(name, pre=None, post=None, excludes=None, phase=Phase.PARAMETERS):
         def apply(self, system, *args, **kwargs):
             calls.append(
                 (
@@ -54,7 +54,6 @@ def make_mod(registry):
                 "NAME": name,
                 "pre_dependencies": pre,
                 "post_dependencies": post,
-                "skip_dependencies": skip,
                 "excludes": excludes,
                 "phase": phase,
                 "apply": apply,
@@ -65,7 +64,7 @@ def make_mod(registry):
             def create_modification(self, *args, **kwargs):
                 return cls(*args, **kwargs)
 
-        Alchemist.register_modification_factory(name, _Factory())
+        Alchemist.register_modification(name, _Factory())
         return cls
 
     _make.calls = calls
@@ -168,7 +167,7 @@ def test_unknown_dependency_raises(make_mod):
 def test_skip_dependency_is_removed_from_graph(make_mod):
     make_mod("Unwanted")
     make_mod("Base", post=["Unwanted"])
-    make_mod("A", pre=["Base"], skip=["Unwanted"])
+    make_mod("A", pre=["Base"], excludes=["Unwanted"])
 
     graph = Alchemist().create_alchemical_graph({"A": 1.0})
 

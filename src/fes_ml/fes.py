@@ -29,14 +29,14 @@ class FES(SamplingMixin):
         Current iteration.
     _alc_id : int
         Current alchemical state id.
-    _positions : postions vectors
+    _positions : numpy.ndarray
         Current positions.
-    _pbc : pbc vectors
+    _pbc : tuple of openmm.Vec3
         Current periodic box vectors.
     _U_kl : list of list float
         Potential energies sampled at a single state k and evaluated at all states l.
     _U_kln : list of list of list float
-        Potential energies sampled at a all states k and evaluated at all states l.
+        Potential energies sampled at all states k and evaluated at all states l.
     _configurations : list of tuple of numpy.ndarray
         Replica exchange: the positions (nm), velocities (nm/ps) and box (nm) of each window.
     _replicas : list of int
@@ -47,8 +47,6 @@ class FES(SamplingMixin):
         Replica exchange: the swaps accepted between windows k and k + 1, for each k.
     _exchange_rng : numpy.random.Generator
         Replica exchange: the random numbers of the swaps.
-    _create_alchemical_states_args : tuple
-        Arguments to recreate the alchemical states upon deserialization.
     _create_alchemical_states_kwargs : dict
         Keyword arguments to recreate the alchemical states upon deserialization.
     _lambda_schedule : dict
@@ -110,7 +108,6 @@ class FES(SamplingMixin):
         self._alchemical_atoms = None
         self._modifications_kwargs = None
         self._strategy_name = DEFAULT_STRATEGY
-        self._create_alchemical_states_args = None
         self._create_alchemical_states_kwargs = None
         # One record for each start or restart of a window (see fes_ml.io.provenance)
         self._provenance = []
@@ -118,5 +115,5 @@ class FES(SamplingMixin):
         # Automatically load the state if restart is True
         if os.path.exists(self.checkpoint_file) and restart:
             self._load_state(recreate_alchemical_states=recreate_alchemical_states)
-        elif restart and not os.path.exists(self.checkpoint_file):
-            logger.warning(f"Attempted to restart from {self.checkpoint_file} but the file does not exist. Restarting from scratch.")
+        elif restart:
+            logger.info(f"No checkpoint {self.checkpoint_file}: starting from scratch.")

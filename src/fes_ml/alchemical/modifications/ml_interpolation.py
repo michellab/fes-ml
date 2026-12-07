@@ -65,7 +65,7 @@ class MLInterpolationModification(MLBaseModification, BaseModification):
 
         group = self.alchemical_group or "default"
         context = getattr(self, "alchemical_context", None)
-        lam = self.lambda_parameter_name
+        lam = str(self.lambda_parameter)
         # The ML energy: in the EMLE force (combined model), in a torch force that scales itself,
         # or in openmm-ml forces, which go in a CustomCVForce
         ml_in_cv = combined_model(context, group) is None and not scales_itself(context, group)
