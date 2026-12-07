@@ -17,8 +17,6 @@ from .ml_base_modification import MLBaseModification
 logger = logging.getLogger(__name__)
 
 
-# TorchANI models that fes-ml runs itself, as a torch force. openmm-ml 1.6 to 1.8 runs them as a
-# PythonForce that gives a tenth of the true forces (openmm/openmm-ml#177).
 # MACE models that fes-ml runs itself, with emle-engine, if it is installed
 MACE_OFF_MODELS = ("mace-off23-small", "mace-off23-medium", "mace-off23-large")
 
@@ -110,7 +108,7 @@ def _python_torch_force() -> bool:
     """Return True if openmm-torch is installed and has PythonTorchForce."""
     if not _has_module("openmmtorch"):
         return False
-    from ..._torch.force import has_python_torch_force
+    from ...torch_forces.force import has_python_torch_force
 
     return has_python_torch_force()
 
@@ -294,8 +292,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         """
         from .emle_potential import combined_model
 
-        group = self.alchemical_group or "default"
-        if combined_model(getattr(self, "alchemical_context", None), group) is not None:
+        group = self.alchemical_group
+        if combined_model(self.alchemical_context, group) is not None:
             logger.debug(f"'{name}' of group '{group}' is computed by its EMLEPotential")
             return system
 
@@ -314,11 +312,13 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         n_forces = system.getNumForces()
         mlp._impl.addForces(topology, system, alchemical_atoms, 0 if forceGroup is None else forceGroup, *args, **kwargs_copy)
 
-        # Give the new forces this group's names, so that each group's CV only takes its own
+        # Give the new forces this group's names, so that each group's CV only takes its own. A force
+        # of another type (such as the plugin force of DeepMD) is named like a TorchForce, so that
+        # MLInterpolation, MLCorrection and MTS find it
         for index in range(n_forces, system.getNumForces()):
             force = system.getForce(index)
-            if force.getName() in self.ML_FORCE_NAMES and force.getName() not in self.ml_force_names:
-                force.setName(self.ml_force_names[self.ML_FORCE_NAMES.index(force.getName())])
+            kind = force.getName() if force.getName() in self.ML_FORCE_NAMES else "TorchForce"
+            force.setName(self.ml_force_names[self.ML_FORCE_NAMES.index(kind)])
         return system
 
     def _add_torch_model(
@@ -354,8 +354,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
         """
         import torch
 
-        from ..._torch import models
-        from ..._torch.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
+        from ...torch_forces import models
+        from ...torch_forces.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
         from .ml_interpolation import MLInterpolationModification
 
         device = torch.device(options.get("device") or ("cuda" if torch.cuda.is_available() else "cpu"))
@@ -402,8 +402,8 @@ class MLPotentialModification(MLBaseModification, BaseModification):
             energy = models.TorchANIEnergy(model, atomic_numbers)
             cuda_graph = False  # TorchANI does not run in a CUDA graph
 
-        group = self.alchemical_group or "default"
-        context = getattr(self, "alchemical_context", None)
+        group = self.alchemical_group
+        context = self.alchemical_context
         periodic = system.usesPeriodicBoundaryConditions()
         parameters = []
         wrapper: type

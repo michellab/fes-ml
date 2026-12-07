@@ -12,11 +12,10 @@ it (:mod:`~fes_ml.protocol.runner`), and ``fes-ml run`` does the same from the s
 
 from .models import ProtocolModel, json_schema
 from .runner import analyse_protocol, run
-from .schema import SCHEMA, SCHEMA_VERSION, Protocol, ProtocolError, check, describe, load, quantity
+from .schema import SCHEMA, Protocol, ProtocolError, check, describe, load, quantity
 
 __all__ = [
     "SCHEMA",
-    "SCHEMA_VERSION",
     "Protocol",
     "ProtocolError",
     "ProtocolModel",

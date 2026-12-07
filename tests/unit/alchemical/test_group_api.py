@@ -4,8 +4,8 @@ import warnings
 
 import pytest
 
-import fes_ml.fes as fes_module
 from fes_ml import FES, Group
+from fes_ml.alchemical import alchemical_factory
 from fes_ml.alchemical.groups import parse_atoms, schedule_from_groups
 
 KNOWN = ["LJSoftCore", "ChargeScaling", "MLPotential", "MLInterpolation"]
@@ -31,6 +31,7 @@ def test_a_group_holds_its_modifications():
     ("build", "message"),
     [
         (lambda: Group("lig and", atoms=[0]), "Invalid group name"),
+        (lambda: Group("lig-1", atoms=[0]), "Invalid group name"),
         (lambda: Group("g", atoms=[0]).add("LJSoftCore:other", [1.0]), "give the name only"),
         (lambda: Group("g", atoms=[0]).add("LJSoftCore", [1.0]).add("LJSoftCore", [0.0]), "has LJSoftCore already"),
         (lambda: Group("g", atoms=[0]).add("LJSoftCore", ["one"]), "one λ value"),
@@ -77,7 +78,7 @@ def created(monkeypatch, tmp_path):
         calls.append(kwargs)
         return object()
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", fake_create)
     return FES(output_prefix=str(tmp_path / "fes"), restart=False), calls
 
 
@@ -92,13 +93,10 @@ def test_fes_builds_windows_from_groups(created):
     assert calls[0]["modifications_kwargs"] == {"LJSoftCore:ligand": {"alpha": 0.5}}
 
 
-@pytest.mark.parametrize("removed", ["lambda_schedule", "alchemical_atoms", "modifications_kwargs", "emle_kwargs"])
-def test_the_arguments_of_fes_ml_0_4_are_refused(created, removed):
+def test_groups_must_be_a_list_of_groups(created):
     fes, calls = created
-    with pytest.raises(TypeError, match=f"{removed}.*since fes-ml 1.0"):
-        fes.create_alchemical_states(groups=[Group("a", [0]).add("LJSoftCore", [1.0])], **{removed: {}})
-    with pytest.raises(TypeError, match="Give groups"):
-        fes.create_alchemical_states({"LJSoftCore": [1.0, 0.0]}, [0, 1])  # the positional form of 0.4
+    with pytest.raises(TypeError, match="groups must be a list of fes_ml.Group"):
+        fes.create_alchemical_states({"LJSoftCore": [1.0, 0.0]})
     assert not calls
 
 

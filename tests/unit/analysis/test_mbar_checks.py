@@ -65,17 +65,7 @@ def test_windows_know_their_states_and_samples():
     assert windows.n_states == 3 and windows.n_samples == [4, 5, 6]
 
 
-def test_npy_files_with_the_wrong_number_of_dimensions_are_refused(tmp_path):
-    np.save(tmp_path / "flat.npy", np.zeros(5))
-    with pytest.raises(ValueError, match=r"flat.npy has shape \(5,\): expected \(states, samples\) or \(windows, states, samples\)"):
-        analysis.load_windows([str(tmp_path / "flat.npy")], temperature_K=T)
-
-
-def test_h5_and_npy_files_are_not_mixed(tmp_path):
-    paths = _write(tmp_path, _u_kn(5))
-    np.save(tmp_path / "w.npy", np.zeros((3, 5)))
-    with pytest.raises(ValueError, match="Give either .h5 window files or .npy files, not both."):
-        analysis.load_windows([paths[0], str(tmp_path / "w.npy")])
+def test_no_window_files_is_refused():
     with pytest.raises(ValueError, match="No window files given."):
         analysis.load_windows([])
 
@@ -89,11 +79,12 @@ def test_h5_and_npy_files_are_not_mixed(tmp_path):
         ([np.zeros((2, 4)), np.array([[0.0, np.inf], [0.0, 0.0]])], "1 has reduced potentials that are not finite."),
     ],
 )
-def test_samples_that_mbar_cannot_use_are_refused(tmp_path, u_kn, message):
-    for k, u in enumerate(u_kn):
-        np.save(tmp_path / f"window_{k}.npy", u)
+def test_samples_that_mbar_cannot_use_are_refused(u_kn, message):
+    import sys
+
+    mbar_module = sys.modules["fes_ml.analysis.mbar"]  # the module, not the function of the same name
     with pytest.raises(ValueError, match=message):
-        analysis.load_windows([str(tmp_path / f"window_{k}.npy") for k in range(len(u_kn))], temperature_K=T)
+        mbar_module._check_shapes(u_kn, [str(k) for k in range(len(u_kn))])
 
 
 def test_windows_with_other_states_or_schedules_are_refused(tmp_path):

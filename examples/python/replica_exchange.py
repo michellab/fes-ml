@@ -18,7 +18,7 @@ from fes_ml import FES, Group, analysis, config_logger
 
 OUTPUT = "replica_exchange"
 ITERATIONS = 1000  # samples in each window, and swap attempts
-STEPS_PER_ITERATION = 500  # 1 ps at 2 fs
+STEPS_PER_ITERATION = 1000  # 1 ps at 1 fs
 SEED = 1  # the random numbers of the swaps
 
 # Benzene is atoms 0 to 11. The charges go first, then the Lennard-Jones terms.
@@ -39,11 +39,11 @@ fes.create_alchemical_states(
     forcefields=["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"],
     temperature=298.15 * unit.kelvin,
     pressure=1.0 * unit.atmosphere,
-    timestep=2.0 * unit.femtosecond,
+    timestep=1.0 * unit.femtosecond,
     shared_context=True,  # all windows in one Context
 )
 fes.minimize(max_iterations=1000)
-fes.equilibrate(50_000)
+fes.equilibrate(100_000)  # 100 ps
 fes.run_replica_exchange(ITERATIONS, STEPS_PER_ITERATION, seed=SEED)
 
 # One rate for each pair of neighbour windows. A rate near 0 means that two windows overlap too

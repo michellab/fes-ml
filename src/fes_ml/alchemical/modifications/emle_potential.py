@@ -26,22 +26,9 @@ import numpy as np
 import openmm as _mm
 import openmm.unit as _unit
 
-from .base_modification import AlchemicalContext, BaseModification, Phase
+from .base_modification import AlchemicalContext, BaseModification, Phase, nonbonded_force
 
 logger = logging.getLogger(__name__)
-
-
-# Options of the Sire EMLE path that the EMLE force does not use
-_REMOVED_OPTIONS = {
-    "backend": "The ML energy of the ML atoms comes from MLPotential or MLInterpolation.",
-    "torch_model": "The EMLE force always uses the EMLE torch model.",
-    "neighbour_list_frequency": "The EMLE force does not use a neighbour list.",
-    "lambda_interpolate": "Set lambda in the lambda schedule.",
-    "interpolate_steps": "Set lambda in the lambda schedule.",
-    "dispersion_mode": "The EMLE force does not change the Lennard-Jones parameters.",
-}
-# Inputs that the Sire strategy gave to the Sire EMLE path
-_OLD_INPUTS = ("mols", "parm7", "mm_charges", "openmm_charges", "top_file", "crd_file")
 
 
 # MLPotential names that emle-engine has a combined model for
@@ -103,11 +90,12 @@ class EMLEPotentialModification(BaseModification):
     # The ML-ML pairs move to a CustomBondForce, so that scaling the ML charges leaves them alone
     pre_dependencies = ["IntraMolecularNonBondedForces"]
     post_dependencies = ["IntraMolecularNonBondedExceptions"]
+    _parameter: Optional[str] = None  # set by apply() when lambda comes from MLInterpolation
 
     @property
     def lambda_parameter(self) -> Optional[str]:
         """The global parameter of lambda: that of the MLInterpolation of the group, if lambda comes from it."""
-        return getattr(self, "_parameter", None) or super().lambda_parameter
+        return self._parameter or super().lambda_parameter
 
     def apply(
         self,
@@ -206,10 +194,11 @@ class EMLEPotentialModification(BaseModification):
         import emle.models as emle_models
         import torch
 
-        from ..._torch import models
-        from ..._torch.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
+        from ...torch_forces import models
+        from ...torch_forces.force import TORCH_FORCE_GROUP, check_dense_aev, fused_ops_available, make_torch_force
 
-        self._check_options(kwargs)
+        if kwargs:
+            warnings.warn(f"EMLEPotential ignores the options {sorted(kwargs)}.", stacklevel=2)
         if topology is None:
             raise ValueError("EMLEPotential needs the topology, for the elements of the ML atoms.")
         if not 0.0 < switch_width <= 1.0:
@@ -222,7 +211,7 @@ class EMLEPotentialModification(BaseModification):
         if electrostatics == "pme" and not periodic:
             raise ValueError("electrostatics='pme' needs periodic boundary conditions.")
 
-        group = self.alchemical_group or "default"
+        group = self.alchemical_group
         if lambda_value is None:
             from .ml_interpolation import MLInterpolationModification
 
@@ -238,16 +227,19 @@ class EMLEPotentialModification(BaseModification):
             raise ValueError(f"'{self.modification_name}' needs a lambda value.")
         parameter = str(self.lambda_parameter)
 
-        nonbonded = [force for force in system.getForces() if isinstance(force, _mm.NonbondedForce)]
-        if len(nonbonded) != 1:
-            raise ValueError(f"EMLEPotential needs one NonbondedForce, not {len(nonbonded)}.")
-        nonbonded_force = nonbonded[0]
+        nonbonded = nonbonded_force(system, "EMLEPotential")
         ml_atoms = set(alchemical_atoms)
-        for offset in range(nonbonded_force.getNumParticleParameterOffsets()):
-            _, index, charge_scale, _, _ = nonbonded_force.getParticleParameterOffset(offset)
+        charges = [nonbonded.getParticleParameters(i)[0].value_in_unit(_unit.elementary_charge) for i in range(system.getNumParticles())]
+        for offset in range(nonbonded.getNumParticleParameterOffsets()):
+            _, index, charge_scale, _, _ = nonbonded.getParticleParameterOffset(offset)
             if index in ml_atoms and charge_scale != 0.0:
                 raise ValueError("EMLEPotential and ChargeScaling cannot both scale the charges of the same atoms.")
-        charges = [nonbonded_force.getParticleParameters(i)[0].value_in_unit(_unit.elementary_charge) for i in range(system.getNumParticles())]
+            if charge_scale != 0.0 and charges[index] == 0.0:
+                # ChargeScaling of another group keeps its charges in offsets, which EMLE cannot follow
+                raise ValueError(
+                    f"EMLEPotential embeds the ML region in fixed MM charges, but the charge of atom {index} is scaled by "
+                    "another modification. Scale the charges of other groups with a separate run, or not at all."
+                )
         ml_charges = [charges[i] for i in alchemical_atoms]
         if qm_charge is None:
             qm_charge = round(sum(ml_charges))
@@ -255,11 +247,11 @@ class EMLEPotentialModification(BaseModification):
         atomic_numbers = [elements[i].atomic_number for i in alchemical_atoms]
 
         # The MM charges of the ML atoms are (1 - lambda) q: no ML-MM MM electrostatics at lambda = 1
-        if parameter not in [nonbonded_force.getGlobalParameterName(i) for i in range(nonbonded_force.getNumGlobalParameters())]:
-            nonbonded_force.addGlobalParameter(parameter, float(lambda_value))
+        if parameter not in [nonbonded.getGlobalParameterName(i) for i in range(nonbonded.getNumGlobalParameters())]:
+            nonbonded.addGlobalParameter(parameter, float(lambda_value))
         for index, charge in zip(alchemical_atoms, ml_charges):
             if charge != 0.0:
-                nonbonded_force.addParticleParameterOffset(parameter, index, -charge, 0.0, 0.0)
+                nonbonded.addParticleParameterOffset(parameter, index, -charge, 0.0, 0.0)
 
         torch_device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         if fused_ops is None:
@@ -329,29 +321,6 @@ class EMLEPotentialModification(BaseModification):
             logger.debug(f"EMLE force also computes the in vacuo energy of '{ml_model}' (lambda in '{vacuum_parameter or 1}')")
         logger.debug(f"EMLE ({method}, {electrostatics}) on {len(alchemical_atoms)} atoms, lambda in '{parameter}' = {lambda_value}")
         return system
-
-    @staticmethod
-    def _check_options(kwargs: dict) -> None:
-        """
-        Check the extra keyword arguments of :meth:`apply`.
-
-        Parameters
-        ----------
-        kwargs : dict
-            The extra keyword arguments.
-
-        Raises
-        ------
-        ValueError
-            If a removed option is set to a value other than None, False or 0.
-        """
-        removed = sorted(set(kwargs) & set(_REMOVED_OPTIONS))
-        for name in removed:
-            if kwargs[name] not in (None, False, 0):
-                raise ValueError(f"EMLEPotential no longer takes '{name}'. {_REMOVED_OPTIONS[name]}")
-        unknown = sorted(set(kwargs) - set(_REMOVED_OPTIONS) - set(_OLD_INPUTS))
-        if unknown:
-            warnings.warn(f"EMLEPotential ignores the options {unknown}.", stacklevel=3)
 
 
 def _angstrom(cutoff: Union[str, float]) -> float:

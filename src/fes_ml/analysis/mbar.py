@@ -7,10 +7,6 @@ setup in the provenance. :func:`mbar` gives the free energies. The ``fes-ml-anal
 (:mod:`fes_ml.cli.analyse`) does both::
 
     fes-ml-analyse OUTPUT_*/fes_window_*.h5
-
-It also reads the ``.npy`` files of fes-ml 0.3 and earlier: one file of shape (states, samples)
-for each window, in window order, or one file of shape (windows, states, samples). These files
-have no temperature, so give it with ``temperature_K``.
 """
 
 import logging
@@ -21,7 +17,7 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 
 from ..io import provenance as _provenance
-from ..io.output import WindowData, read_window
+from ..io.output import WindowData, read_exchange_statistics, read_window
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +95,7 @@ class MBARResult:
         ValueError
             If ``unit`` is not known.
         """
-        return float(self.delta_f[first, last]) * self._scale(unit)
+        return float(self.delta_f[first, last]) * _scale(self.kT_kj_mol, unit)
 
     def uncertainty(self, first: int = 0, last: int = -1, unit: str = "kJ/mol") -> float:
         """
@@ -124,7 +120,7 @@ class MBARResult:
         ValueError
             If ``unit`` is not known.
         """
-        return float(self.d_delta_f[first, last]) * self._scale(unit)
+        return float(self.d_delta_f[first, last]) * _scale(self.kT_kj_mol, unit)
 
     def leg_free_energy(self, unit: str = "kJ/mol") -> float:
         """
@@ -140,28 +136,7 @@ class MBARResult:
         float
             The free energy of the leg, in ``unit``. Its uncertainty is that of :meth:`free_energy`.
         """
-        return (float(self.delta_f[0, -1]) + self.standard_state_correction) * self._scale(unit)
-
-    def _scale(self, unit: str) -> float:
-        """
-        Return the factor that converts a value in kT to ``unit``.
-
-        Parameters
-        ----------
-        unit : str
-            The unit: "kT", "kJ/mol" or "kcal/mol".
-
-        Returns
-        -------
-        float
-            The value of 1 kT in ``unit``.
-
-        Raises
-        ------
-        ValueError
-            If ``unit`` is not known.
-        """
-        return _scale(self.kT_kj_mol, unit)
+        return (float(self.delta_f[0, -1]) + self.standard_state_correction) * _scale(self.kT_kj_mol, unit)
 
     def summary(self) -> Dict[str, Any]:
         """
@@ -222,33 +197,6 @@ def _scale(kT_kj_mol: float, unit: str) -> float:
     return scales[unit]
 
 
-def _read_legacy(path: str) -> List[np.ndarray]:
-    """
-    Return the windows in a ``.npy`` file of fes-ml 0.3 or earlier.
-
-    Parameters
-    ----------
-    path : str
-        The path of the ``.npy`` file.
-
-    Returns
-    -------
-    list of numpy.ndarray
-        One (states, samples) array for each window in the file.
-
-    Raises
-    ------
-    ValueError
-        If the array has neither 2 nor 3 dimensions.
-    """
-    array = np.load(path)
-    if array.ndim == 2:
-        return [np.asarray(array, dtype=float)]
-    if array.ndim == 3:
-        return [np.asarray(u, dtype=float) for u in array]
-    raise ValueError(f"{path} has shape {array.shape}: expected (states, samples) or (windows, states, samples).")
-
-
 def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, strict: bool = True) -> Windows:
     """
     Read the output files of the windows of a run, and check that they belong together.
@@ -256,10 +204,9 @@ def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, st
     Parameters
     ----------
     paths : list of str
-        Window output files (``.h5``), in any order, or ``.npy`` files of fes-ml 0.3 and earlier,
-        in window order.
+        Window output files (``.h5``), in any order.
     temperature_K : float, optional
-        The temperature. Needed for ``.npy`` files. For ``.h5`` files it must agree with the files.
+        The temperature of the run. If given, it must agree with the files.
     strict : bool, optional, default=True
         Raise a ``ValueError`` when the provenance shows that the windows ran with other package
         versions, another fes-ml commit, or another platform or integrator. With False, log a
@@ -272,16 +219,6 @@ def load_windows(paths: Sequence[str], temperature_K: Optional[float] = None, st
     """
     if not paths:
         raise ValueError("No window files given.")
-    legacy = [path for path in paths if str(path).endswith(".npy")]
-    if legacy and len(legacy) != len(paths):
-        raise ValueError("Give either .h5 window files or .npy files, not both.")
-    if legacy:
-        if temperature_K is None:
-            raise ValueError(".npy files have no temperature: give temperature_K.")
-        u_kn = [u for path in paths for u in _read_legacy(path)]
-        _check_shapes(u_kn, [str(i) for i in range(len(u_kn))])
-        return Windows(u_kn=u_kn, temperature_K=float(temperature_K))
-
     data: List[WindowData] = sorted((read_window(path) for path in paths), key=lambda d: d.window)
     windows = [d.window for d in data]
     if len(set(windows)) != len(windows):
@@ -455,8 +392,56 @@ def standard_state_correction(windows: Windows) -> float:
     float
         The correction in kT, summed over the restraints. 0 if the run has no restraint.
     """
+    return restraint_correction(windows.provenance, windows.temperature_K)
+
+
+def restraint_correction(provenance: List[Dict[str, Any]], temperature_K: float) -> float:
+    """
+    Return the standard-state correction of the Boresch restraints in provenance records, in kT.
+
+    Parameters
+    ----------
+    provenance : list of dict
+        The provenance records of a run. The restraints are those of the first record.
+    temperature_K : float
+        The temperature of the run.
+
+    Returns
+    -------
+    float
+        The correction in kT, summed over the restraints. 0 if the run has no restraint.
+    """
     from ..alchemical.modifications.boresch_restraint import BoreschRestraintModification
 
-    restraints = windows.provenance[0].get("boresch_restraints", []) if windows.provenance else []
-    correction = sum(BoreschRestraintModification.standard_state_correction(r, windows.temperature_K) for r in restraints)
-    return float(correction) / (GAS_CONSTANT_KJ * windows.temperature_K)
+    restraints = provenance[0].get("boresch_restraints", []) if provenance else []
+    correction = sum(BoreschRestraintModification.standard_state_correction(r, temperature_K) for r in restraints)
+    return float(correction) / (GAS_CONSTANT_KJ * temperature_K)
+
+
+def analyse_windows(paths: Sequence[str], discard: int = 0, stride: int = 1, decorrelate: bool = True, strict: bool = True) -> MBARResult:
+    """
+    Return the MBAR free energies of the window files of a run, with the swap acceptance rates.
+
+    Parameters
+    ----------
+    paths : list of str
+        The window output files, in any order.
+    discard : int, optional, default=0
+        The samples to remove from the start of each window.
+    stride : int, optional, default=1
+        Keep every ``stride``-th sample.
+    decorrelate : bool, optional, default=True
+        Detect the equilibration and keep uncorrelated samples.
+    strict : bool, optional, default=True
+        Refuse windows that ran with another setup (see :func:`load_windows`).
+
+    Returns
+    -------
+    MBARResult
+        The result. ``acceptance_rates`` is set if the windows ran with replica exchange.
+    """
+    result = mbar(load_windows(paths, strict=strict), discard, stride, decorrelate)
+    statistics = read_exchange_statistics(paths)
+    if statistics is not None:
+        result.acceptance_rates = statistics["acceptance_rates"]
+    return result

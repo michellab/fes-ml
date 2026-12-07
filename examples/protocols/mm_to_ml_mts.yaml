@@ -11,7 +11,6 @@
 # Run:      fes-ml run mm_to_ml_mts.yaml             (all windows, then MBAR)
 #           fes-ml run mm_to_ml_mts.yaml --window 3  (one window, one job per window)
 # Analyse:  fes-ml analyse mm_to_ml_mts.yaml
-schema_version: 2
 name: benzene_mts
 description: MM to ANI-2x correction of benzene in water, with multiple time stepping.
 

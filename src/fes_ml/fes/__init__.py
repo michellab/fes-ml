@@ -1,12 +1,17 @@
-"""Free Energy Simulation (FES) module."""
+"""
+The :class:`FES` class: it creates the alchemical states of each window and samples them.
+
+Its parts are in this package: ``base`` (shared attributes), ``states`` (building the states),
+``checkpointing`` (checkpoints, provenance and window files) and ``sampling`` (minimisation,
+equilibration, production, replica exchange and switching).
+"""
 
 import logging
 import os
 from typing import Optional
 
-from ._fes.base import DEFAULT_STRATEGY, Reporters  # noqa: F401  (part of this module's API)
-from ._fes.sampling import SamplingMixin
-from .alchemical import AlchemicalState, alchemical_factory as alchemical_factory  # noqa: F401  (tests patch it here)
+from .base import DEFAULT_STRATEGY, Reporters  # noqa: F401  (part of this module's API)
+from .sampling import SamplingMixin
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +34,14 @@ class FES(SamplingMixin):
         Current iteration.
     _alc_id : int
         Current alchemical state id.
-    _positions : postions vectors
+    _positions : numpy.ndarray
         Current positions.
-    _pbc : pbc vectors
+    _pbc : tuple of openmm.Vec3
         Current periodic box vectors.
     _U_kl : list of list float
         Potential energies sampled at a single state k and evaluated at all states l.
     _U_kln : list of list of list float
-        Potential energies sampled at a all states k and evaluated at all states l.
+        Potential energies sampled at all states k and evaluated at all states l.
     _configurations : list of tuple of numpy.ndarray
         Replica exchange: the positions (nm), velocities (nm/ps) and box (nm) of each window.
     _replicas : list of int
@@ -47,8 +52,6 @@ class FES(SamplingMixin):
         Replica exchange: the swaps accepted between windows k and k + 1, for each k.
     _exchange_rng : numpy.random.Generator
         Replica exchange: the random numbers of the swaps.
-    _create_alchemical_states_args : tuple
-        Arguments to recreate the alchemical states upon deserialization.
     _create_alchemical_states_kwargs : dict
         Keyword arguments to recreate the alchemical states upon deserialization.
     _lambda_schedule : dict
@@ -75,7 +78,7 @@ class FES(SamplingMixin):
             Prefix for the output files.
         checkpoint_frequency : int, optional, default=10
             Save the state of the FES object every ``checkpoint_frequency`` iterations (0: never).
-        checkpoint_file : str, optional, default=f"{output_prefix}.pickle"
+        checkpoint_file : str, optional, default=f"{output_prefix}_checkpoint.h5"
             Path to the checkpoint file.
         restart : bool, optional, default=True
             Whether to restart from the last checkpoint.
@@ -90,7 +93,7 @@ class FES(SamplingMixin):
         self.output_prefix = output_prefix
         self.write_window_files = write_window_files
         self.checkpoint_frequency = checkpoint_frequency
-        self.checkpoint_file = checkpoint_file or f"{output_prefix}.pickle"
+        self.checkpoint_file = checkpoint_file or f"{output_prefix}_checkpoint.h5"
 
         # Checkpoint variables
         self._iter = 0
@@ -110,7 +113,6 @@ class FES(SamplingMixin):
         self._alchemical_atoms = None
         self._modifications_kwargs = None
         self._strategy_name = DEFAULT_STRATEGY
-        self._create_alchemical_states_args = None
         self._create_alchemical_states_kwargs = None
         # One record for each start or restart of a window (see fes_ml.io.provenance)
         self._provenance = []
@@ -118,5 +120,5 @@ class FES(SamplingMixin):
         # Automatically load the state if restart is True
         if os.path.exists(self.checkpoint_file) and restart:
             self._load_state(recreate_alchemical_states=recreate_alchemical_states)
-        elif restart and not os.path.exists(self.checkpoint_file):
-            logger.warning(f"Attempted to restart from {self.checkpoint_file} but the file does not exist. Restarting from scratch.")
+        elif restart:
+            logger.info(f"No checkpoint {self.checkpoint_file}: starting from scratch.")

@@ -29,18 +29,45 @@ All notable changes to fes-ml are listed here.
   message that says so.
 - An `FES` object read back with `pickle` had no `alchemical_states`, so the checks for missing
   states gave an `AttributeError`. It now has an empty list.
+- A window job analysed the run as soon as every window had a file, so with windows in separate
+  jobs it could write `result.json` from windows that were still running. It now waits until
+  every window has all its samples.
+- Switching results left out the standard-state correction of Boresch restraints, so a switching
+  complex leg gave a wrong binding free energy.
+- A restart took the output prefix and checkpoint frequency from the checkpoint, so a moved
+  output directory or a new `checkpoint.every` was ignored.
+- Checkpoints are written to a temporary file first: a job killed while writing one keeps the last
+  checkpoint.
+- A group name with `-` broke the energy expressions of its forces. Group names now take letters,
+  digits, `_` and `.` only.
+- `EMLEPotential` embedded the charges that another group scales with `ChargeScaling` as zero. It
+  now stops with an error.
+- Options given to a modification that another one requires were ignored.
+- A virtual site built from alchemical atoms kept its charge and Lennard-Jones terms at every
+  lambda. Such systems now stop with an error.
+- `LJSoftCore` with LJPME raised a `KeyError`; it now says that LJPME is not supported.
+- `MLPotential` with an openmm-ml model whose force is neither a TorchForce nor a PythonForce
+  (DeepMD) gave a force that `MLInterpolation`, `MLCorrection` and MTS did not find.
+- A protocol with a mass without a unit (`hydrogen_mass: "3"`) raised a `KeyError`.
 
 ### Removed
 
-- The `lambda_schedule`, `alchemical_atoms`, `modifications_kwargs` and `emle_kwargs` arguments of
-  `create_alchemical_states`. Give `groups=[fes_ml.Group(...)]`: each group holds its atoms and its
-  modifications, with their lambda values and options.
-- Protocol files of schema_version 1. In version 2, each modification is under its group.
+- Reading the checkpoints and the `.npy` result files of fes-ml 0.x, and `fes-ml-analyse
+  --temperature`, which only `.npy` files needed.
+- `schema_version` in protocol files.
+- `skip_dependencies` (use `excludes`), `Alchemist.register_modification_factory` (use
+  `register_modification`), and the positional arguments of `create_alchemical_states`.
 
 ### Added
 
-- Protocol files: `dynamics.hydrogen_mass` (openmm and openff) and
-  `dynamics.nonbonded.ewald_error_tolerance` (openmm).
+- A warning when the alchemical atoms lose the constraints of their bonds to hydrogen
+  (`remove_constraints=True`, the default) and the time step is longer than 1 fs without heavier
+  hydrogens.
+- `fes_ml.analysis.analyse_windows`: MBAR on the window files of a run, with the swap acceptance
+  rates of replica exchange.
+- Protocol files: `dynamics.hydrogen_mass` (openmm and openff),
+  `dynamics.nonbonded.ewald_error_tolerance` (openmm), `dynamics.nonbonded.switching_distance`
+  (openff) and `sampling.minimisation.tolerance`.
 - The `openmm` creation strategy builds the system from files with the readers of OpenMM: Amber
   (`.prm7` and `.rst7`), GROMACS (`.top` and `.gro`, with `include_dir`), CHARMM (`.psf` and
   `.crd` or `.pdb`, with `parameter_files`), and PDB or PDBx with OpenMM force fields
@@ -56,9 +83,8 @@ All notable changes to fes-ml are listed here.
   `ml-interpolation` (`MLInterpolation`). In Python, `Group.preset("decoupling",
   charge_windows=4, vdw_windows=8)`. In protocol files, `preset: {name: decoupling, ...}` under a
   group. `fes-ml validate --resolved` shows the lambda values.
-- Protocol files of schema_version 2 give each modification under its group, with its lambdas
-  and options (`alchemical_groups.<group>.modifications.<Name>: {lambdas: [...], ...}`), in place
-  of `lambda_schedule` and `modifications` with `"Name:group"` keys.
+- Protocol files give each modification under its group, with its lambdas and options
+  (`alchemical_groups.<group>.modifications.<Name>: {lambdas: [...], ...}`).
 - `fes_ml.Group`: an alchemical group holds its atoms and its modifications, each with its
   lambda values and options. `FES.create_alchemical_states(groups=[...])` takes the groups, and
   checks the names of the modifications and the number of windows before it builds anything.
@@ -110,6 +136,20 @@ All notable changes to fes-ml are listed here.
   `sampling.production.method: switching` (`docs/guide/running.md`).
 
 ### Changed
+
+- Checkpoints are HDF5 files (`<output_prefix>_checkpoint.h5`) in place of pickles, so reading
+  one never runs code. An argument of `create_alchemical_states` that cannot be stored (not a
+  number, text, array, quantity or OpenMM object) only stops `recreate_alchemical_states=True`.
+- The files of each strategy go to `<output_prefix>_state_<k>_setup/`, next to the outputs, in
+  place of `tmp_fes_ml_<strategy>_<random>/` in the current directory.
+- `config_logger` and the `fes-ml` command show all of fes-ml's messages by default
+  (`FES_ML_LOG_LEVEL` defaults to `DEBUG`), and the messages of other packages from `INFO`. The
+  settings table of each strategy lists only the arguments, and the `openmm` strategy has one too.
+- `fes-ml-analyse` decorrelates the samples by default, as protocol files do;
+  `--no-decorrelate` turns it off. It also takes a switching file as a leg.
+- The default integrator of the `openff` strategy is `LangevinMiddleIntegrator`, as documented and
+  as in the `openmm` strategy and protocol files (it was `LangevinIntegrator`).
+- The packages `fes_ml._fes` and `fes_ml._torch` are now `fes_ml.fes` and `fes_ml.torch_forces`.
 
 - `environment.yaml` has no Sire and no NNPOps: only the sire strategy needs Sire (`micromamba
   install -c openbiosim sire`), and fes-ml does not use NNPOps. Without Sire, conda installs a
@@ -169,7 +209,7 @@ All notable changes to fes-ml are listed here.
 
 - The `emle` extra no longer needs Sire. PME needs an emle-engine with `electrostatics="pme"`.
 - The `EMLEPotential` options `backend`, `torch_model`, `neighbour_list_frequency`,
-  `lambda_interpolate`, `interpolate_steps` and `dispersion_mode` raise an error. New options:
+  `lambda_interpolate`, `interpolate_steps` and `dispersion_mode` are removed. New options:
   `electrostatics`, `pme_cutoff`, `pme_tolerance`, `switch_width`, `cuda_graph`, `dense_aev`,
   `combine_ml` and `torch_force`.
 - `EMLEPotential` and `ChargeScaling` on the same atoms raise an error.

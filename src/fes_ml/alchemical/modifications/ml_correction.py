@@ -1,7 +1,6 @@
 """Module for the MLCorrectionModification class."""
 
 import logging
-from copy import deepcopy
 from typing import Any, List, Tuple
 
 import openmm as _mm
@@ -40,7 +39,7 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
         **kwargs: Any,
     ) -> _mm.System:
         """
-        Apply the ML interpolation modification to the system.
+        Apply the ML correction to the system.
 
         Parameters
         ----------
@@ -62,53 +61,16 @@ class MLCorrectionModification(MLBaseModification, BaseModification):
 
         Notes
         -----
-        This code is heavily inspired on this https://github.com/openmm/openmm-ml/blob/main/openmmml/mlpotential.py#L190-L351.
+        This code is based on https://github.com/openmm/openmm-ml/blob/main/openmmml/mlpotential.py#L190-L351.
         """
         from .emle_potential import combined_model
-        from .ml_interpolation import _restricted, scaled_copies
+        from .ml_interpolation import add_lambda_forces
         from .ml_potential import scales_itself
 
-        lam = self.lambda_parameter_name
-        group = self.alchemical_group or "default"
-        context = getattr(self, "alchemical_context", None)
-        if combined_model(context, group) is None and scales_itself(context, group):
-            # The torch force gives lambda * ML itself; the MM bonded terms between ML atoms are taken
-            # off by copies scaled by -lambda. A CustomCVForce (an inner Context) is only needed for
-            # bonded forces that have no scaled copy
-            copies, unscalable = scaled_copies(system, alchemical_atoms, f"(-{lam})", lam, lambda_value)
-            for copy in copies:
-                copy.setName(f"{self.modification_name}: {copy.getName()}")
-                system.addForce(copy)
-            if unscalable:
-                cv = _mm.CustomCVForce("")
-                cv.addGlobalParameter(lam, lambda_value)
-                names = []
-                for number, index in enumerate(unscalable):
-                    names.append(f"mm{number + 1}")
-                    cv.addCollectiveVariable(names[-1], deepcopy(_restricted(system.getForce(index), alchemical_atoms)))
-                cv.setEnergyFunction(f"-{lam}*({'+'.join(names)})")
-                cv.setName(self.modification_name)
-                system.addForce(cv)
-            logger.debug(f"ML correction: ML energy scaled by its own force, {len(copies)} MM forces scaled by -{lam}")
-            return system
-
-        # Otherwise the ML forces and the MM bonded terms go in a CustomCVForce
-        cv, mm_vars, ml_vars, _, ml_forces = self.create_cv(
-            system, alchemical_atoms, lambda_value, lam, *args, ml_force_names=self.ml_force_names, **kwargs
-        )
-
-        # The ML forces move into the CustomCVForce
-        forces_to_remove = sorted([force_id for force_id, _ in ml_forces], reverse=True)
-        for force_id in forces_to_remove:
-            system.removeForce(force_id)
-
-        ml_sum = "+".join(ml_vars) if len(ml_vars) > 0 else "0"
-        mm_sum = "+".join(mm_vars) if len(mm_vars) > 0 else "0"
-        ml_interpolation_function = f"{lam}*({ml_sum} - ({mm_sum}))"
-        cv.setEnergyFunction(ml_interpolation_function)
-        cv.setName(self.modification_name)
-        system.addForce(cv)
-
-        logger.debug(f"ML correction function: {ml_interpolation_function}")
-
+        lam = str(self.lambda_parameter)
+        group = self.alchemical_group
+        context = self.alchemical_context
+        # The ML energy is scaled by its own torch force, or goes in a CustomCVForce
+        ml_in_cv = not (combined_model(context, group) is None and scales_itself(context, group))
+        add_lambda_forces(self, system, alchemical_atoms, lambda_value, ml_in_cv, mm_factor=f"(-{lam})")
         return system

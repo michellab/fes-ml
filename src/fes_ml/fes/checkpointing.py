@@ -22,16 +22,12 @@ class CheckpointMixin(StatesMixin):
 
     def __getstate__(self) -> Dict[str, Any]:
         """Get the state of the object."""
-        state = {key: getattr(self, key) for key in self.__dict__ if key not in self.__non_serializables__}
-        return state
+        return {key: value for key, value in self.__dict__.items() if key not in self.__non_serializables__}
 
-    def __setstate__(self, state: Dict[str, Any], recreate_alchemical_states: bool = False) -> None:
+    def __setstate__(self, state: Dict[str, Any]) -> None:
         """Set the state of the object (used when an ``FES`` object itself is unpickled)."""
         self.alchemical_states = []  # not pickled: see __getstate__
-        for key, value in state.items():
-            setattr(self, key, value)
-        if recreate_alchemical_states:
-            self._recreate_alchemical_states()
+        self.__dict__.update(state)
 
     def _checkpoint(self) -> Checkpoint:
         """
@@ -53,7 +49,6 @@ class CheckpointMixin(StatesMixin):
             alchemical_atoms=self._alchemical_atoms,
             modifications_kwargs=self._modifications_kwargs,
             strategy_name=self._strategy_name,
-            create_args=tuple(self._create_alchemical_states_args or ()),
             create_kwargs=self._create_alchemical_states_kwargs,
             output_prefix=self.output_prefix,
             checkpoint_frequency=self.checkpoint_frequency,
@@ -71,6 +66,9 @@ class CheckpointMixin(StatesMixin):
         """
         Restore the state of the run from a checkpoint.
 
+        The output prefix and the checkpoint frequency are not restored: the values given to this
+        run apply, so a moved output directory or a new frequency takes effect.
+
         Parameters
         ----------
         checkpoint : Checkpoint
@@ -86,12 +84,7 @@ class CheckpointMixin(StatesMixin):
         self._alchemical_atoms = checkpoint.alchemical_atoms
         self._modifications_kwargs = checkpoint.modifications_kwargs
         self._strategy_name = checkpoint.strategy_name
-        self._create_alchemical_states_args = checkpoint.create_args
         self._create_alchemical_states_kwargs = checkpoint.create_kwargs
-        if checkpoint.output_prefix is not None:
-            self.output_prefix = checkpoint.output_prefix
-        if checkpoint.checkpoint_frequency is not None:
-            self.checkpoint_frequency = checkpoint.checkpoint_frequency
         self._provenance = list(checkpoint.provenance or [])
         self._configurations = None
         if checkpoint.replica_positions_nm is not None:
@@ -127,7 +120,7 @@ class CheckpointMixin(StatesMixin):
     @property
     def provenance(self) -> List[Dict[str, Any]]:
         """The provenance records of the run: one for each start or restart of a window."""
-        return getattr(self, "_provenance", [])
+        return self._provenance
 
     def _record_provenance(self, alchemical_state: AlchemicalState, window: Optional[int], **run: Any) -> None:
         """
@@ -181,7 +174,7 @@ class CheckpointMixin(StatesMixin):
         Any
             A WindowWriter, or a ``_NoWindowFile`` if no window file is written.
         """
-        if not getattr(self, "write_window_files", True) or window is None:
+        if not self.write_window_files or window is None:
             return _NoWindowFile()
         path = output.window_file(self.output_prefix, window)
         temperature = (kT / (_unit.AVOGADRO_CONSTANT_NA * _unit.BOLTZMANN_CONSTANT_kB)).value_in_unit(_unit.kelvin)

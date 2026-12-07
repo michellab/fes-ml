@@ -115,13 +115,13 @@ def test_openff_decoupling_matches_reference(in_tmp_path, energy_platform, lambd
 
 
 def test_partial_charges_method_is_used(in_tmp_path):
-    """The force field used to assign its own AM1-BCC charges whatever the method."""
+    """The charges come from the given method, not from the AM1-BCC charges of the force field."""
     state = _openff_state({"ChargeScaling": 1.0})
     np.testing.assert_allclose(_nonbonded_charges(state.system)[ETHANOL], np.asarray(_ethanol().partial_charges.m), atol=1e-6)
 
 
 def test_hydrogen_mass_none_leaves_masses_unchanged(in_tmp_path):
-    """``hydrogen_mass=None`` used to raise, although the docstring says it leaves masses unchanged."""
+    """``hydrogen_mass=None`` leaves the masses unchanged."""
     state = _openff_state({"ChargeScaling": 1.0}, hydrogen_mass=None)
     masses = [state.system.getParticleMass(i).value_in_unit(unit.dalton) for i in ETHANOL]
     expected = [atom.mass.m for atom in _ethanol().atoms]

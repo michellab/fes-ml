@@ -28,7 +28,6 @@ class _Node:
     lambda_value: Optional[float]
     alchemical_atoms: Optional[FrozenSet[int]]  # None: use the atoms passed to apply_modifications
     requested: bool
-    index: int  # order of first appearance (the first copy of a duplicate is kept)
     edges: Set[Tuple[str, str]] = field(default_factory=set)
 
 
@@ -40,7 +39,7 @@ class Alchemist:
 
     1. **Inclusion.** Starting from the requested modifications, follow ``pre_dependencies`` and
        ``post_dependencies`` within each alchemical group. Modifications named in ``excludes``
-       (or the old ``skip_dependencies``) by any included modification of the same group are
+       by any included modification of the same group are
        left out before any edge is made.
     2. **Merging.** Dependencies of the same kind with the same alchemical atoms are one node,
        which keeps the ordering edges of every copy. Partly overlapping atoms are an error.
@@ -56,7 +55,7 @@ class Alchemist:
         """
         Register a modification under ``name`` (the ``Name`` in ``Name:group``).
 
-        ``modification`` is a ``BaseModification`` subclass (preferred), or, as before, a
+        ``modification`` is a ``BaseModification`` subclass (preferred), or a
         ``BaseModificationFactory`` instance or subclass.
 
         Parameters
@@ -74,36 +73,9 @@ class Alchemist:
         Alchemist._modification_factories[name] = _as_factory(modification)
         return Alchemist._modification_factories
 
-    @staticmethod
-    def register_modification_factory(name: str, factory: Any) -> Dict[str, BaseModificationFactory]:
-        """
-        Register a modification (kept for compatibility; see :meth:`register_modification`).
-
-        Parameters
-        ----------
-        name : str
-            The name of the modification.
-        factory : Any
-            A ``BaseModificationFactory`` instance or subclass, or a ``BaseModification`` subclass.
-
-        Returns
-        -------
-        dict of str to BaseModificationFactory
-            The registered factories, by name.
-        """
-        return Alchemist.register_modification(name, factory)
-
     def __init__(self) -> None:
         """Initialize the Alchemist object."""
-        logger.debug("-" * 100)
-        logger.debug("⌬ ALCHEMIST ⌬")
-        logger.debug("-" * 100)
-
         self._graph = nx.DiGraph()
-
-    def __del__(self) -> None:
-        """Delete the Alchemist object."""
-        logger.debug("-" * 100)
 
     def __repr__(self) -> str:
         """Return the string representation of the Alchemist object."""
@@ -113,17 +85,6 @@ class Alchemist:
     def graph(self) -> nx.DiGraph:
         """The graph of alchemical modifications (nodes are ``Name:group`` strings)."""
         return self._graph
-
-    def modifications(self) -> List[BaseModification]:
-        """
-        Return the modification instances of the graph, in application order.
-
-        Returns
-        -------
-        list of BaseModification
-            The modification instances.
-        """
-        return [self._graph.nodes[name]["modification"] for name in self.application_order()]
 
     def application_order(self) -> List[str]:
         """
@@ -246,7 +207,7 @@ class Alchemist:
             frozenset of int or None
                 The ``alchemical_atoms`` of its keyword arguments, else the atoms of its group, else None.
             """
-            atoms = kwargs.get(name, {}).get("alchemical_atoms")
+            atoms = _options_of(name, kwargs).get("alchemical_atoms")
             if atoms is None:
                 atoms = groups.get(name.group)
             return None if atoms is None else frozenset(atoms)
@@ -297,7 +258,7 @@ class Alchemist:
                 return True
 
             modification = self._create(name)
-            node = _Node(modification, lambda_value, atoms, requested_here, index=len(nodes))
+            node = _Node(modification, lambda_value, atoms, requested_here)
             nodes[name] = node
             for dependency in modification.pre_dependencies:
                 dependency = ModificationName(dependency, name.group)
@@ -388,12 +349,12 @@ class Alchemist:
         Returns
         -------
         set of ModificationName
-            The names in ``excludes`` and ``skip_dependencies`` of each modification, in its group.
+            The names in ``excludes`` of each modification, in its group.
         """
         excluded = set()
         for name, node in nodes.items():
             group = ModificationName(name).group
-            for other in (*node.modification.excludes, *node.modification.skip_dependencies):
+            for other in node.modification.excludes:
                 excluded.add(ModificationName(other, group))
         return excluded
 
@@ -502,7 +463,6 @@ class Alchemist:
                 lambda_value=node.lambda_value,
                 alchemical_atoms=None if node.alchemical_atoms is None else sorted(node.alchemical_atoms),
                 phase=node.modification.phase,
-                index=node.index,
             )
         for node in nodes.values():
             for u, v in node.edges:
@@ -527,7 +487,6 @@ class Alchemist:
         system: _mm.System,
         alchemical_atoms: List[int],
         modifications_kwargs: Dict[str, Dict[str, Any]],
-        *args: Any,
         **kwargs: Any,
     ) -> _mm.System:
         """
@@ -550,8 +509,6 @@ class Alchemist:
                 },
                 ...
             }
-        args : list
-            Additional arguments to be passed to the modifications.
         kwargs : dict
             Additional keyword arguments to be passed to the modifications.
 
@@ -560,10 +517,6 @@ class Alchemist:
         openmm.System
             The modified system.
         """
-        if args:
-            # They would fill apply()'s alchemical_atoms and lambda_value slots ("multiple values")
-            raise TypeError("apply_modifications takes no extra positional arguments: pass them as keyword arguments.")
-        modifications_kwargs = modifications_kwargs or {}
         order = self.application_order()
         for name in order:
             node = self._graph.nodes[name]
@@ -572,16 +525,14 @@ class Alchemist:
                     f"'{name}' needs a lambda value, but it has none: it was added as a dependency or through "
                     "additional_modifications. Give it a value in the lambda schedule."
                 )
+        options = {name: dict(_options_of(ModificationName(name), modifications_kwargs)) for name in order}
+        atoms = {
+            name: alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
+            for name in order
+        }
         context = AlchemicalContext(
             tuple(
-                GroupModification(
-                    ModificationName(name),
-                    self._graph.nodes[name]["lambda_value"],
-                    tuple(
-                        alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
-                    ),
-                    dict(_options_of(ModificationName(name), modifications_kwargs)),
-                )
+                GroupModification(ModificationName(name), self._graph.nodes[name]["lambda_value"], tuple(atoms[name]), options[name])
                 for name in order
             )
         )
@@ -589,9 +540,8 @@ class Alchemist:
             node = self._graph.nodes[name]
             modification = node["modification"]
             lambda_value = node["lambda_value"]
-            mod_kwargs = dict(modifications_kwargs.get(name, modifications_kwargs.get(modification.NAME, {})))
+            mod_kwargs = dict(options[name])
             mod_kwargs.pop("alchemical_atoms", None)  # resolved into the node when the graph was built
-            atoms = alchemical_atoms if node["alchemical_atoms"] is None else node["alchemical_atoms"]
 
             modification.alchemical_context = context
             if lambda_value is None:
@@ -600,7 +550,7 @@ class Alchemist:
                 logger.debug(f"Applying {name} modification with λ={lambda_value}")
             system = modification.apply(
                 system,
-                alchemical_atoms=atoms,
+                alchemical_atoms=atoms[name],
                 lambda_value=lambda_value,
                 **mod_kwargs,
                 **kwargs,
@@ -674,8 +624,8 @@ def _options_of(name: ModificationName, modifications_kwargs: Mapping[str, Any])
     """
     Return the options of one modification instance.
 
-    Options keyed by the full name win. Options keyed by the base name only (the deprecated
-    dict form) apply to every group.
+    Options keyed by the full name win. Options keyed by the base name only apply to every
+    group.
 
     Parameters
     ----------

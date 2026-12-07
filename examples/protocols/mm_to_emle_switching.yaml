@@ -12,7 +12,6 @@
 # Analyse:  fes-ml analyse mm_to_emle_switching.yaml
 #
 # The works are in results/mm_to_emle_switching/benzene_emle_switching.h5.
-schema_version: 2
 name: benzene_emle
 description: MM to ANI-2x/EMLE correction of benzene in water, from switches.
 

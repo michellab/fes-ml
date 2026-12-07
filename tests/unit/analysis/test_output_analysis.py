@@ -93,7 +93,7 @@ def test_restart_from_a_checkpoint_without_window_file(tmp_path, states):
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False, checkpoint_frequency=1, write_window_files=False)
     fes.alchemical_states = states
     fes.run_single_state(niterations=2, nsteps=2, window=0)
-    fes._U_kl, fes._iter = [[1.0, 2.0], [3.0, 4.0]], 2  # a checkpoint with two samples, as from fes-ml 0.3
+    fes._U_kl, fes._iter = [[1.0, 2.0], [3.0, 4.0]], 2  # a checkpoint with two samples and no window file
     fes._save_state()
 
     restarted = FES(output_prefix=str(tmp_path / "fes"), checkpoint_frequency=1, restart=True)
@@ -109,7 +109,7 @@ def test_no_window_files_when_turned_off(tmp_path, states):
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False, checkpoint_frequency=0, write_window_files=False)
     fes.alchemical_states = states
     fes.run_production_batch(niterations=1, nsteps=2)
-    assert not list(tmp_path.glob("*.h5"))
+    assert not list(tmp_path.glob("*_window_*.h5"))
 
 
 def test_mbar_matches_the_analytic_free_energies(tmp_path):
@@ -121,23 +121,6 @@ def test_mbar_matches_the_analytic_free_energies(tmp_path):
     kT = analysis.GAS_CONSTANT_KJ * T
     assert result.free_energy() == pytest.approx(result.delta_f[0, -1] * kT)
     assert result.free_energy(unit="kcal/mol") == pytest.approx(result.delta_f[0, -1] * kT / 4.184)
-
-
-def test_mbar_reads_npy_files_of_earlier_versions(tmp_path):
-    pytest.importorskip("pymbar")
-    paths = _harmonic_windows(tmp_path)
-    u_kln = np.stack([output.read_window(path).u_kn for path in paths])
-    np.save(tmp_path / "u_kln.npy", u_kln)
-    for k, u_kn in enumerate(u_kln):
-        np.save(tmp_path / f"window_{k}.npy", u_kn)
-
-    reference = analysis.mbar(analysis.load_windows(paths)).delta_f
-    one_file = analysis.mbar(analysis.load_windows([str(tmp_path / "u_kln.npy")], temperature_K=T)).delta_f
-    per_window = analysis.mbar(analysis.load_windows([str(tmp_path / f"window_{k}.npy") for k in range(5)], temperature_K=T)).delta_f
-    np.testing.assert_allclose(one_file, reference, atol=1e-8)
-    np.testing.assert_allclose(per_window, reference, atol=1e-8)
-    with pytest.raises(ValueError, match="temperature"):
-        analysis.load_windows([str(tmp_path / "u_kln.npy")])
 
 
 def test_discard_and_stride_select_the_samples(tmp_path):
@@ -177,7 +160,7 @@ def test_windows_from_another_setup_need_allow_mixed(tmp_path, states):
 def test_command_prints_and_writes_the_result(tmp_path, capsys):
     pytest.importorskip("pymbar")
     paths = _harmonic_windows(tmp_path, n_samples=500)
-    assert analyse_command.main([*paths, "--json", str(tmp_path / "result.json")]) == 0
+    assert analyse_command.main([*paths, "--no-decorrelate", "--json", str(tmp_path / "result.json")]) == 0
     printed = capsys.readouterr().out
     assert "kJ/mol" in printed and "kcal/mol" in printed
     with open(tmp_path / "result.json") as handle:
@@ -193,3 +176,19 @@ def test_newer_file_format_is_refused(tmp_path):
         handle.attrs["format"] = output.FORMAT + 1
     with pytest.raises(ValueError, match="update fes-ml"):
         output.read_window(path)
+
+
+def test_switching_result_adds_the_standard_state_correction_to_the_leg(monkeypatch):
+    import sys
+
+    from fes_ml.analysis import neq
+
+    # The module, not the function of the same name that fes_ml.analysis exports
+    neq_module = sys.modules["fes_ml.analysis.neq"]
+    monkeypatch.setattr(neq_module, "restraint_correction", lambda provenance, temperature_K: 2.0 if provenance else 0.0)
+    works = [1.0, 1.2, 0.8, 1.1]
+    plain = neq(works, None, 300.0)
+    restrained = neq(works, None, 300.0, provenance=[{"boresch_restraints": [{}]}])
+    assert plain.standard_state_correction == 0.0
+    assert restrained.leg_free_energy(unit="kT") == pytest.approx(plain.leg_free_energy(unit="kT") + 2.0)
+    assert restrained.free_energy() == pytest.approx(plain.free_energy())

@@ -12,7 +12,7 @@ one tensor per global parameter, and returns the energy in kJ/mol.
   small kernels (2 to 4 times faster than ``TorchForce`` for the EMLE models; it needs a C compiler
   and the CUDA headers for Triton), and replays the energy and forces from a CUDA graph. A module
   that fails in ``torch.compile`` runs without it, with a warning. With a shared CUDA context
-  (:mod:`fes_ml._torch.cuda`), fes-ml's kernel replays the graph with no Python call.
+  (:mod:`fes_ml.torch_forces.cuda`), fes-ml's kernel replays the graph with no Python call.
 
 ``"auto"`` uses ``"compile"`` if openmm-torch has ``PythonTorchForce``, and ``TorchForce`` if not.
 """

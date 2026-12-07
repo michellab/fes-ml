@@ -11,20 +11,24 @@ The values keep the form of the file: a quantity stays text such as ``"300 K"``,
 atoms stays text such as ``"0-11"``. The checks give errors in the words of the user guide.
 """
 
+import difflib
 import re
 from typing import Annotated, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WithJsonSchema, model_validator
 from pydantic_core import PydanticCustomError
 
-SCHEMA_VERSION = 2
+from ..alchemical.groups import GROUP_NAME_PATTERN
+from ..alchemical.presets import PRESETS
+from ..utils import is_number
 
-_UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps", "mass": "3 amu"}
+UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps", "mass": "3 amu"}
 
 NONBONDED_METHODS = ("pme", "reaction-field", "none")
 CONSTRAINTS = ("none", "h-bonds")
 PRODUCTION_METHODS = ("independent", "replica-exchange", "switching")
-DIRECTIONS = ("both", "forward", "reverse")
+# The directions of the switches that each value of ``directions`` runs
+DIRECTIONS = {"both": ("forward", "reverse"), "forward": ("forward",), "reverse": ("reverse",)}
 STRATEGIES = ("openff", "openmm", "sire")
 PDB_FORMATS = (".pdb", ".cif", ".pdbx")
 
@@ -97,15 +101,8 @@ def _known_modifications() -> List[str]:
 
 def _unknown_name(name: str, known: List[str], what: str) -> str:
     """Return the message of an unknown name, with the closest known one."""
-    import difflib
-
     close = difflib.get_close_matches(str(name), known, n=1)
     return f"unknown {what}." + (f" Did you mean '{close[0]}'?" if close else f" Known {what}s: {', '.join(known)}.")
-
-
-def _is_number(value: Any) -> bool:
-    """Return whether ``value`` is an int or a float (not a bool)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _keep(check: Callable[[Any], None]) -> BeforeValidator:
@@ -232,7 +229,7 @@ def _quantity_schema(kind: str) -> Dict[str, Any]:
     dict of str to Any
         The JSON Schema: text, with an example.
     """
-    return {"type": "string", "examples": [_UNIT_EXAMPLES[kind]], "description": f"A {kind} with its unit."}
+    return {"type": "string", "examples": [UNIT_EXAMPLES[kind]], "description": f"A {kind} with its unit."}
 
 
 def _choice(options: Sequence[str], message: Optional[Callable[[Any], str]] = None) -> Callable[[Any], None]:
@@ -262,7 +259,7 @@ def _choice(options: Sequence[str], message: Optional[Callable[[Any], str]] = No
 
 def _positive_number(value: Any) -> None:
     """Raise if ``value`` is not null or a number above 0."""
-    if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0):
+    if value is not None and (not is_number(value) or value <= 0):
         raise _problem("expected a number above 0, such as 0.0005.")
 
 
@@ -296,8 +293,8 @@ def _check_atoms(value: Any) -> None:
 
 def _check_windows(value: Any) -> None:
     """Raise if ``value`` is not "all" or a list of window indices."""
-    if value != "all" and (not isinstance(value, list) or not all(isinstance(w, int) and not isinstance(w, bool) for w in value)):
-        raise _problem("use 'all' or a list of window indices.")
+    if value != "all" and (not isinstance(value, list) or not value or not all(isinstance(w, int) and not isinstance(w, bool) for w in value)):
+        raise _problem("use 'all' or a non-empty list of window indices.")
 
 
 # "ligand", or "resname" and one or more residue names
@@ -318,8 +315,6 @@ def _check_optional_atoms(value: Any) -> None:
 
 def _check_preset(value: Any) -> None:
     """Raise if ``value`` is not null or a mapping with the name of a preset."""
-    from ..alchemical.presets import PRESETS
-
     if value is None:
         return
     if not isinstance(value, dict) or value.get("name") not in PRESETS:
@@ -348,7 +343,7 @@ def _strategy_message(value: Any) -> str:
 
 def _production_message(value: Any) -> str:
     """Return the error message of an unknown production method."""
-    return f"{value!r} is not supported yet. Use one of {list(PRODUCTION_METHODS)}."
+    return f"{value!r} is not a production method. Use one of {list(PRODUCTION_METHODS)}."
 
 
 # Field types. Each keeps the value as given (for example "300 K"), after its check.
@@ -363,19 +358,15 @@ Tolerance = Annotated[Any, _keep(_positive_number), WithJsonSchema(_optional({"t
 Time = Annotated[Any, _keep(_quantity("time")), WithJsonSchema(_quantity_schema("time"))]
 Rate = Annotated[Any, _keep(_quantity("rate")), WithJsonSchema(_quantity_schema("rate"))]
 Length = Annotated[Any, _keep(_quantity("length")), WithJsonSchema(_quantity_schema("length"))]
+OptionalLength = Annotated[Any, _keep(_quantity("length", optional=True)), WithJsonSchema(_optional(_quantity_schema("length")))]
 Bool = Annotated[Any, _keep(_check_bool), WithJsonSchema({"type": "boolean"})]
 OptionalBool = Annotated[Any, _keep(_check_optional_bool), WithJsonSchema(_optional({"type": "boolean"}))]
 Name = Annotated[Any, _keep(_check_name), WithJsonSchema({"type": "string", "pattern": "^[A-Za-z0-9_.-]+$"})]
-Atoms = Annotated[
-    Any,
-    _keep(_check_atoms),
-    WithJsonSchema({"anyOf": [{"type": "array", "items": _INT}, {"type": "string", "examples": ["0-11, 20"]}]}),
-]
 Names = Annotated[Any, _keep(_check_names), WithJsonSchema({"type": "array", "items": {"type": "string"}, "minItems": 1})]
 Preset = Annotated[
     Any,
     _keep(_check_preset),
-    WithJsonSchema(_optional({"type": "object", "properties": {"name": {"enum": ["decoupling", "ml-interpolation"]}}, "required": ["name"]})),
+    WithJsonSchema(_optional({"type": "object", "properties": {"name": {"enum": sorted(PRESETS)}}, "required": ["name"]})),
 ]
 Platform = Annotated[Any, _keep(_check_platform), WithJsonSchema(_optional({"type": "string", "examples": list(PLATFORMS)}))]
 OptionalAtoms = Annotated[
@@ -388,7 +379,7 @@ Selection = Annotated[
     _keep(_check_selection),
     WithJsonSchema(_optional({"type": "string", "pattern": f"^({SELECTION_PATTERN})$", "examples": ["ligand", "resname LIG"]})),
 ]
-Windows = Annotated[Any, _keep(_check_windows), WithJsonSchema({"anyOf": [{"const": "all"}, {"type": "array", "items": _INT}]})]
+Windows = Annotated[Any, _keep(_check_windows), WithJsonSchema({"anyOf": [{"const": "all"}, {"type": "array", "items": _INT, "minItems": 1}]})]
 Strategy = Annotated[Any, _keep(_choice(STRATEGIES, _strategy_message)), WithJsonSchema({"enum": list(STRATEGIES)})]
 NonbondedMethod = Annotated[Any, _keep(_choice(NONBONDED_METHODS)), WithJsonSchema({"enum": list(NONBONDED_METHODS)})]
 ConstraintsName = Annotated[Any, _keep(_choice(CONSTRAINTS)), WithJsonSchema({"enum": list(CONSTRAINTS)})]
@@ -506,7 +497,7 @@ class AlchemicalGroup(_Section):
             if name not in known:
                 problems.add(f"modifications.{name}", _unknown_name(name, known, "modification"))
             row = entry.get("lambdas", [])
-            if "lambdas" in entry and (not isinstance(row, list) or not row or not all(v is None or _is_number(v) for v in row)):
+            if "lambdas" in entry and (not isinstance(row, list) or not row or not all(v is None or is_number(v) for v in row)):
                 problems.add(f"modifications.{name}.lambdas", "expected a list of numbers (or null), one per window.")
 
     def windows(self) -> Dict[int, str]:
@@ -521,7 +512,7 @@ class AlchemicalGroup(_Section):
         return {
             len(entry["lambdas"]): name
             for name, entry in self.modifications.items()
-            if isinstance(entry.get("lambdas"), list) and entry["lambdas"] and all(v is None or _is_number(v) for v in entry["lambdas"])
+            if isinstance(entry.get("lambdas"), list) and entry["lambdas"] and all(v is None or is_number(v) for v in entry["lambdas"])
         }
 
 
@@ -530,6 +521,7 @@ class Nonbonded(_Section):
 
     method: NonbondedMethod = "pme"
     cutoff: Length = "10 A"
+    switching_distance: OptionalLength = Field(None, description="openff: where the Lennard-Jones switch starts. Null: 1 A below the cutoff.")
     dispersion_correction: OptionalBool = None
     ewald_error_tolerance: Tolerance = Field(None, description="openmm: the error tolerance of PME. Null: OpenMM's default, 0.0005.")
 
@@ -576,6 +568,7 @@ class Minimisation(_Section):
     """The energy minimisation of each window."""
 
     max_iterations: Count = 1000
+    tolerance: Tolerance = Field(None, description="The largest force at the end, in kJ/mol/nm. Null: 10.")
 
 
 class Equilibration(_Section):
@@ -645,7 +638,7 @@ class Output(_Section):
 
 
 class Analysis(_Section):
-    """The MBAR analysis."""
+    """The analysis: the samples that MBAR uses. Switching runs use all their works."""
 
     discard: Count = Field(0, description="Samples removed from the start of each window.")
     decorrelate: Bool = Field(True, description="Keep only uncorrelated samples.")
@@ -654,7 +647,6 @@ class Analysis(_Section):
 class ProtocolModel(_Section):
     """A protocol file."""
 
-    schema_version: int = SCHEMA_VERSION
     name: Name = "fes"
     description: str = ""
     system: System = Field(default_factory=System)
@@ -694,6 +686,15 @@ class ProtocolModel(_Section):
             problems.add("dynamics.platform", "the openff strategy uses the fastest OpenMM platform. Choose the GPU with CUDA_VISIBLE_DEVICES.")
         if strategy == "openff" and dynamics.nonbonded.dispersion_correction is not None:
             problems.add("dynamics.nonbonded.dispersion_correction", "the openff strategy takes it from the force field. Remove the key.")
+        if strategy != "openff" and dynamics.nonbonded.switching_distance is not None:
+            problems.add("dynamics.nonbonded.switching_distance", "only the openff strategy sets it. Remove the key.")
+        if dynamics.nonbonded.switching_distance is not None and dynamics.nonbonded.method != "none":
+            from .schema import quantity
+
+            cutoff = quantity(dynamics.nonbonded.cutoff, "length")
+            switch = quantity(dynamics.nonbonded.switching_distance, "length").value_in_unit(cutoff.unit)
+            if not 0 < switch < cutoff.value_in_unit(cutoff.unit):
+                problems.add("dynamics.nonbonded.switching_distance", "must be above 0 and below the cutoff.")
         if strategy != "openmm" and dynamics.nonbonded.ewald_error_tolerance is not None:
             problems.add("dynamics.nonbonded.ewald_error_tolerance", "only the openmm strategy sets it. Remove the key.")
 
@@ -702,6 +703,8 @@ class ProtocolModel(_Section):
             problems.add("alchemical_groups", "give at least one group, for example {ligand: {atoms: '0-11'}}.")
         windows: Dict[int, str] = {}
         for name, group in groups.items():
+            if not re.fullmatch(GROUP_NAME_PATTERN, name):
+                problems.add(f"alchemical_groups.{name}", "use letters, digits, '_' and '.' only in group names.")
             kind = str(group.selection or "").split()[:1]
             if kind == ["ligand"] and strategy != "openff":
                 problems.add(f"alchemical_groups.{name}.selection", "'ligand' needs the openff strategy. Otherwise, use 'resname LIG'.")
@@ -724,8 +727,8 @@ class ProtocolModel(_Section):
             used = sorted({modification for group in groups.values() for modification in group.modifications})
             for name in dynamics.mts.slow:
                 if name not in known:
-                    hint = _unknown_name(name, known, "modification").split(". ", 1)[1] if name else ""
-                    problems.add("dynamics.mts.slow", f"unknown modification '{name}'." + (f" {hint}" if hint.startswith("Did") else ""))
+                    close = difflib.get_close_matches(str(name), known, n=1)
+                    problems.add("dynamics.mts.slow", f"unknown modification '{name}'." + (f" Did you mean '{close[0]}'?" if close else ""))
                 elif name != "MLPotential" and name not in used:
                     problems.add("dynamics.mts.slow", f"no alchemical group has the modification '{name}'. Use one of {used}.")
 

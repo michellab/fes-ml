@@ -3,21 +3,28 @@ Checkpoints of a free-energy run, as plain data.
 
 A checkpoint stores what is needed to resume: progress counters, the reduced potentials sampled
 so far, the last configuration (NumPy arrays in nm), and the arguments that created the
-alchemical states. It no longer pickles the ``FES`` object, so renaming an attribute of ``FES``
-cannot break restarts. The file is still a pickle, because the creation arguments may hold
-arbitrary objects (integrators, quantities). Checkpoints written by older versions, which pickled
-``FES.__dict__``, are read too.
+alchemical states, as plain data rather than the ``FES`` object.
+
+The file is HDF5: the arrays are datasets, and everything else is JSON text in the dataset
+``checkpoint``. Reading it never runs code, as reading a pickle could. Quantities are stored with
+their unit, and OpenMM objects (such as an integrator) as OpenMM's XML. An argument of another
+type cannot be stored: it is written as a marker, and only creating the states again from the
+checkpoint (``recreate_alchemical_states=True``) then stops with an error that names it.
 """
 
-import pickle
+import ast
+import json
+import os
+import warnings
 from dataclasses import dataclass, fields
 from typing import Any, Dict, List, Optional, Tuple
 
+import h5py
 import numpy as np
 import openmm as _mm
 import openmm.unit as _unit
 
-FORMAT = 2
+FORMAT = 3
 
 
 @dataclass
@@ -34,8 +41,7 @@ class Checkpoint:
     lambda_schedule: Optional[Dict[str, List[Optional[float]]]] = None
     alchemical_atoms: Any = None
     modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None
-    strategy_name: str = "sire"
-    create_args: Tuple[Any, ...] = ()
+    strategy_name: str = "openff"
     create_kwargs: Optional[Dict[str, Any]] = None
     # FES settings
     output_prefix: Optional[str] = None
@@ -53,21 +59,34 @@ class Checkpoint:
 
     def save(self, path: str) -> None:
         """
-        Write the checkpoint to ``path``.
+        Write the checkpoint to ``path``, an HDF5 file.
 
         Parameters
         ----------
         path : str
             The path of the checkpoint file.
         """
-        data = {"format": FORMAT, **{f.name: getattr(self, f.name) for f in fields(self)}}
-        with open(path, "wb") as handle:
-            pickle.dump(data, handle)
+        arrays: List[np.ndarray] = []
+        unsupported: List[str] = []
+        data = {f.name: _encode(getattr(self, f.name), arrays, unsupported, f.name) for f in fields(self)}
+        if unsupported:
+            warnings.warn(
+                f"The checkpoint cannot store {', '.join(unsupported)}: the run can restart, but not with recreate_alchemical_states=True.",
+                stacklevel=2,
+            )
+        # Write a new file and then rename it, so a job killed while writing keeps the last checkpoint
+        tmp = f"{path}.tmp"
+        with h5py.File(tmp, "w") as handle:
+            handle.attrs["format"] = FORMAT
+            handle.create_dataset("checkpoint", data=json.dumps(data), dtype=h5py.string_dtype())
+            for index, array in enumerate(arrays):
+                handle.create_dataset(f"arrays/{index}", data=array)
+        os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: str) -> "Checkpoint":
         """
-        Read a checkpoint written by :meth:`save` or by an older fes-ml (a pickled ``FES.__dict__``).
+        Read a checkpoint written by :meth:`save`.
 
         Parameters
         ----------
@@ -78,45 +97,190 @@ class Checkpoint:
         -------
         Checkpoint
             The checkpoint read from the file.
-        """
-        with open(path, "rb") as handle:
-            data = pickle.load(handle)
-        if isinstance(data, dict) and data.get("format") == FORMAT:
-            known = {f.name for f in fields(cls)}
-            return cls(**{key: value for key, value in data.items() if key in known})
-        return cls.from_legacy(data)
 
-    @classmethod
-    def from_legacy(cls, state: Dict[str, Any]) -> "Checkpoint":
+        Raises
+        ------
+        ValueError
+            If the file is not a checkpoint of this format.
         """
-        Convert the attribute dictionary that older versions pickled.
+        if not h5py.is_hdf5(path):
+            raise ValueError(f"{path} is not a checkpoint of this fes-ml: start the run again without restart.")
+        with h5py.File(path, "r") as handle:
+            if handle.attrs.get("format") != FORMAT or "checkpoint" not in handle:
+                raise ValueError(f"{path} is not a checkpoint of this fes-ml: start the run again without restart.")
+            data = json.loads(handle["checkpoint"].asstr()[()])
+            arrays = {int(key): np.array(handle["arrays"][key]) for key in handle["arrays"]} if "arrays" in handle else {}
+        known = {f.name for f in fields(cls)}
+        return cls(**{key: _decode(value, arrays) for key, value in data.items() if key in known})
+
+
+class Unsupported:
+    """A value the checkpoint could not store: its place and its type."""
+
+    def __init__(self, where: str, kind: str) -> None:
+        """
+        Make the marker.
 
         Parameters
         ----------
-        state : dict of str to Any
-            The pickled ``FES.__dict__`` of an older fes-ml.
-
-        Returns
-        -------
-        Checkpoint
-            The checkpoint with the values found in ``state``.
+        where : str
+            The place of the value, such as ``create_kwargs.forcefield``.
+        kind : str
+            The name of its type.
         """
-        return cls(
-            iteration=state.get("_iter"),
-            window=state.get("_alc_id"),
-            u_kl=state.get("_U_kl"),
-            u_kln=state.get("_U_kln"),
-            positions_nm=positions_to_nm(state.get("_positions") if "_positions" in state else state.get("_pos")),
-            box_nm=box_to_nm(state.get("_pbc")),
-            lambda_schedule=state.get("_lambda_schedule"),
-            alchemical_atoms=state.get("_alchemical_atoms"),
-            modifications_kwargs=state.get("_modifications_kwargs"),
-            strategy_name=state.get("_strategy_name", "sire"),  # older checkpoints: the old default
-            create_args=tuple(state.get("_create_alchemical_states_args") or ()),
-            create_kwargs=state.get("_create_alchemical_states_kwargs"),
-            output_prefix=state.get("output_prefix"),
-            checkpoint_frequency=state.get("checkpoint_frequency"),
-        )
+        self.where, self.kind = where, kind
+
+    def __repr__(self) -> str:
+        """Return the place and type of the value."""
+        return f"Unsupported({self.where}: {self.kind})"
+
+
+def unsupported_values(value: Any) -> List[str]:
+    """
+    Return the places of the values that a checkpoint could not store.
+
+    Parameters
+    ----------
+    value : Any
+        A value read from a checkpoint.
+
+    Returns
+    -------
+    list of str
+        The places, such as ``create_kwargs.forcefield (ForceField)``.
+    """
+    if isinstance(value, Unsupported):
+        return [f"{value.where} ({value.kind})"]
+    if isinstance(value, dict):
+        return [place for item in value.values() for place in unsupported_values(item)]
+    if isinstance(value, (list, tuple)):
+        return [place for item in value for place in unsupported_values(item)]
+    return []
+
+
+def _encode(value: Any, arrays: List[np.ndarray], unsupported: List[str], where: str) -> Any:
+    """
+    Return ``value`` as JSON data; arrays go to ``arrays``, and are replaced by their index.
+
+    Parameters
+    ----------
+    value : Any
+        The value.
+    arrays : list of numpy.ndarray
+        The arrays of the file, in order. New arrays are appended.
+    unsupported : list of str
+        The places of values that cannot be stored. New places are appended.
+    where : str
+        The place of the value, for ``unsupported``.
+
+    Returns
+    -------
+    Any
+        The JSON data.
+    """
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        return value.item() if isinstance(value, np.generic) else value
+    if isinstance(value, np.ndarray):
+        arrays.append(value)
+        return {"__array__": len(arrays) - 1}
+    if isinstance(value, _unit.Quantity):
+        return {"__quantity__": _encode(value._value, arrays, unsupported, where), "unit": str(value.unit)}
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return {key: _encode(item, arrays, unsupported, f"{where}.{key}") for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_encode(item, arrays, unsupported, f"{where}[{i}]") for i, item in enumerate(value)]
+    if type(value).__module__.startswith("openmm"):
+        try:
+            return {"__openmm_xml__": _mm.XmlSerializer.serialize(value)}
+        except Exception:  # noqa: BLE001 - not every OpenMM object has a serializer
+            pass
+    unsupported.append(where)
+    return {"__unsupported__": type(value).__name__, "where": where}
+
+
+def _decode(value: Any, arrays: Dict[int, np.ndarray]) -> Any:
+    """
+    Return the value that :func:`_encode` stored as ``value``.
+
+    Parameters
+    ----------
+    value : Any
+        The JSON data.
+    arrays : dict of int to numpy.ndarray
+        The arrays of the file, by index.
+
+    Returns
+    -------
+    Any
+        The value.
+    """
+    if isinstance(value, list):
+        return [_decode(item, arrays) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if "__array__" in value:
+        return arrays[value["__array__"]]
+    if "__quantity__" in value:
+        return _unit.Quantity(_decode(value["__quantity__"], arrays), _parse_unit(value["unit"]))
+    if "__openmm_xml__" in value:
+        return _mm.XmlSerializer.deserialize(value["__openmm_xml__"])
+    if "__unsupported__" in value:
+        return Unsupported(value["where"], value["__unsupported__"])
+    return {key: _decode(item, arrays) for key, item in value.items()}
+
+
+def _parse_unit(text: str) -> _unit.Unit:
+    """
+    Return the OpenMM unit written as ``text`` by ``str(unit)``, such as ``kilojoule/(nanometer**2*mole)``.
+
+    Only names of ``openmm.unit``, ``*``, ``/``, ``**`` and integers are accepted, so no code runs.
+
+    Parameters
+    ----------
+    text : str
+        The unit.
+
+    Returns
+    -------
+    openmm.unit.Unit
+        The unit.
+
+    Raises
+    ------
+    ValueError
+        If ``text`` is not a unit.
+    """
+
+    def evaluate(node: ast.AST) -> Any:
+        if isinstance(node, ast.Name) and isinstance(getattr(_unit, node.id, None), _unit.Unit):
+            return getattr(_unit, node.id)
+        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+            return node.value
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -evaluate(node.operand)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div, ast.Pow)):
+            left, right = evaluate(node.left), evaluate(node.right)
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, ast.Div):
+                return left / right
+            return left**right
+        raise ValueError(f"{text!r} is not an OpenMM unit.")
+
+    if text == "dimensionless":
+        return _unit.dimensionless
+    try:
+        tree = ast.parse(f"1{text}" if text.startswith("/") else text, mode="eval")  # "/picosecond" is 1/picosecond
+    except SyntaxError as error:
+        raise ValueError(f"{text!r} is not an OpenMM unit.") from error
+    unit = evaluate(tree.body)
+    if isinstance(unit, _unit.Quantity):  # 1/unit
+        unit = unit.unit
+    if not isinstance(unit, _unit.Unit):
+        raise ValueError(f"{text!r} is not an OpenMM unit.")
+    return unit
 
 
 def positions_to_nm(positions: Any) -> Optional[np.ndarray]:

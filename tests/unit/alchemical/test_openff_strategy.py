@@ -110,7 +110,7 @@ def test_hydrogen_mass_repartitioning_conserves_the_mass(hydrogen_mass):
 
 
 def test_hydrogen_mass_of_a_wrong_type():
-    with pytest.raises(ValueError, match="Hydrogen mass must be None, a float"):
+    with pytest.raises(ValueError, match="The hydrogen mass must be a number or a Quantity"):
         _create(hydrogen_mass="heavy")
 
 
@@ -214,7 +214,7 @@ def test_molecules_from_smiles_mapped_smiles_and_sdf(tmp_path):
     assert Strategy.is_mapped_smiles("[H:2][O:1][H:3]") and not Strategy.is_mapped_smiles("O")
     assert [atom.symbol for atom in Strategy._create_ligand_molecule(None, "[H:2][O:1][H:3]").atoms] == ["O", "H", "H"]
     assert [atom.symbol for atom in Strategy._create_ligand_molecule(None, "O").atoms] == ["O", "H", "H"]
-    with pytest.raises(ValueError, match="either an SDF file or a SMARTS"):
+    with pytest.raises(ValueError, match="an SDF file or a SMILES"):
         Strategy._create_ligand_molecule(None, None)
 
     sdf = tmp_path / "methanol.sdf"
@@ -263,22 +263,21 @@ def test_alchemical_atoms(caplog):
         assert Strategy._get_alchemical_atoms(topology, None) == list(range(101))  # the first chain
     assert "alchemical region is 101" in caplog.text
     assert Strategy._get_alchemical_atoms(topology, [3, 1]) == [3, 1]
+    assert Strategy._get_alchemical_atoms(topology, (3, 1)) == [3, 1]
     with pytest.raises(TypeError, match="must be a list of int"):
-        Strategy._get_alchemical_atoms(topology, (3, 1))
+        Strategy._get_alchemical_atoms(topology, {3, 1})
 
 
 def test_integrator():
     langevin = Strategy._create_integrator(300.0 * unit.kelvin, 2.0 / unit.picosecond, 2.0 * unit.femtosecond)
-    assert isinstance(langevin, mm.LangevinIntegrator)
+    assert isinstance(langevin, mm.LangevinMiddleIntegrator)
     assert langevin.getTemperature().value_in_unit(unit.kelvin) == pytest.approx(300.0)
     assert langevin.getFriction().value_in_unit(unit.picosecond**-1) == pytest.approx(2.0)
     assert langevin.getStepSize().value_in_unit(unit.picosecond) == pytest.approx(0.002)
     numbers = Strategy._create_integrator(310, 1.0, 0.001)
     assert numbers.getTemperature().value_in_unit(unit.kelvin) == pytest.approx(310.0)
-    verlet = Strategy._create_integrator(None, 1.0, 0.004)
-    assert isinstance(verlet, mm.VerletIntegrator) and verlet.getStepSize().value_in_unit(unit.picosecond) == pytest.approx(0.004)
-    for arguments, name in ((("hot", 1.0, 0.001), "Temperature"), ((300, "high", 0.001), "Friction"), ((300, 1.0, "short"), "Timestep")):
-        with pytest.raises(ValueError, match=f"{name} must be a float or a Quantity"):
+    for arguments, name in ((("hot", 1.0, 0.001), "temperature"), ((300, "high", 0.001), "friction"), ((300, 1.0, "short"), "timestep")):
+        with pytest.raises(ValueError, match=f"{name} must be a number or a Quantity"):
             Strategy._create_integrator(*arguments)
 
 
@@ -288,7 +287,7 @@ def test_barostat():
     assert barostat.getDefaultPressure().value_in_unit(unit.bar) == pytest.approx(1.01325)
     assert barostat.getDefaultTemperature().value_in_unit(unit.kelvin) == pytest.approx(300.0)
     assert barostat.getFrequency() == 50
-    with pytest.raises(ValueError, match="Pressure must be"):
+    with pytest.raises(ValueError, match="The pressure must be"):
         Strategy._create_barostat("high", 300.0)
-    with pytest.raises(ValueError, match="Temperature must be"):
+    with pytest.raises(ValueError, match="The temperature must be"):
         Strategy._create_barostat(1.0, "hot")

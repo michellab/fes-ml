@@ -37,7 +37,7 @@ computes the free energies with [pymbar](https://github.com/choderalab/pymbar) (
 extra). `fes-ml analyse` with window files in place of a protocol file does the same.
 
 ```bash
-fes-ml-analyse run_window_*.h5 --decorrelate --json result.json
+fes-ml-analyse run_window_*.h5 --json result.json
 ```
 
 The command prints the free energy of the last state minus that of the first state, in kJ/mol
@@ -56,9 +56,9 @@ The analysis stops with an error when:
   warning.
 
 These options select the samples of each window. `--discard n` removes the first n samples.
-`--stride n` keeps every n-th sample. `--decorrelate` then finds the equilibrated part of each
-window and keeps uncorrelated samples, with `pymbar.timeseries`. In a protocol file, these are
-`analysis.discard` and `analysis.decorrelate`.
+`--stride n` keeps every n-th sample. Then the equilibrated part of each window is found and
+uncorrelated samples are kept, with `pymbar.timeseries`; `--no-decorrelate` turns this off. In a
+protocol file, these are `analysis.discard` and `analysis.decorrelate`.
 
 The same from Python:
 
@@ -90,16 +90,6 @@ fes-ml-analyse --leg vacuum vacuum/window_*/*.h5 --leg water water/window_*/*.h5
 From Python, use `analysis.combine_legs(["vacuum", "water"], [vacuum_result, water_result])`. A
 protocol file with [legs](protocol.md#two-legs) does this when the windows of both legs are
 complete.
-
-### Results of fes-ml 0.3 and earlier
-
-`fes-ml-analyse` also reads the `.npy` files of earlier versions. These files have no
-temperature, so give it:
-
-```bash
-fes-ml-analyse U_kln.npy --temperature 298.15            # shape (windows, states, samples)
-fes-ml-analyse window_0.npy window_1.npy ... --temperature 298.15   # shape (states, samples), in window order
-```
 
 ## Free energies from switches
 

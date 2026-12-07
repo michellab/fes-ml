@@ -4,9 +4,8 @@ import logging
 from typing import Any, Dict, List, Optional, Union
 
 import openmm as _mm
-import openmm.app as _app
 
-from .base_modification import BaseModification, Phase, copy_nonbonded_exclusions
+from .base_modification import BaseModification, Phase, copy_nonbonded_exclusions, nonbonded_force
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
@@ -18,14 +17,6 @@ class LJSoftCoreModification(BaseModification):
     NAME = "LJSoftCore"
     phase = Phase.PARAMETERS
     requires_lambda = True
-
-    _NON_BONDED_METHODS = {
-        0: _app.NoCutoff,
-        1: _app.CutoffNonPeriodic,
-        2: _app.CutoffPeriodic,
-        3: _app.Ewald,
-        4: _app.PME,
-    }
 
     pre_dependencies: List[str] = [IntraMolecularNonBondedForcesModification.NAME]
     post_dependencies: List[str] = [IntraMolecularNonBondedExceptionsModification.NAME]
@@ -75,8 +66,7 @@ class LJSoftCoreModification(BaseModification):
         openmm.System
             The modified system.
         """
-        forces = {force.__class__.__name__: force for force in system.getForces()}
-        nb_force = forces["NonbondedForce"]
+        nb_force = nonbonded_force(system, "LJSoftCore")
         self._check_vdw_layout(system, alchemical_atoms)
 
         if not include_repulsion and not include_attraction:
@@ -281,15 +271,14 @@ class LJSoftCoreModification(BaseModification):
 
         soft_core_force = _mm.CustomNonbondedForce(expr)
 
-        if self._NON_BONDED_METHODS[nb_force.getNonbondedMethod()] in [
-            self._NON_BONDED_METHODS[3],
-            self._NON_BONDED_METHODS[4],
-        ]:
-            logger.warning("The softcore Lennard-Jones interactions are not implemented for Ewald or PME")
-            logger.warning("The nonbonded method will be set to CutoffPeriodic")
-            soft_core_force.setNonbondedMethod(2)
+        method = nb_force.getNonbondedMethod()
+        if method == _mm.NonbondedForce.LJPME:
+            raise ValueError("LJSoftCore does not support LJPME: use PME, with a cutoff for the Lennard-Jones interactions.")
+        if method in (_mm.NonbondedForce.Ewald, _mm.NonbondedForce.PME):
+            # Ewald and PME only change the electrostatics: Lennard-Jones has a periodic cutoff
+            soft_core_force.setNonbondedMethod(_mm.CustomNonbondedForce.CutoffPeriodic)
         else:
-            soft_core_force.setNonbondedMethod(nb_force.getNonbondedMethod())
+            soft_core_force.setNonbondedMethod(method)
 
         soft_core_force.setCutoffDistance(nb_force.getCutoffDistance())
         soft_core_force.setUseSwitchingFunction(nb_force.getUseSwitchingFunction() if useSwitchingFunction is None else useSwitchingFunction)

@@ -31,13 +31,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """
     from .. import analysis
 
-    parser = argparse.ArgumentParser(prog="fes-ml-analyse", description="Free energy of a fes-ml run with MBAR.")
-    parser.add_argument("files", nargs="*", help="window output files (.h5), .npy files of fes-ml 0.3 in window order, or one switching file")
-    parser.add_argument("--leg", nargs="+", action="append", metavar=("NAME", "FILES"), help="a leg and its window files; give two legs")
-    parser.add_argument("--temperature", type=float, help="temperature in K (needed for .npy files)")
+    description = "Free energy of a fes-ml run: MBAR on window files, or the works of a switching file."
+    parser = argparse.ArgumentParser(prog="fes-ml-analyse", description=description)
+    parser.add_argument("files", nargs="*", help="window output files (.h5), or one switching file")
+    parser.add_argument("--leg", nargs="+", action="append", metavar=("NAME", "FILES"), help="a leg and its files; give two legs")
     parser.add_argument("--discard", type=int, default=0, help="samples to remove from the start of each window")
     parser.add_argument("--stride", type=int, default=1, help="keep every n-th sample")
-    parser.add_argument("--decorrelate", action="store_true", help="detect equilibration and keep uncorrelated samples")
+    parser.add_argument(
+        "--decorrelate",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="detect equilibration and keep uncorrelated samples, as a protocol's analysis does (default: on)",
+    )
     parser.add_argument("--allow-mixed", action="store_true", help="use windows that ran with a different setup")
     parser.add_argument("--json", help="write the result to this JSON file")
     args = parser.parse_args(argv)
@@ -51,19 +56,38 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         results = []
         for name, *files in args.leg:
             print(f"== {name}")
-            results.append(_analyse(files, args))
+            results.append(_analyse_run(files, args))
         legs = analysis.combine_legs([leg[0] for leg in args.leg], results)
         print(f"== {legs.names[0]} minus {legs.names[1]}")
         print_result(legs)
         summary = legs.summary()
-    elif len(args.files) == 1 and args.files[0].endswith("_switching.h5"):
-        summary = _analyse_switching(args.files[0]).summary()
     else:
-        summary = _analyse(args.files, args).summary()
+        summary = _analyse_run(args.files, args).summary()
     if args.json:
         with open(args.json, "w") as handle:
             json.dump(summary, handle, indent=1)
     return 0
+
+
+def _analyse_run(files: Sequence[str], args: argparse.Namespace) -> Any:
+    """
+    Analyse one run, and print the result: its switching file, or its window files with MBAR.
+
+    Parameters
+    ----------
+    files : sequence of str
+        The window files, or one switching file.
+    args : argparse.Namespace
+        The parsed arguments of the command.
+
+    Returns
+    -------
+    MBARResult or NEQResult
+        The result.
+    """
+    if len(files) == 1 and files[0].endswith("_switching.h5"):
+        return _analyse_switching(files[0])
+    return _analyse(files, args)
 
 
 def _analyse(files: Sequence[str], args: argparse.Namespace) -> "MBARResult":
@@ -83,15 +107,11 @@ def _analyse(files: Sequence[str], args: argparse.Namespace) -> "MBARResult":
         The MBAR result.
     """
     from .. import analysis
-    from ..io.output import read_exchange_statistics
 
-    windows = analysis.load_windows(files, temperature_K=args.temperature, strict=not args.allow_mixed)
-    result = analysis.mbar(windows, args.discard, args.stride, args.decorrelate)
-    statistics = read_exchange_statistics(files)
-    if statistics is not None:
-        result.acceptance_rates = statistics["acceptance_rates"]
-    overlap = min(result.overlap[i, i + 1] for i in range(windows.n_states - 1)) if windows.n_states > 1 else 1.0
-    print(f"{windows.n_states} states at {result.temperature_K:g} K, samples per window: {result.n_samples}")
+    result = analysis.analyse_windows(files, args.discard, args.stride, args.decorrelate, strict=not args.allow_mixed)
+    n_states = result.delta_f.shape[0]
+    overlap = min(result.overlap[i, i + 1] for i in range(n_states - 1)) if n_states > 1 else 1.0
+    print(f"{n_states} states at {result.temperature_K:g} K, samples per window: {result.n_samples}")
     print_result(result)
     print(f"Smallest overlap between neighbouring states: {overlap:.3f}")
     if overlap < 0.03:
@@ -122,7 +142,7 @@ def _analyse_switching(path: str) -> "NEQResult":
     from ..io.output import read_switching
 
     data = read_switching(path)
-    result = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K)
+    result = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K, data.provenance)
     print(f"{data.forward_work.size} forward and {data.reverse_work.size} reverse switches of {data.nsteps} steps at {data.temperature_K:g} K")
     for name in result.estimates:
         print(f"  {name:18s} {result.free_energy(name):.3f} +- {result.uncertainty(name):.3f} kJ/mol")
@@ -142,16 +162,16 @@ def print_result(result: Union["MBARResult", "LegsResult", "NEQResult"]) -> None
     result : MBARResult or LegsResult or NEQResult
         The result.
     """
-    from ..analysis import KJ_PER_KCAL, LegsResult, MBARResult
+    from ..analysis import KJ_PER_KCAL, LegsResult, MBARResult, NEQResult
 
     if isinstance(result, LegsResult):
         value, error = result.free_energy_kj_mol, result.uncertainty_kj_mol
         print(f"{result.names[0]} minus {result.names[1]} = {value:.3f} +- {error:.3f} kJ/mol")
-        print(f"{' ' * len(result.names[0] + result.names[1])}         = {value / KJ_PER_KCAL:.3f} +- {error / KJ_PER_KCAL:.3f} kcal/mol")
+        print(f"{' ' * len(result.names[0] + result.names[1])}        = {value / KJ_PER_KCAL:.3f} +- {error / KJ_PER_KCAL:.3f} kcal/mol")
         return
     print(f"f(last state) - f(first state) = {result.free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")
     print(f"                               = {result.free_energy(unit='kcal/mol'):.3f} +- {result.uncertainty(unit='kcal/mol'):.3f} kcal/mol")
-    if isinstance(result, MBARResult) and result.standard_state_correction:
+    if isinstance(result, (MBARResult, NEQResult)) and result.standard_state_correction:
         correction = result.standard_state_correction * result.kT_kj_mol
         print(f"Standard-state correction of the Boresch restraint: {correction:.3f} kJ/mol")
         print(f"Free energy of the leg, with the correction: {result.leg_free_energy():.3f} +- {result.uncertainty():.3f} kJ/mol")

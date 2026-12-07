@@ -24,8 +24,8 @@ def test_plain_numbers_are_kelvin_and_per_picosecond():
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        ({"temperature": "300 K"}, "Temperature must be a float or a Quantity."),
-        ({"friction": "1/ps"}, "Friction must be a float or a Quantity."),
+        ({"temperature": "300 K"}, "The temperature must be a number or a Quantity"),
+        ({"friction": "1/ps"}, "The friction must be a number or a Quantity"),
     ],
 )
 def test_temperature_and_friction_must_be_numbers_or_quantities(arguments, message):
@@ -55,4 +55,4 @@ def test_a_name_that_no_force_has_is_reported(state, caplog):
     with caplog.at_level("WARNING", logger="fes_ml"):
         groups = mts.set_force_groups(force_group_dict={"HarmonicBondForce": 0, "MLCorrection": 0})
     assert groups == {"HarmonicBondForce": 0}
-    assert "the following forces ['MLCorrection'] were not found" in caplog.text
+    assert "The following forces ['MLCorrection'] were not found" in caplog.text

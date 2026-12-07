@@ -67,7 +67,13 @@ def test_defaults_are_filled_in():
     data = protocol.check(OPENFF).data
     assert data["system"]["strategy"] == "openff"
     assert data["dynamics"]["timestep"] == "1 fs"
-    assert data["dynamics"]["nonbonded"] == {"method": "pme", "cutoff": "10 A", "dispersion_correction": None, "ewald_error_tolerance": None}
+    assert data["dynamics"]["nonbonded"] == {
+        "method": "pme",
+        "cutoff": "10 A",
+        "switching_distance": None,
+        "dispersion_correction": None,
+        "ewald_error_tolerance": None,
+    }
     assert data["checkpoint"] == {"every": 10, "restart": True}
     assert data["execution"]["windows"] == "all"
 
@@ -132,7 +138,7 @@ def test_options_go_to_the_strategy():
         ("alchemical_groups.ligand.modifications.ChargeScaling.lambdas", "half", "expected a list of numbers"),
         ("alchemical_groups.ligand.modifications.LJSoftcore", {"lambdas": [1.0, 0.5, 0.0]}, "Did you mean 'LJSoftCore'?"),
         ("alchemical_groups.ligand.modifications", {"MLPotential": {"name": "ani2x"}}, "give lambdas to at least one modification"),
-        ("sampling.production.method", "hremd", "'hremd' is not supported yet"),
+        ("sampling.production.method", "hremd", "'hremd' is not a production method"),
         ("sampling.seed", 0, "sampling.seed"),
         ("alchemical_groups.ligand", {"atoms": "11-0"}, "the range '11-0' goes down"),
         ("system.ligand", {"smiles": "C"}, "system.ligand: used only by the openff strategy."),
@@ -143,15 +149,6 @@ def test_options_go_to_the_strategy():
 )
 def test_problems_are_reported_with_their_place(path, value, message):
     assert message in _problems(_with(SIRE, path, value))
-
-
-def test_protocol_files_of_fes_ml_0_4_are_refused_with_a_pointer():
-    old = {key: value for key, value in SIRE.items() if key != "alchemical_groups"}
-    old["alchemical_groups"] = {"ligand": {"atoms": "0-11"}}
-    old["lambda_schedule"] = {"LJSoftCore:ligand": [1.0, 0.0]}
-    assert "lambda_schedule: not in protocol files since fes-ml 1.0" in _problems(old)
-    with pytest.raises(protocol.ProtocolError, match="reads version 2, not 1"):
-        protocol.check({**old, "schema_version": 1})
 
 
 def test_openff_refuses_settings_it_cannot_apply():
@@ -175,11 +172,6 @@ def test_atom_ranges():
     assert protocol.schema._atoms("0-3, 7, 10-11", "x") == [0, 1, 2, 3, 7, 10, 11]
     with pytest.raises(protocol.ProtocolError, match="more than once"):
         protocol.schema._atoms("0-3, 2", "x")
-
-
-def test_newer_schema_is_refused():
-    with pytest.raises(protocol.ProtocolError, match="reads version 2, not 3"):
-        protocol.check(_with(SIRE, "schema_version", 3))
 
 
 def test_the_resolved_protocol_reads_back_the_same(tmp_path):
@@ -235,7 +227,7 @@ def test_run_writes_each_window_to_its_own_directory(toy_run):
     assert len(created) == 1  # the states are created once
     for window in range(3):
         files = sorted(os.listdir(proto.window_dir(window)))
-        assert f"benzene_window_{window}.h5" in files and "benzene.pickle" in files
+        assert f"benzene_window_{window}.h5" in files and "benzene_checkpoint.h5" in files
     assert steps == {0: 12, 1: 12, 2: 12}  # 4 iterations of 3 steps, no equilibration
     assert len(proto.window_files()) == 3
     with open(os.path.join(proto.output_dir, "result.json")) as handle:
@@ -388,6 +380,7 @@ def test_the_models_give_the_defaults_and_a_json_schema(capsys):
     assert protocol.SCHEMA["dynamics"]["nonbonded"] == {
         "method": "pme",
         "cutoff": "10 A",
+        "switching_distance": None,
         "dispersion_correction": None,
         "ewald_error_tolerance": None,
     }
@@ -576,7 +569,7 @@ def test_sire_takes_the_platform():
             "alchemical_groups.ligand.atoms: give a list of atom indices, or text such as '0-11'.",
         ),
         (_with(SIRE, "dynamics.shared_context", "yes"), "dynamics.shared_context: expected true or false."),
-        (_with(SIRE, "execution.windows", "first"), "execution.windows: use 'all' or a list of window indices."),
+        (_with(SIRE, "execution.windows", "first"), "execution.windows: use 'all' or a non-empty list of window indices."),
         (_with(SIRE, "dynamics.platform", "GPU"), "dynamics.platform: use one of ['Reference', 'CPU', 'CUDA', 'OpenCL', 'HIP', 'Metal']."),
         (_with(OPENFF, "system.ligand.sdf", "benzene.sdf"), "system.ligand: give one of smiles or sdf"),
     ],
@@ -593,13 +586,14 @@ def test_switching_runs_all_windows():
     assert "alchemical_groups: the switching method needs at least two windows" in _problems(one_window)
 
 
-def test_other_validation_errors_keep_the_message_of_pydantic():
-    problems = protocol.schema._validation_problems(_with(SIRE, "schema_version", "two"))
-    assert problems == ["schema_version: Input should be a valid integer, unable to parse string as an integer."]
-
-
 def test_the_known_keys_of_a_section():
-    assert protocol.schema._known_keys(("dynamics", "nonbonded")) == ["method", "cutoff", "dispersion_correction", "ewald_error_tolerance"]
+    assert protocol.schema._known_keys(("dynamics", "nonbonded")) == [
+        "method",
+        "cutoff",
+        "switching_distance",
+        "dispersion_correction",
+        "ewald_error_tolerance",
+    ]
     assert "atoms" in protocol.schema._known_keys(("alchemical_groups", "ligand"))
     assert protocol.schema._known_keys(("dynamics", "temperature")) == []  # a value, not a section
     assert protocol.schema._known_keys(("dynamics", "temperature", "x")) == []
@@ -800,3 +794,38 @@ def test_the_command_module_runs_as_a_script(monkeypatch, capsys):
             runpy.run_module("fes_ml.cli.main", run_name="__main__")
     assert error.value.code == 0
     assert json.loads(capsys.readouterr().out)["title"] == "fes-ml protocol"
+
+
+def test_a_mass_without_a_unit_gives_an_example():
+    from fes_ml.protocol import schema
+
+    with pytest.raises(ValueError, match="for example '3 amu'"):
+        schema.quantity("3", "mass")
+
+
+def test_switching_distance_is_set_and_checked():
+    pytest.importorskip("openff.units")
+    data = _with(OPENFF, "dynamics.nonbonded.switching_distance", "8 A")
+    config = protocol.check(data).create_kwargs()["mdconfig_dict"]
+    assert config["switching_distance"].m_as("angstrom") == pytest.approx(8.0)
+    assert "dynamics.nonbonded.switching_distance: must be above 0 and below the cutoff." in _problems(
+        _with(OPENFF, "dynamics.nonbonded.switching_distance", "12 A")
+    )
+    assert "dynamics.nonbonded.switching_distance: only the openff strategy sets it. Remove the key." in _problems(
+        _with(SIRE, "dynamics.nonbonded.switching_distance", "8 A")
+    )
+
+
+def test_minimisation_tolerance_reaches_minimize(monkeypatch):
+    from fes_ml.protocol import runner
+
+    calls = []
+
+    class FakeFES:
+        def minimize(self, **kwargs):
+            calls.append(kwargs)
+
+    sampling = {"minimisation": {"max_iterations": 5, "tolerance": 2.0}, "equilibration": {"steps": 0}}
+    runner._prepare(FakeFES(), sampling, window=1)
+    assert calls[0]["max_iterations"] == 5 and calls[0]["window"] == 1
+    assert calls[0]["tolerance"].value_in_unit(calls[0]["tolerance"].unit) == pytest.approx(2.0)

@@ -4,6 +4,7 @@ import os
 
 import pytest
 
+from fes_ml.alchemical.alchemist import Alchemist
 from fes_ml.alchemical.strategies import base_strategy
 from fes_ml.alchemical.strategies.base_strategy import AlchemicalStateCreationStrategy as Strategy
 
@@ -100,7 +101,7 @@ def test_integrator_without_temperature_is_rejected_before_the_modifications(mon
         integrator = mm.VerletIntegrator(0.001)
         alchemical_atoms = [0]
 
-    monkeypatch.setattr(Strategy, "_run_alchemist", lambda *a, **k: pytest.fail("the modifications must not run"))
+    monkeypatch.setattr(Alchemist, "apply_modifications", lambda *a, **k: pytest.fail("the modifications must not run"))
     with pytest.raises(ValueError, match="'temperature'"):
         Strategy._finish_state(None, Base(), {"Toy": 1.0}, None, remove_constraints=False, integrator=None, keep_tmp_files=True)
 
@@ -199,3 +200,47 @@ def test_alchemical_state_activates_its_shared_context():
     state.shared = Shared()
     state.activate()
     assert state.shared.activated == [state]
+
+
+def test_a_virtual_site_on_the_alchemical_atoms_is_refused():
+    import openmm as mm
+
+    from fes_ml.alchemical.strategies.base_strategy import AlchemicalStateCreationStrategy
+
+    system = mm.System()
+    for _ in range(4):
+        system.addParticle(12.0)
+    system.addParticle(0.0)
+    system.setVirtualSite(4, mm.TwoParticleAverageSite(0, 1, 0.5, 0.5))
+    with pytest.raises(ValueError, match="virtual site on the alchemical atoms"):
+        AlchemicalStateCreationStrategy._check_virtual_sites(system, [0, 1])
+    AlchemicalStateCreationStrategy._check_virtual_sites(system, [0, 1, 4])
+    AlchemicalStateCreationStrategy._check_virtual_sites(system, [2, 3])
+
+
+def _system_with_constraints(hydrogen_mass):
+    import openmm as mm
+
+    system = mm.System()
+    for mass in (12.0, hydrogen_mass, 12.0, 1.008):
+        system.addParticle(mass)
+    system.addConstraint(0, 1, 0.1)  # alchemical C-H
+    system.addConstraint(2, 3, 0.1)  # C-H of the solvent
+    return system
+
+
+@pytest.mark.parametrize(("step_fs", "hydrogen_mass", "warns"), [(2.0, 1.008, True), (1.0, 1.008, False), (2.0, 3.0, False)])
+def test_long_time_step_with_unconstrained_hydrogens_warns(step_fs, hydrogen_mass, warns):
+    import warnings
+
+    import openmm as mm
+    import openmm.unit as unit
+
+    system = _system_with_constraints(hydrogen_mass)
+    removed = Strategy._remove_constraints(system, [0, 1])
+    assert removed == [(0, 1)] and system.getNumConstraints() == 1
+    integrator = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 1 / unit.picosecond, step_fs * unit.femtosecond)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        Strategy._check_time_step(system, removed, integrator)
+    assert any("hydrogen_mass of 3 amu" in str(w.message) for w in caught) == warns

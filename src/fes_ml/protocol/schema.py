@@ -7,7 +7,6 @@ filled in. See the "Protocol files" page of the user guide for the format.
 
 import copy
 import difflib
-import glob
 import logging
 import os
 import re
@@ -22,7 +21,7 @@ from pydantic import BaseModel, ValidationError
 from ..alchemical.groups import Group
 from ..alchemical.modifications.base_modification import ModificationName
 from . import models
-from .models import SCHEMA_VERSION, ProtocolModel
+from .models import ProtocolModel
 
 logger = logging.getLogger(__name__)
 
@@ -99,8 +98,6 @@ _UNITS = {
     "mass": {"amu": _unit.amu, "Da": _unit.dalton},
     "rate": {"/ps": _unit.picosecond**-1, "1/ps": _unit.picosecond**-1, "/fs": _unit.femtosecond**-1, "1/fs": _unit.femtosecond**-1},
 }
-
-_DIRECTIONS = {"both": ("forward", "reverse"), "forward": ("forward",), "reverse": ("reverse",)}
 
 
 @dataclass
@@ -260,12 +257,13 @@ class Protocol:
         Returns
         -------
         list of str
-            The sorted paths of the window output files in the output directory.
+            The paths of the window output files in the output directory, in window order.
         """
-        pattern = os.path.join(self.output_dir, "window_*", f"{self.data['name']}_window_*.h5")
-        if self.replica_exchange:
-            pattern = f"{self.prefix}_window_*.h5"
-        return sorted(glob.glob(pattern))
+        from ..io.output import window_file
+
+        prefixes = [self.prefix if self.replica_exchange else self.window_prefix(k) for k in range(self.n_windows)]
+        paths = [window_file(prefix, k) for k, prefix in enumerate(prefixes)]
+        return [path for path in paths if os.path.exists(path)]
 
     def windows(self) -> List[int]:
         """
@@ -479,11 +477,14 @@ class Protocol:
                 kwargs["packmol_kwargs"] = {"number_of_copies": {"solvent": int(solvent["count"])}}
         if system["force_fields"] is not None:
             kwargs["forcefields"] = list(system["force_fields"])
-        constraints = {"none": "none", "h-bonds": "h-bonds"}[dynamics["constraints"]]
+        constraints = dynamics["constraints"]
         if nonbonded["method"] == "none":
             kwargs["mdconfig_dict"] = {"periodic": False, "constraints": constraints, "vdw_method": "no-cutoff", "coul_method": "no-cutoff"}
         else:
             cutoff = quantity(nonbonded["cutoff"], "length").value_in_unit(_unit.angstrom)
+            switch = cutoff - 1.0
+            if nonbonded["switching_distance"] is not None:
+                switch = quantity(nonbonded["switching_distance"], "length").value_in_unit(_unit.angstrom)
             kwargs["mdconfig_dict"] = {
                 "periodic": True,
                 "constraints": constraints,
@@ -491,7 +492,7 @@ class Protocol:
                 "vdw_cutoff": offunit.Quantity(cutoff, "angstrom"),
                 "mixing_rule": "lorentz-berthelot",
                 "switching_function": True,
-                "switching_distance": offunit.Quantity(cutoff - 1.0, "angstrom"),
+                "switching_distance": offunit.Quantity(switch, "angstrom"),
                 "coul_method": nonbonded["method"],
                 "coul_cutoff": offunit.Quantity(cutoff, "angstrom"),
             }
@@ -527,28 +528,11 @@ def quantity(text: Any, kind: str) -> _unit.Quantity:
     match = re.fullmatch(r"\s*([-+]?[0-9][0-9_]*\.?[0-9_]*(?:[eE][-+]?[0-9]+)?)\s*(\S.*?)?\s*", str(text))
     units = _UNITS[kind]
     if not match or not match.group(2):
-        raise ValueError(f"{text!r} is not a {kind} with a unit, for example '{_example(kind)}'.")
+        raise ValueError(f"{text!r} is not a {kind} with a unit, for example '{models.UNIT_EXAMPLES[kind]}'.")
     unit = match.group(2).replace(" ", "")
     if unit not in units:
         raise ValueError(f"{text!r} has the unit {unit!r}. Use one of {sorted(units)}.")
     return float(match.group(1).replace("_", "")) * units[unit]
-
-
-def _example(kind: str) -> str:
-    """
-    Return an example of a quantity of ``kind``, for error messages.
-
-    Parameters
-    ----------
-    kind : str
-        The kind of quantity: "temperature", "time", "length", "pressure" or "rate".
-
-    Returns
-    -------
-    str
-        An example value with its unit.
-    """
-    return {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps"}[kind]
 
 
 def _atoms_text(group: Dict[str, Any]) -> str:
@@ -659,6 +643,9 @@ def _known_keys(path: Tuple[Any, ...]) -> List[str]:
     return list(current.model_fields) if isinstance(current, type) and issubclass(current, BaseModel) else []
 
 
+_PASSES = 5  # each pass takes out invalid values; a value inside an invalid section needs one more
+
+
 def _validation_problems(data: Any) -> List[str]:
     """
     Validate a protocol with :class:`ProtocolModel`, and return its problems in the words of the guide.
@@ -693,9 +680,6 @@ def _validation_problems(data: Any) -> List[str]:
             break
         taken_out |= invalid
     return problems
-
-
-_PASSES = 5  # each pass takes out invalid values; a value inside an invalid section needs one more
 
 
 def _take_out(data: Any, loc: Tuple[Any, ...]) -> bool:
@@ -750,12 +734,6 @@ def _messages(errors: List[Any]) -> List[str]:
         elif kind == "missing":
             problems.append(f"{where}: required.")
         elif kind == "extra_forbidden":
-            if where in ("lambda_schedule", "modifications"):
-                problems.append(
-                    f"{where}: not in protocol files since fes-ml 1.0. Give each modification under its group, with its lambdas and options:"
-                    " alchemical_groups: {ligand: {atoms: '0-11', modifications: {LJSoftCore: {lambdas: [1.0, 0.0]}}}}."
-                )
-                continue
             known = _known_keys(loc[:-1])
             close = difflib.get_close_matches(str(loc[-1]), known, n=1)
             hint = f" Did you mean '{close[0]}'?" if close else f" Known keys: {', '.join(known)}."
@@ -792,17 +770,10 @@ def check(data: Any, path: Optional[str] = None) -> Protocol:
     Raises
     ------
     ProtocolError
-        If the schema version is not supported, or the protocol has problems.
+        If the protocol has problems.
     """
     problems: List[str] = []
-    version = data.get("schema_version", SCHEMA_VERSION) if isinstance(data, dict) else SCHEMA_VERSION
-    if version != SCHEMA_VERSION:
-        raise ProtocolError(
-            f"schema_version: this fes-ml reads version {SCHEMA_VERSION}, not {version}. In version 2 (fes-ml 1.0), each "
-            "modification is under its group, with its lambdas and options: see the 'Protocol files' page of the user guide."
-        )
     if not isinstance(data, dict):
-        problems += _validation_problems(data)
         raise ProtocolError(f"{path or 'the protocol'}: expected a mapping of keys to values, such as the sections of the user guide.")
     expanded = copy.deepcopy(data)
     _expand_presets(expanded, problems)

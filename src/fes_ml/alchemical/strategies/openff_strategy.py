@@ -16,7 +16,7 @@ from openff.toolkit import Molecule as _Molecule, Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 
-from ...utils import is_number
+from ...utils import in_unit
 from ..alchemical_state import AlchemicalState
 from ..groups import AlchemicalAtoms
 from .base_strategy import AlchemicalStateCreationStrategy, BaseSystem
@@ -58,21 +58,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     _N_MOLECULES = {
         "ligand": 1,
         "solvent": 1000,
-        "protein": 1,
     }
 
     _DEFAULT_FORCEFIELDS = ["openff_unconstrained-2.0.0.offxml", "tip3p.offxml"]
-
-    _OFF_TO_OMM_MAPPING = {
-        # Constraints
-        "h-bonds": _app.HBonds,
-        "all-bonds": _app.AllBonds,
-        "all-angles": _app.HAngles,
-        # Nonbonded methods
-        "no-cutoff": _app.NoCutoff,
-        "pme": _app.PME,
-        "cutoff": _app.CutoffPeriodic,
-    }
 
     @staticmethod
     def is_mapped_smiles(smiles: str) -> bool:
@@ -175,54 +163,44 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         timestep: Union[float, _unit.Quantity],
     ) -> _mm.Integrator:
         """
-        Create an OpenMM integrator.
+        Create the default integrator: a LangevinMiddleIntegrator.
 
         Parameters
         ----------
-        temperature : float or _unit.Quantity
-            The temperature in Kelvin.
-        friction : float or _unit.Quantity
-            The friction coefficient in 1/ps.
-        timestep : float or _unit.Quantity
-            The timestep in ps.
+        temperature : float or openmm.unit.Quantity
+            The temperature, in K if a number.
+        friction : float or openmm.unit.Quantity
+            The friction coefficient, in 1/ps if a number.
+        timestep : float or openmm.unit.Quantity
+            The time step, in ps if a number.
 
         Returns
         -------
-        _mm.Integrator
+        openmm.LangevinMiddleIntegrator
+            The integrator.
 
-            The OpenMM integrator.
+        Raises
+        ------
+        ValueError
+            If a value is not a number or a Quantity.
         """
-        if temperature is not None:
-            if isinstance(temperature, _unit.Quantity):
-                temperature = temperature.value_in_unit(_unit.kelvin)
-            elif not is_number(temperature):
-                raise ValueError("Temperature must be a float or a Quantity.")
-
-            if isinstance(friction, _unit.Quantity):
-                friction = friction.value_in_unit(_unit.picosecond**-1)
-            elif not is_number(friction):
-                raise ValueError("Friction must be a float or a Quantity.")
-
-            if isinstance(timestep, _unit.Quantity):
-                timestep = timestep.value_in_unit(_unit.picosecond)
-            elif not is_number(timestep):
-                raise ValueError("Timestep must be a float or a Quantity.")
-
-            return _mm.LangevinIntegrator(temperature, friction, timestep)
-        else:
-            return _mm.VerletIntegrator(timestep)
+        return _mm.LangevinMiddleIntegrator(
+            in_unit(temperature, _unit.kelvin, "temperature"),
+            in_unit(friction, _unit.picosecond**-1, "friction"),
+            in_unit(timestep, _unit.picosecond, "timestep"),
+        )
 
     @staticmethod
     def _create_ligand_molecule(sdf_file_ligand: Optional[str], smiles_ligand: Optional[str]) -> _Molecule:
         """
-        Create a ligand molecule from an SDF file or a SMARTS pattern.
+        Create a ligand molecule from an SDF file or a SMILES.
 
         Parameters
         ----------
         sdf_file_ligand : str
             The path to the SDF file containing the ligand.
         smiles_ligand : str
-            The SMARTS pattern for the ligand.
+            The SMILES of the ligand.
 
         Returns
         -------
@@ -237,20 +215,20 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             else:
                 ligand = _Molecule.from_smiles(smiles_ligand)
         else:
-            raise ValueError("Please provide either an SDF file or a SMARTS pattern for the ligand.")
+            raise ValueError("Give an SDF file or a SMILES for the ligand.")
         return ligand
 
     @staticmethod
     def _create_solvent_molecule(sdf_file_solvent: Optional[str], smiles_solvent: Optional[str]) -> Union[_Molecule, None]:
         """
-        Create a solvent molecule from an SDF file or a SMARTS pattern.
+        Create a solvent molecule from an SDF file or a SMILES.
 
         Parameters
         ----------
         sdf_file_solvent : str
             The path to the SDF file containing the solvent.
         smiles_solvent : str
-            The SMARTS pattern for the solvent.
+            The SMILES of the solvent.
 
         Returns
         -------
@@ -269,18 +247,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             logger.debug("No solvent provided. Assuming the ligand is in vacuum.")
 
         return solvent
-
-    @staticmethod
-    def _create_protein_molecule() -> Union[_Molecule, None]:
-        """
-        Return the protein molecule. Proteins are not supported yet.
-
-        Returns
-        -------
-        None
-            Always None.
-        """
-        return None
 
     @staticmethod
     def _solvate(
@@ -362,8 +328,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 logger.warning(f"The size of the alchemical region is {len(alchemical_atoms)}. This seems like too much.")
 
         else:
-            if not isinstance(alchemical_atoms, list):
-                raise TypeError("Alchemical_atoms must be a list of int.")
+            if not isinstance(alchemical_atoms, (list, tuple)):
+                raise TypeError("alchemical_atoms must be a list of int.")
+            alchemical_atoms = list(alchemical_atoms)
         logger.debug(f"Alchemical atoms: {alchemical_atoms}")
         return alchemical_atoms
 
@@ -390,19 +357,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         _mm.MonteCarloBarostat or None
             The Monte Carlo Barostat.
         """
-        if pressure is not None:
-            if isinstance(pressure, _unit.Quantity):
-                pressure = pressure.value_in_unit(_unit.bar)
-            elif not is_number(pressure):
-                raise ValueError("Pressure must be a float or a Quantity.")
-
-            if isinstance(temperature, _unit.Quantity):
-                temperature = temperature.value_in_unit(_unit.kelvin)
-            elif not is_number(temperature):
-                raise ValueError("Temperature must be a float or a Quantity.")
-
-            return _mm.MonteCarloBarostat(pressure, temperature, frequency)
-        return None
+        if pressure is None:
+            return None
+        return _mm.MonteCarloBarostat(in_unit(pressure, _unit.bar, "pressure"), in_unit(temperature, _unit.kelvin, "temperature"), frequency)
 
     def create_alchemical_state(
         self,
@@ -429,11 +386,12 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         keep_tmp_files: bool = True,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         work_dir: Optional[str] = None,
+        work_dir_name: Optional[str] = None,
         *args: Any,
         **kwargs: Any,
     ) -> AlchemicalState:
         """
-        Create an alchemical state for the given λ values using OpenMM Systems created with Sire.
+        Create an alchemical state for the given λ values, with a System built by OpenFF Interchange.
 
         Parameters
         ----------
@@ -461,14 +419,15 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             The list of molecules is already passed and should not be provided.
             An attempt is made to infer the number of molecules from the number of copies if not provided.
             See the OpenFF section of docs/guide/strategies.md.
-        hydrogen_mass : float or _unit.Quantity, optional, default=None
-            The mass of the hydrogen atom. If None, the mass is not changed.
+        hydrogen_mass : float or _unit.Quantity, optional, default=1.007947 amu
+            The mass of the hydrogen atoms, in amu if a number. Heavier hydrogens take the extra mass
+            from the atoms they are bonded to. None leaves the masses unchanged.
         forcefields : list of str, optional, default=None
             The list of forcefields to use. If None, those in _DEFAULT_FORCEFIELDS are used.
         remove_constraints : bool, optional, default=True
             Whether to remove constraints involving the alchemical atoms.
-        pressure : float or _unit.Quantity or None, optional, default=1.0
-            The pressure in bar. If None, the Monte Carlo Barostat is not added.
+        pressure : float or _unit.Quantity or None, optional, default=1 atm
+            The pressure, in atm if a number. If None, no Monte Carlo barostat is added.
         integrator : Any, optional, default=None
             The OpenMM integrator to use. If None, the default is a LangevinMiddle integrator with a 1 fs
             timestep and a 298.15 K temperature (if temperature is not None). Otherwise, a Verlet integrator
@@ -494,6 +453,10 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         work_dir : str, optional, default=None
             Directory for the files written by the strategy. By default a new ``tmp_fes_ml_openff_*``
             directory in the current directory, unique to this state.
+        work_dir_name : str, optional, default=None
+            Without ``work_dir``, the path of the directory fes-ml makes for these files, such as
+            ``run_state_3_setup`` (``FES`` gives one for each state). By default a new
+            ``tmp_fes_ml_<strategy>_*`` directory in the current directory.
         *args : Any
             Not used.
         **kwargs : Any
@@ -507,31 +470,19 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         logger.debug("")
         logger.debug("=" * 100)
 
-        if any([sdf_file_solvent, smiles_solvent]):
-            mdconfig_dict = _deepcopy(self._MDCONFIG_DICT) if mdconfig_dict is None else _deepcopy(mdconfig_dict)
-        else:
-            mdconfig_dict = _deepcopy(self._MDCONFIG_DICT_VACUUM) if mdconfig_dict is None else _deepcopy(mdconfig_dict)
+        if mdconfig_dict is None:
+            mdconfig_dict = self._MDCONFIG_DICT if sdf_file_solvent or smiles_solvent else self._MDCONFIG_DICT_VACUUM
+        mdconfig_dict = _deepcopy(mdconfig_dict)
 
-        passed_args = locals()
-        passed_args["mdconfig_kwargs"] = mdconfig_dict
-
-        # Report the creation settings
-        self._report_dict(passed_args, dict_name="OpenFF creation settings")
+        self._report_dict(self._settings(locals()), dict_name="OpenFF creation settings")
 
         # Directory for the files written here, unique to this state unless given
-        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
+        work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX, work_dir_name)
 
-        additional_forces: List[Union[_mm.Force, None]] = []
         molecules: Dict[str, Union[_Molecule, None]] = {}
 
-        # Create the ligand, protein, and solvent molecules
-        ligand = self._create_ligand_molecule(sdf_file_ligand, smiles_ligand)
-        protein = self._create_protein_molecule()
-        solvent = self._create_solvent_molecule(sdf_file_solvent, smiles_solvent)
-
-        molecules["ligand"] = ligand
-        molecules["protein"] = protein
-        molecules["solvent"] = solvent
+        molecules["ligand"] = self._create_ligand_molecule(sdf_file_ligand, smiles_ligand)
+        molecules["solvent"] = self._create_solvent_molecule(sdf_file_solvent, smiles_solvent)
 
         # Generate conformers for the ligand and assign partial charges
         if molecules["ligand"] is not None:
@@ -570,14 +521,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             dict_name="MDConfig settings",
         )
 
-        if hydrogen_mass is None:
-            hmr = None  # leave the masses unchanged
-        elif isinstance(hydrogen_mass, _unit.Quantity):
-            hmr = hydrogen_mass.value_in_unit(_unit.amu)
-        elif is_number(hydrogen_mass):
-            hmr = float(hydrogen_mass)
-        else:
-            raise ValueError("Hydrogen mass must be None, a float (amu) or a Quantity.")
+        hmr = None if hydrogen_mass is None else in_unit(hydrogen_mass, _unit.amu, "hydrogen mass")  # None: masses unchanged
 
         # Create the simulation from the Interchange object
         export_kwargs = {"combine_nonbonded_forces": True, "add_constrained_forces": True}
@@ -593,12 +537,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 system = self._apply_hmr(interchange, system, hmr * _unit.amu)
 
         # Create barostat (only if system is periodic: a packmol box with a non-periodic MDConfig is not)
-        if system.usesPeriodicBoundaryConditions():
-            additional_forces.append(self._create_barostat(pressure, temperature))
-
-        for force in additional_forces:
-            if force is not None:
-                system.addForce(force)
+        barostat = self._create_barostat(pressure, temperature) if system.usesPeriodicBoundaryConditions() else None
+        if barostat is not None:
+            system.addForce(barostat)
 
         # Infer the alchemical atoms if not provided; a dict gives several alchemical groups
         alchemical_groups: AlchemicalAtoms
@@ -609,19 +550,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
 
         # Report the energy decomposition before applying the alchemical modifications
         positions = interchange.get_positions(include_virtual_sites=True).to_openmm()
-        if self._energy_report_enabled():
-            # Only build this Context when reporting: it may allocate a GPU
-            tmp_context = _mm.Context(system, _mm.VerletIntegrator(1))
-            tmp_context.setPositions(positions)
-            self._report_energy_decomposition(tmp_context, system)
+        self._report_system_energy(system, positions)
 
-        inputs: Dict[str, Any] = {}
-        inputs.update(
-            {
-                "original_offxml": lambda group, atoms: ffs,
-                "topology_off": lambda group, atoms: topology_off,
-            }
-        )
+        inputs: Dict[str, Any] = {"original_offxml": lambda group, atoms: ffs, "topology_off": lambda group, atoms: topology_off}
 
         def write_files(state: AlchemicalState) -> None:
             """

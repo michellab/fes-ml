@@ -10,6 +10,7 @@ from ..alchemical import AlchemicalState, alchemical_factory
 from ..alchemical.alchemist import Alchemist
 from ..alchemical.groups import Group, schedule_from_groups
 from ..alchemical.modifications.base_modification import ModificationName
+from ..io.checkpoint import unsupported_values
 from ..sampling.shared_context import SharedContext
 from ..utils import is_number
 from .base import DEFAULT_STRATEGY, FESBase
@@ -25,22 +26,48 @@ class StatesMixin(FESBase):
         self.alchemical_states = []
         if self._lambda_schedule is None:
             raise ValueError("The checkpoint has no lambda schedule: create the alchemical states again.")
+        missing = unsupported_values([self._create_alchemical_states_kwargs, self._modifications_kwargs, self._alchemical_atoms])
+        if missing:
+            raise ValueError(
+                f"The checkpoint could not store {', '.join(missing)}, so it cannot create the states again. "
+                "Call create_alchemical_states, then continue the run."
+            )
         self._create_states(
             self._lambda_schedule,
             self._alchemical_atoms,
-            getattr(self, "_modifications_kwargs", None),
-            getattr(self, "_strategy_name", "sire"),
-            *(self._create_alchemical_states_args or ()),
+            self._modifications_kwargs,
+            self._strategy_name,
             **(self._create_alchemical_states_kwargs or {}),
         )
         for alc in self.alchemical_states:
             if not isinstance(alc, AlchemicalState):
                 raise TypeError("alchemical_state must be an AlchemicalState object.")
             alc.check_integrity()
-            if getattr(self, "_positions", None) is not None:
+            if self._positions is not None:
                 alc.context.setPositions(self._positions)
-            if getattr(self, "_pbc", None) is not None:
+            if self._pbc is not None:
                 alc.context.setPeriodicBoxVectors(*self._pbc)
+
+    def _work_dir_name(self, kwargs: Dict[str, Any], state: Optional[int]) -> Dict[str, Any]:
+        """
+        Add the name of the directory of the strategy's files to the arguments, if none is given.
+
+        Parameters
+        ----------
+        kwargs : dict of str to Any
+            The arguments of the strategy.
+        state : int or None
+            The index of the state, or None for the one System of a shared Context.
+
+        Returns
+        -------
+        dict of str to Any
+            The arguments, with ``work_dir_name`` such as ``<output_prefix>_state_3_setup``.
+        """
+        if "work_dir" in kwargs or "work_dir_name" in kwargs:
+            return kwargs
+        name = f"{self.output_prefix}_setup" if state is None else f"{self.output_prefix}_state_{state}_setup"
+        return {**kwargs, "work_dir_name": name}
 
     def _create_shared_states(
         self,
@@ -137,7 +164,7 @@ class StatesMixin(FESBase):
             alchemical_atoms=alchemical_atoms,
             lambda_schedule=windows[0],
             modifications_kwargs=kwargs_by_name,
-            **kwargs,
+            **self._work_dir_name(kwargs, None),
         )
         known = set(first.context.getParameters().keys())
         missing = sorted({p for values in parameters for p in values} - known)
@@ -215,7 +242,6 @@ class StatesMixin(FESBase):
         self,
         groups: Sequence[Group],
         strategy_name: Optional[str] = None,
-        *args: Any,
         **kwargs: Any,
     ) -> List[AlchemicalState]:
         """
@@ -227,10 +253,8 @@ class StatesMixin(FESBase):
             The alchemical groups. Each holds its atoms and its modifications, with their λ
             values and options (see :class:`fes_ml.Group`).
         strategy_name : str, optional, default='openff'
-            The name of the strategy that builds the System: "openff" (SMILES or SDF input)
-            or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
-        *args : Any
-            Not allowed: a TypeError is raised if given.
+            The name of the strategy that builds the System: "openff" (SMILES or SDF input),
+            "openmm" (files read by OpenMM) or "sire" (Amber files read by Sire).
         **kwargs : Any
             Keyword arguments for the ``create_alchemical_state`` method of the strategy.
             ``shared_context=True`` makes all windows share one System and Context.
@@ -243,18 +267,14 @@ class StatesMixin(FESBase):
         Raises
         ------
         TypeError
-            If ``groups`` is not a sequence of groups, or an argument of fes-ml 0.4 is given.
+            If ``groups`` is not a sequence of groups.
         ValueError
             If the groups are not valid (see :func:`fes_ml.alchemical.groups.schedule_from_groups`).
         """
-        removed = sorted(set(kwargs) & {"lambda_schedule", "alchemical_atoms", "modifications_kwargs", "emle_kwargs"})
-        if removed or isinstance(groups, Mapping):
-            raise TypeError(
-                f"{removed or ['lambda_schedule']} are not arguments since fes-ml 1.0. Give groups=[fes_ml.Group(...)]: each group "
-                "holds its atoms and its modifications, with their lambda values and options."
-            )
+        if isinstance(groups, Mapping):
+            raise TypeError("groups must be a list of fes_ml.Group: each holds its atoms and its modifications.")
         alchemical_atoms, lambda_schedule, modifications_kwargs = schedule_from_groups(groups, known=Alchemist._modification_factories.keys())
-        return self._create_states(lambda_schedule, alchemical_atoms, modifications_kwargs, strategy_name, *args, **kwargs)
+        return self._create_states(lambda_schedule, alchemical_atoms, modifications_kwargs, strategy_name, **kwargs)
 
     def _create_states(
         self,
@@ -262,7 +282,6 @@ class StatesMixin(FESBase):
         alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]] = None,
         modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
         strategy_name: Optional[str] = None,
-        *args: Any,
         **kwargs: Any,
     ) -> List[AlchemicalState]:
         """
@@ -287,10 +306,8 @@ class StatesMixin(FESBase):
                 ...
             }
         strategy_name : str, optional, default='openff'
-            The name of the strategy that builds the System: "openff" (SMILES or SDF input)
-            or "sire" (Amber topology and coordinates in ``top_file`` and ``crd_file``).
-        *args : Any
-            Not allowed: a TypeError is raised if given.
+            The name of the strategy that builds the System: "openff" (SMILES or SDF input),
+            "openmm" (files read by OpenMM) or "sire" (Amber files read by Sire).
         **kwargs : Any
             Keyword arguments for the ``create_alchemical_state`` method of the strategy.
             ``shared_context=True`` makes all windows share one System and Context.
@@ -300,14 +317,10 @@ class StatesMixin(FESBase):
         alchemical_states : list of AlchemicalState
             List of alchemical states.
         """
-        if args:
-            # They would be passed positionally after keyword arguments ("multiple values")
-            raise TypeError("create_alchemical_states takes keyword arguments only after strategy_name.")
-
         if strategy_name is None:
             sire_inputs = sorted(key for key in ("top_file", "crd_file") if key in kwargs)
             if sire_inputs:
-                # The default was "sire" before 0.3.0: do not send Amber files to OpenFF
+                # Amber files are for the Sire strategy: do not send them to OpenFF
                 raise ValueError(
                     f"{sire_inputs} are inputs of the Sire strategy, and the default strategy is 'openff'. Pass strategy_name='sire'."
                 )
@@ -316,9 +329,8 @@ class StatesMixin(FESBase):
         kwargs = dict(kwargs)
         shared_context = bool(kwargs.pop("shared_context", False))
 
-        # Store the arguments and keyword arguments to recreate the alchemical states
+        # Store the keyword arguments to recreate the alchemical states
         # when the object is deserialized
-        self._create_alchemical_states_args = args
         self._create_alchemical_states_kwargs = {**kwargs, "shared_context": True} if shared_context else kwargs
         self._lambda_schedule = lambda_schedule
         self._alchemical_atoms = alchemical_atoms
@@ -348,8 +360,7 @@ class StatesMixin(FESBase):
                 alchemical_atoms=alchemical_atoms,
                 lambda_schedule={k: v[i] for k, v in lambda_schedule.items() if v[i] is not None},
                 modifications_kwargs=modifications_kwargs,
-                *args,
-                **window_kwargs,
+                **self._work_dir_name(window_kwargs, i),
             )
 
             self.alchemical_states.append(alchemical_state)

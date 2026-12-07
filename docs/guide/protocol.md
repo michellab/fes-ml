@@ -29,10 +29,6 @@ errors while you type. Add this line at the top of a protocol file:
 # yaml-language-server: $schema=fes-ml-protocol.schema.json
 ```
 
-fes-ml 1.0 reads only version 2. A file of version 1, with the sections `lambda_schedule` and
-`modifications`, gives an error. See [Moving from fes-ml 0.4](groups.md#moving-from-fes-ml-04)
-to change it.
-
 A protocol file gives the same arguments as the Python API. To see the arguments of
 `FES.create_alchemical_states` that a file gives, use
 `fes_ml.protocol.load(path).create_kwargs()`.
@@ -44,7 +40,6 @@ This file decouples benzene from water. The
 file for each task.
 
 ```yaml
-schema_version: 2
 name: benzene
 
 system:
@@ -66,11 +61,11 @@ alchemical_groups:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
 
 sampling:
-  equilibration: {steps: 50_000}
-  production: {iterations: 1000, steps_per_iteration: 500}
+  equilibration: {steps: 100_000}
+  production: {iterations: 1000, steps_per_iteration: 1000}
 
 output: {directory: results}
 ```
@@ -82,7 +77,6 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 
 | Key | Default | Meaning |
 |---|---|---|
-| `schema_version` | `2` | The version of the format. fes-ml reads only version 2. |
 | `name` | `fes` | Names the output files. |
 | `description` | `""` | Free text. |
 | `system.strategy` | `openff` | `openmm`, `openff` or `sire` (see [strategies](strategies.md)). |
@@ -103,6 +97,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `dynamics.constraints` | `h-bonds` | `none` or `h-bonds`. |
 | `dynamics.nonbonded.method` | `pme` | `pme`, `reaction-field` or `none` (no periodic boundaries). |
 | `dynamics.nonbonded.cutoff` | `10 A` | With OpenFF, the LJ switch starts 1 A before the cutoff. |
+| `dynamics.nonbonded.switching_distance` | `null` | openff only: where the LJ switch starts. `null` is 1 A before the cutoff. |
 | `dynamics.nonbonded.dispersion_correction` | strategy default | openmm (default `true`) and sire (default off). |
 | `dynamics.nonbonded.ewald_error_tolerance` | OpenMM default (`0.0005`) | openmm. The error tolerance of PME. |
 | `dynamics.hydrogen_mass` | none | openmm and openff. Move mass from heavy atoms to their hydrogens, such as `3 amu`, for a longer time step. |
@@ -111,6 +106,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `dynamics.mts.slow` | | Multiple time stepping: the modifications whose forces run once per time step, for example `[MLCorrection]` (see [below](#multiple-time-stepping)). |
 | `dynamics.mts.inner_steps` | `2` | How many times the other forces run in one time step. |
 | `sampling.minimisation.max_iterations` | `1000` | `0` minimises until the energy converges. |
+| `sampling.minimisation.tolerance` | `null` | The largest force at the end, in kJ/mol/nm. `null` is 10. |
 | `sampling.equilibration.steps` | `0` | Steps of equilibration of each window. |
 | `sampling.production.method` | `independent` | `independent`, `replica-exchange` or `switching` (see below). |
 | `sampling.production.iterations` | required | Samples in each window. With `switching`: switches in each direction. |
@@ -122,7 +118,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `checkpoint.every` | `10` | Iterations between checkpoints. `0` turns them off. |
 | `checkpoint.restart` | `true` | Continue windows from their checkpoints, and skip complete windows. |
 | `output.directory` | `.` | Where the run writes its files. |
-| `output.trajectory_every` | `0` | Steps between trajectory frames. `0` writes no trajectory. |
+| `output.trajectory_every` | `0` | Steps between trajectory frames. `0` writes no trajectory. A restart appends to the trajectory, so frames written after the last checkpoint appear twice. |
 | `analysis.discard`, `analysis.decorrelate` | `0`, `true` | The samples that MBAR uses (see [analysis](analysis.md#free-energies-with-mbar)). |
 | `legs` | `{}` | Two legs, each with its changes to the protocol (see below). |
 | `sampling.seed` | none | An integer from 1 makes the run reproducible: integrator, velocities and swaps. |
@@ -149,7 +145,7 @@ alchemical_groups:
 dynamics:
   temperature: 298.15 K
   pressure: 1 atm
-  timestep: 2 fs
+  timestep: 1 fs
   nonbonded: {method: pme, cutoff: 10 A}
 ```
 
@@ -179,7 +175,7 @@ group. Multiple time stepping does not work with `dynamics.shared_context` yet. 
 `fes-ml run` writes these files to the output directory:
 
 - `resolved.yaml`: the protocol with every default, and the fes-ml version.
-- `window_<k>/`: one directory for each window. It holds the checkpoint (`<name>.pickle`), the
+- `window_<k>/`: one directory for each window. It holds the checkpoint (`<name>_checkpoint.h5`), the
   OpenMM state, the [window output file](analysis.md#window-output-files)
   (`<name>_window_<k>.h5`), the provenance and the trajectory.
 - `result.json`: the MBAR result, when all windows are complete.
@@ -229,7 +225,7 @@ swaps of configurations between neighbour windows (see
 [replica exchange](running.md#replica-exchange)). `--window` and `execution.windows` cannot
 select windows.
 
-The checkpoint (`<name>.pickle`), the window output files (`<name>_window_<k>.h5`), the
+The checkpoint (`<name>_checkpoint.h5`), the window output files (`<name>_window_<k>.h5`), the
 provenance and the swap statistics (`<name>_replica_exchange.json`) are in the output directory.
 `result.json` has the acceptance rates of the swaps too.
 The trajectories are in the window directories. If you run the protocol again, it continues from

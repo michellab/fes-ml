@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import tempfile
+import warnings
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -11,8 +12,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import openmm as _mm
 import openmm.app as _app
+import openmm.unit as _unit
 
-from ...utils import energy_decomposition as energy_decomposition
+from ...utils import energy_decomposition
 from ..alchemical_state import AlchemicalState
 from ..alchemist import Alchemist
 from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
@@ -72,62 +74,6 @@ class AlchemicalStateCreationStrategy(ABC):
         """
         pass
 
-    def _run_alchemist(
-        self,
-        system: _mm.System,
-        alchemical_atoms: AlchemicalAtoms,
-        lambda_schedule: Dict[str, Union[float, int]],
-        modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
-        *args: Any,
-        **kwargs: Any,
-    ) -> Alchemist:
-        """
-        Run the alchemist to apply the alchemical modifications to the system; returns the Alchemist.
-
-        Parameters
-        ----------
-        lambda_schedule : dict
-            A dicitonary containing a mapping of the alchemical modifications to the λ values.
-        system : openmm.System
-            The system to be modified.
-        alchemical_atoms : list of int or dict of str to list of int
-            The alchemical atoms, or the atoms of each alchemical group (see ``fes_ml.alchemical.groups``).
-        modifications_kwargs : dict, optional
-            A dictionary of keyword arguments for the modifications.
-            It is structured as follows:
-            {
-                "modification_name": {
-                    "key1": value1,
-                    "key2": value2,
-                    ...
-                },
-                ...
-            }
-        args : list
-            Additional arguments to be passed to the Alchemist ``apply_modifications`` method.
-        kwargs : dict
-            Additional keyword arguments to be passed to the Alchemist ``apply_modifications`` method.
-
-        Returns
-        -------
-        Alchemist
-            The Alchemist that applied the modifications.
-        """
-        alchemist = Alchemist()
-        alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=alchemical_atoms)
-
-        if modifications_kwargs is None:
-            modifications_kwargs = {}
-
-        alchemist.apply_modifications(
-            system,
-            all_alchemical_atoms(normalise_alchemical_groups(alchemical_atoms)),
-            modifications_kwargs,
-            *args,
-            **kwargs,
-        )
-        return alchemist
-
     @staticmethod
     def _report_dict(
         dict_to_report: Dict[str, Any],
@@ -158,13 +104,35 @@ class AlchemicalStateCreationStrategy(ABC):
 
         for key, value in dict_to_report.items():
             if isinstance(value, dict):
-                logger.debug(f"{key}:")
+                logger.debug(f"{' ' * indentation}{key}:")
                 AlchemicalStateCreationStrategy._report_dict(value, None, indentation + 4, False)
+            elif isinstance(value, _mm.Integrator):
+                logger.debug(f"{' ' * indentation}{key}: {type(value).__name__}")
             else:
                 logger.debug(f"{' ' * indentation}{key}: {value}")
 
         if initial:
             logger.debug("+" + "-" * 98 + "+")
+
+    @staticmethod
+    def _settings(arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Return the arguments of ``create_alchemical_state`` to report, from its ``locals()``.
+
+        Parameters
+        ----------
+        arguments : dict of str to Any
+            The local variables at the start of ``create_alchemical_state``.
+
+        Returns
+        -------
+        dict of str to Any
+            The arguments, with the extra keyword arguments at the top level, and without
+            ``self`` and the empty ``args`` and ``kwargs``.
+        """
+        settings = {key: value for key, value in arguments.items() if key not in ("self", "args", "kwargs", "__class__")}
+        settings.update(arguments.get("kwargs") or {})
+        return settings
 
     def _finish_state(
         self,
@@ -217,11 +185,16 @@ class AlchemicalStateCreationStrategy(ABC):
             )
         groups = normalise_alchemical_groups(base.alchemical_atoms)
         all_atoms = all_alchemical_atoms(groups)
+        self._check_virtual_sites(base.system, all_atoms)
         if remove_constraints:
-            self._remove_constraints(base.system, all_atoms)
+            removed = self._remove_constraints(base.system, all_atoms)
+            self._check_time_step(base.system, removed, integrator)
 
         modifications_kwargs = deepcopy(modifications_kwargs) or {}
-        planned = self._planned_modifications(lambda_schedule, base.alchemical_atoms, modifications_kwargs)
+        alchemist = Alchemist()
+        alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=base.alchemical_atoms)
+        # The inputs go to every modification that will run, dependencies included
+        planned = alchemist.application_order()
         # Every strategy provides the topology and positions; strategies add their own inputs
         providers: Dict[str, InputProvider] = {
             "topology": lambda group, atoms: base.topology,
@@ -229,7 +202,7 @@ class AlchemicalStateCreationStrategy(ABC):
             **base.inputs,
         }
         self._provide_inputs(planned, modifications_kwargs, providers, groups, all_atoms)
-        self._run_alchemist(base.system, base.alchemical_atoms, lambda_schedule, modifications_kwargs=modifications_kwargs)
+        alchemist.apply_modifications(base.system, all_atoms, modifications_kwargs)
 
         integrator = deepcopy(integrator)
         simulation_topology = base.topology if base.simulation_topology is None else base.simulation_topology
@@ -272,7 +245,7 @@ class AlchemicalStateCreationStrategy(ABC):
         Give each planned modification the inputs it declares and the strategy provides.
 
         A provider is called once per (input, group). Strategy inputs replace values given in
-        ``modifications_kwargs``, as before.
+        ``modifications_kwargs``.
 
         Parameters
         ----------
@@ -294,7 +267,7 @@ class AlchemicalStateCreationStrategy(ABC):
             factory = Alchemist._modification_factories[modification_name.base]
             cls = getattr(factory, "cls", None)  # modifications registered by class
             modification = cls if cls is not None else factory.create_modification(modification_name=str(name))
-            declared: Tuple[str, ...] = tuple(getattr(modification, "inputs", ()))
+            declared: Tuple[str, ...] = tuple(modification.inputs)
             group = modification_name.group
             atoms = groups.get(group, all_atoms)
             for input_name in declared:
@@ -306,7 +279,7 @@ class AlchemicalStateCreationStrategy(ABC):
                 AlchemicalStateCreationStrategy._instance_kwargs(modifications_kwargs, name)[input_name] = computed[key]
 
     @staticmethod
-    def _make_work_dir(work_dir: Optional[str], prefix: str) -> "tuple[str, bool]":
+    def _make_work_dir(work_dir: Optional[str], prefix: str, name: Optional[str] = None) -> "tuple[str, bool]":
         """
         Return the directory for the files a strategy writes, and whether this call created it.
 
@@ -318,7 +291,10 @@ class AlchemicalStateCreationStrategy(ABC):
         work_dir : str or None
             The directory given by the caller, created if it does not exist. None makes a new one.
         prefix : str
-            The prefix of the name of a new directory.
+            The prefix of the name of a new temporary directory.
+        name : str, optional, default=None
+            The path of the directory to make when ``work_dir`` is None, in place of a temporary
+            one. fes-ml owns it, as a temporary directory.
 
         Returns
         -------
@@ -328,6 +304,9 @@ class AlchemicalStateCreationStrategy(ABC):
         if work_dir is not None:
             os.makedirs(work_dir, exist_ok=True)
             return str(work_dir), False
+        if name is not None:
+            os.makedirs(name, exist_ok=True)
+            return str(name), True
         return tempfile.mkdtemp(prefix=prefix, dir=os.getcwd()), True
 
     @staticmethod
@@ -356,36 +335,6 @@ class AlchemicalStateCreationStrategy(ABC):
             return work_dir
         shutil.rmtree(work_dir)
         return None
-
-    @staticmethod
-    def _planned_modifications(
-        lambda_schedule: Dict[str, Union[float, int]],
-        alchemical_atoms: AlchemicalAtoms,
-        modifications_kwargs: Optional[Dict[str, Dict[str, Any]]] = None,
-    ) -> List[str]:
-        """
-        Names (``Name:group``) of every modification the Alchemist will apply, dependencies included.
-
-        Strategies use this to prepare inputs for modifications that are only added as
-        dependencies, and so do not appear in the lambda schedule.
-
-        Parameters
-        ----------
-        lambda_schedule : dict of str to float
-            The lambda value of each requested modification.
-        alchemical_atoms : list of int or dict of str to list of int
-            The alchemical atoms, or the atoms of each alchemical group.
-        modifications_kwargs : dict of str to dict, optional, default=None
-            The keyword arguments of the modifications.
-
-        Returns
-        -------
-        list of str
-            The ``Name:group`` names, in application order.
-        """
-        alchemist = Alchemist()
-        alchemist.create_alchemical_graph(lambda_schedule, modifications_kwargs=modifications_kwargs, alchemical_groups=alchemical_atoms)
-        return alchemist.application_order()
 
     @staticmethod
     def _instance_kwargs(modifications_kwargs: Dict[str, Dict[str, Any]], name: str) -> Dict[str, Any]:
@@ -430,6 +379,25 @@ class AlchemicalStateCreationStrategy(ABC):
         return bool(int(os.getenv("FES_ML_LOG_DEVEL", "0") or 0))
 
     @staticmethod
+    def _report_system_energy(system: _mm.System, positions: Any) -> None:
+        """
+        Report the energy decomposition of a System that has no Context yet.
+
+        The temporary Context is only built when the report is enabled, because it may allocate a GPU.
+
+        Parameters
+        ----------
+        system : openmm.System
+            The OpenMM system.
+        positions : Any
+            The positions of the atoms.
+        """
+        if AlchemicalStateCreationStrategy._energy_report_enabled():
+            context = _mm.Context(system, _mm.VerletIntegrator(1))
+            context.setPositions(positions)
+            AlchemicalStateCreationStrategy._report_energy_decomposition(context, system)
+
+    @staticmethod
     def _report_energy_decomposition(context: _mm.Context, system: _mm.System) -> None:
         """
         Report the energy decomposition of the system.
@@ -455,27 +423,86 @@ class AlchemicalStateCreationStrategy(ABC):
         logger.debug("")
 
     @staticmethod
-    def _remove_constraints(system: _mm.System, atoms: List[int]) -> _mm.System:
+    def _check_virtual_sites(system: _mm.System, atoms: List[int]) -> None:
         """
-        Remove constraints involving alchemical atoms from the system.
+        Raise if a virtual site belongs to the alchemical atoms but is not one of them.
+
+        The modifications change the atoms that are listed, so such a site would keep its charge
+        and Lennard-Jones terms at every λ.
+
+        Parameters
+        ----------
+        system : openmm.System
+            The System.
+        atoms : list of int
+            All the alchemical atoms.
+
+        Raises
+        ------
+        ValueError
+            If a virtual site that is not alchemical is built from alchemical atoms.
+        """
+        alchemical = set(atoms)
+        for index in range(system.getNumParticles()):
+            if index in alchemical or not system.isVirtualSite(index):
+                continue
+            site = system.getVirtualSite(index)
+            parents = {site.getParticle(i) for i in range(site.getNumParticles())}
+            if parents & alchemical:
+                raise ValueError(
+                    f"Particle {index} is a virtual site on the alchemical atoms {sorted(parents & alchemical)}, but it is not "
+                    "alchemical, so it would keep its charge and Lennard-Jones terms. fes-ml does not support virtual sites "
+                    "on the alchemical region: use a force field without them for the alchemical molecule."
+                )
+
+    @staticmethod
+    def _remove_constraints(system: _mm.System, atoms: List[int]) -> List[Tuple[int, int]]:
+        """
+        Remove the constraints that involve alchemical atoms.
+
+        Parameters
+        ----------
+        system : openmm.System
+            The OpenMM system. It is changed in place.
+        atoms : list of int
+            The alchemical atoms.
+
+        Returns
+        -------
+        list of tuple of (int, int)
+            The atom pairs of the removed constraints.
+        """
+        atom_set = set(atoms)
+        removed = []
+        for i in range(system.getNumConstraints() - 1, -1, -1):
+            p1, p2, _ = system.getConstraintParameters(i)
+            if p1 in atom_set or p2 in atom_set:
+                system.removeConstraint(i)
+                removed.append((p1, p2))
+        return removed
+
+    @staticmethod
+    def _check_time_step(system: _mm.System, removed: List[Tuple[int, int]], integrator: Any) -> None:
+        """
+        Warn if the time step is too long for bonds to hydrogen that lost their constraint.
 
         Parameters
         ----------
         system : openmm.System
             The OpenMM system.
-        atoms : list of int
-            The list of atoms to remove constraints from.
-
-        Returns
-        -------
-        openmm.System
-            The modified OpenMM system.
+        removed : list of tuple of (int, int)
+            The atom pairs of the removed constraints.
+        integrator : openmm.Integrator or None
+            The integrator of the run.
         """
-        # Remove constraints involving alchemical atoms
-        atom_set = set(atoms)
-        for i in range(system.getNumConstraints() - 1, -1, -1):
-            p1, p2, _ = system.getConstraintParameters(i)
-            if p1 in atom_set or p2 in atom_set:
-                system.removeConstraint(i)
-
-        return system
+        if integrator is None or not hasattr(integrator, "getStepSize"):
+            return
+        step_fs = integrator.getStepSize().value_in_unit(_unit.femtosecond)
+        light = [pair for pair in removed if min(system.getParticleMass(atom).value_in_unit(_unit.dalton) for atom in pair) < 2.0]
+        if light and step_fs > 1.0 + 1e-6:
+            warnings.warn(
+                f"{len(light)} bonds to hydrogen of the alchemical atoms are no longer constrained (remove_constraints=True), "
+                f"and the time step is {step_fs:g} fs. Such bonds need a time step of 1 fs, or heavier hydrogens: "
+                "hydrogen_mass of 3 amu allows 2 fs.",
+                stacklevel=2,
+            )

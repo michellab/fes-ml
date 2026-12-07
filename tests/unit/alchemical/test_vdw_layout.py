@@ -31,3 +31,11 @@ def test_custom_vdw_on_the_alchemical_atoms_is_refused():
 def test_custom_force_between_other_atoms_is_allowed():
     system = LJSoftCoreModification().apply(_system([([2], [3])]), [0, 1], 0.5)
     assert any(force.getName().startswith("LJSoftCore") for force in system.getForces())
+
+
+def test_ljpme_is_refused_with_a_clear_error():
+    system = _system([([2], [3])])
+    nonbonded = next(force for force in system.getForces() if isinstance(force, mm.NonbondedForce))
+    nonbonded.setNonbondedMethod(mm.NonbondedForce.LJPME)
+    with pytest.raises(ValueError, match="does not support LJPME"):
+        LJSoftCoreModification().apply(system, [0, 1], 0.5)

@@ -92,7 +92,7 @@ def test_forces_and_energy_after_an_energy_only_read(torch_force):
 
 
 def _fused_available():
-    from fes_ml._torch.force import fused_ops_available
+    from fes_ml.torch_forces.force import fused_ops_available
 
     return fused_ops_available(torch.device("cuda"))
 

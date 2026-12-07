@@ -15,7 +15,7 @@ import pytest
 torch = pytest.importorskip("torch")
 openmmtorch = pytest.importorskip("openmmtorch")
 
-from fes_ml._torch.force import make_torch_force  # noqa: E402
+from fes_ml.torch_forces.force import make_torch_force  # noqa: E402
 
 needs_python_force = pytest.mark.skipif(not hasattr(openmmtorch, "PythonTorchForce"), reason="needs openmm-torch with PythonTorchForce")
 POSITIONS = np.array([[0.1, 0.2, 0.3], [-0.4, 0.5, 0.0]])
@@ -82,11 +82,11 @@ def test_torchscript_does_not_fall_back():
 def test_torchscript_hides_the_deprecation_warning_and_says_why_once(monkeypatch, caplog):
     import warnings
 
-    import fes_ml._torch.force as force_module
+    import fes_ml.torch_forces.force as force_module
 
     monkeypatch.setattr(force_module, "has_python_torch_force", lambda: False)  # as with openmm-torch 1.5.1
     monkeypatch.setattr(force_module, "_told_about_torchscript", False)
-    with caplog.at_level("INFO", logger="fes_ml._torch.force"), warnings.catch_warnings():
+    with caplog.at_level("INFO", logger="fes_ml.torch_forces.force"), warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         for _ in range(2):
             assert isinstance(make_torch_force(Harmonic(), True, [("k", 2.0)], "auto"), openmmtorch.TorchForce)
@@ -108,9 +108,9 @@ def test_unknown_torch_force():
 
 
 def test_dense_features_on_a_large_ml_region_warn(caplog):
-    from fes_ml._torch.force import check_dense_aev
+    from fes_ml.torch_forces.force import check_dense_aev
 
-    with caplog.at_level("WARNING", logger="fes_ml._torch.force"):
+    with caplog.at_level("WARNING", logger="fes_ml.torch_forces.force"):
         check_dense_aev(True, 22)
         check_dense_aev(False, 300)
         assert not caplog.records
@@ -156,7 +156,7 @@ class Unsafe(torch.nn.Module):
 
 
 def test_modules_that_compile_wrongly_are_not_compiled():
-    from fes_ml._torch.force import PythonComputation, compile_safe
+    from fes_ml.torch_forces.force import PythonComputation, compile_safe
 
     wrapper = torch.nn.Sequential(Unsafe())
     assert not compile_safe(wrapper) and compile_safe(torch.nn.Sequential(FromHost()))
@@ -166,11 +166,11 @@ def test_modules_that_compile_wrongly_are_not_compiled():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_a_model_that_a_cuda_graph_cannot_capture_warns_and_stays_compiled(caplog):
-    from fes_ml._torch.force import PythonComputation
+    from fes_ml.torch_forces.force import PythonComputation
 
     computation = PythonComputation(FromHost("cuda"), False, [], cuda_graph=True)
     positions = torch.tensor(POSITIONS, device="cuda", dtype=torch.float32)
-    with caplog.at_level("WARNING", logger="fes_ml._torch.force"):
+    with caplog.at_level("WARNING", logger="fes_ml.torch_forces.force"):
         results = [computation(_NoParameters(), positions) for _ in range(computation.warmup + 3)]
     assert "cannot run in a CUDA graph" in caplog.text and not computation.cuda_graph
     assert computation._compiled is not None  # the calls after the failed capture still run compiled
@@ -195,9 +195,9 @@ class Gathered(torch.nn.Module):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_torchscript_runs_without_a_cuda_graph_that_cannot_be_captured(caplog):
-    from fes_ml._torch.force import _capturable
+    from fes_ml.torch_forces.force import _capturable
 
-    with caplog.at_level("WARNING", logger="fes_ml._torch.force"):
+    with caplog.at_level("WARNING", logger="fes_ml.torch_forces.force"):
         assert _capturable(Gathered(Unsafe(), "cuda").cuda(), False, 0)
         assert not caplog.records
         assert not _capturable(Gathered(FromHost("cuda"), "cuda"), False, 0)
@@ -207,11 +207,11 @@ def test_torchscript_runs_without_a_cuda_graph_that_cannot_be_captured(caplog):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_a_compiled_model_that_checks_for_a_capture_is_captured(caplog):
-    from fes_ml._torch.force import PythonComputation
+    from fes_ml.torch_forces.force import PythonComputation
 
     computation = PythonComputation(ChecksUnlessCaptured("cuda"), False, [], cuda_graph=True)
     positions = torch.tensor(POSITIONS, device="cuda", dtype=torch.float32)
-    with caplog.at_level("WARNING", logger="fes_ml._torch.force"):
+    with caplog.at_level("WARNING", logger="fes_ml.torch_forces.force"):
         results = [computation(_NoParameters(), positions * factor) for factor in (1.0,) * computation.warmup + (1.0, 2.0)]
     assert "cannot run in a CUDA graph" not in caplog.text and computation._graph is not None
     for (energy, forces), factor in zip(results, (1.0,) * computation.warmup + (1.0, 2.0)):
@@ -234,7 +234,7 @@ class SetsUpOnFirstCall(torch.nn.Module):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_the_first_call_runs_before_torch_compile_traces_the_model():
-    from fes_ml._torch.force import PythonComputation
+    from fes_ml.torch_forces.force import PythonComputation
 
     module = SetsUpOnFirstCall()
     computation = PythonComputation(module, False, [], cuda_graph=True)

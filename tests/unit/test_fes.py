@@ -7,12 +7,15 @@ at state l is u_l = 0.5 * k_l * (r - r0)^2 / (R T), so for every sample
 u_1 / u_0 = k_1 / k_0, whichever state it was sampled at.
 """
 
+import json
+
 import numpy as np
 import openmm as mm
 import pytest
 
-import fes_ml.fes as fes_module
 from fes_ml import FES, Group
+from fes_ml.alchemical import alchemical_factory
+from fes_ml.io.checkpoint import Checkpoint
 
 from .toy_systems import distance, harmonic_pair, harmonic_pair_energy, kT, pair_positions, toy_alchemical_state
 
@@ -101,7 +104,7 @@ def test_recreate_uses_original_strategy_and_kwargs(tmp_path, states, monkeypatc
         calls.append({"strategy_name": strategy_name, "modifications_kwargs": kwargs.get("modifications_kwargs")})
         return states[len(calls) % len(states) - 1]
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", fake_create)
 
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
     fes.create_alchemical_states(groups=_groups([0.0, 1.0], opt=1), strategy_name="openff")
@@ -149,8 +152,7 @@ def test_set_velocities_accepts_int_temperature(states, tmp_path):
 
 
 def test_extra_positional_arguments_are_rejected(tmp_path):
-    """Positional extras were passed after keyword arguments ("multiple values")."""
-    with pytest.raises(TypeError, match="keyword arguments only"):
+    with pytest.raises(TypeError, match="positional argument"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(_groups([1.0]), "sire", "extra")
 
 
@@ -166,7 +168,7 @@ def test_extra_positional_arguments_are_rejected(tmp_path):
     ],
 )
 def test_invalid_lambda_schedules_are_rejected_before_building_states(tmp_path, schedule, message, monkeypatch):
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("state built"))
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("state built"))
     with pytest.raises(ValueError, match=message):
         group = Group("default", [0])
         for name, values in schedule.items():
@@ -175,14 +177,13 @@ def test_invalid_lambda_schedules_are_rejected_before_building_states(tmp_path, 
 
 
 def test_lambda_outside_unit_interval_warns(tmp_path, states, monkeypatch):
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: states[0])
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", lambda *a, **k: states[0])
     with pytest.warns(UserWarning, match="outside"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.2]))
 
 
 def test_checkpoint_holds_plain_data(tmp_path, states):
     """Checkpoints store arrays and counters, not the FES object or OpenMM objects."""
-    import pickle
 
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
     fes.alchemical_states = states
@@ -192,65 +193,43 @@ def test_checkpoint_holds_plain_data(tmp_path, states):
     fes._iter, fes._U_kl = 3, [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
     fes._save_state()
 
-    with open(fes.checkpoint_file, "rb") as handle:
-        data = pickle.load(handle)
-    assert data["format"] == 2 and data["iteration"] == 3 and data["u_kl"] == fes._U_kl
-    assert isinstance(data["positions_nm"], np.ndarray) and data["positions_nm"].shape == (len(fes._positions), 3)
-    assert isinstance(data["box_nm"], np.ndarray) and data["box_nm"].shape == (3, 3)
-    assert "alchemical_states" not in data
+    import h5py
+
+    assert fes.checkpoint_file.endswith("_checkpoint.h5")
+    with h5py.File(fes.checkpoint_file, "r") as handle:
+        assert handle.attrs["format"] == 3
+        stored = json.loads(handle["checkpoint"].asstr()[()])
+    assert stored["iteration"] == 3 and stored["u_kl"] == fes._U_kl and "alchemical_states" not in stored
+    data = {"positions_nm": Checkpoint.load(fes.checkpoint_file).positions_nm}
+    assert data["positions_nm"].shape == (len(fes._positions), 3)
 
     restored = FES(output_prefix=str(tmp_path / "fes"), restart=True)
     np.testing.assert_allclose(restored._positions, data["positions_nm"])
     assert restored._iter == 3 and restored._U_kl == fes._U_kl and restored._lambda_schedule == {"Toy": [0.0, 1.0]}
 
 
-def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
-    """Older checkpoints pickled FES.__dict__ (attribute names); they must still restart."""
-    import pickle
-
-    import openmm.unit as unit
-
-    positions = states[0].context.getState(getPositions=True).getPositions()
-    legacy = {
-        "output_prefix": str(tmp_path / "fes"),
-        "checkpoint_frequency": 5,
-        "_iter": 2,
-        "_alc_id": 1,
-        "_pos": positions,  # older name of the attribute
-        "_pbc": states[0].context.getState().getPeriodicBoxVectors(),
-        "_U_kl": [[1.0, 2.0], [3.0, 4.0]],
-        "_U_kln": [[[0.0], [0.0]]],
-        "_lambda_schedule": {"Toy": [0.0, 1.0]},
-        "_alchemical_atoms": [0],
-        "_create_alchemical_states_args": (),
-        "_create_alchemical_states_kwargs": {},
-    }
-    with open(tmp_path / "fes.pickle", "wb") as handle:
-        pickle.dump(legacy, handle)
-
-    fes = FES(output_prefix=str(tmp_path / "fes"), restart=True)
-    assert (fes._iter, fes._alc_id, fes.checkpoint_frequency, fes._strategy_name) == (2, 1, 5, "sire")
-    assert fes._U_kl == legacy["_U_kl"] and fes._U_kln == legacy["_U_kln"]
-    np.testing.assert_allclose(fes._positions, np.array(positions.value_in_unit(unit.nanometer)))
+def test_a_file_that_is_not_a_checkpoint_is_refused(tmp_path):
+    (tmp_path / "fes_checkpoint.h5").write_text("not a checkpoint")
+    with pytest.raises(ValueError, match="is not a checkpoint of this fes-ml"):
+        FES(output_prefix=str(tmp_path / "fes"), restart=True)
 
 
 def test_default_strategy_is_openff(tmp_path, states, monkeypatch):
-    """Since 0.3.0 the default creation strategy is OpenFF."""
     used = []
 
     def fake_create(strategy_name, *args, **kwargs):
         used.append(strategy_name)
         return states[0]
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", fake_create)
     FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.0]))
     assert used == ["openff"]
 
 
 @pytest.mark.parametrize("given", [{"top_file": "a.prm7"}, {"crd_file": "a.rst7"}, {"top_file": "a.prm7", "crd_file": "a.rst7"}])
 def test_sire_files_without_strategy_name_ask_for_sire(tmp_path, monkeypatch, given):
-    """Amber files without strategy_name were the Sire default before 0.3.0: say so, do not send them to OpenFF."""
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("no state may be built"))
+    """Amber files without strategy_name are for the Sire strategy: say so, do not send them to OpenFF."""
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("no state may be built"))
     with pytest.raises(ValueError, match="strategy_name='sire'"):
         FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.0]), **given)
 
@@ -314,7 +293,7 @@ def test_each_window_gets_its_own_seed(tmp_path, states, monkeypatch):
         seeds.append(kwargs["integrator"].getRandomNumberSeed())
         return states[0]
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", fake_create)
     integrator = mm.LangevinMiddleIntegrator(300, 1, 0.002)
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
     fes.create_alchemical_states(groups=_groups([0.0, 0.5, 1.0]), integrator=integrator)
@@ -339,7 +318,7 @@ def test_velocities_from_a_temperature_with_a_unit(tmp_path, reference_platform)
 
     kinetic = state.context.getState(getEnergy=True).getKineticEnergy().value_in_unit(mm.unit.kilojoule_per_mole)
     assert kinetic == pytest.approx(0.5 * (3 * n - 3) * kT(400.0), rel=0.05)
-    with pytest.raises(ValueError, match="Temperature must be a float or a Quantity."):
+    with pytest.raises(ValueError, match="The temperature must be a number or a Quantity"):
         fes.set_velocities("400 K")
 
 
@@ -431,7 +410,7 @@ def test_recreating_the_states_needs_the_schedule_and_states(tmp_path, states, m
     with pytest.raises(ValueError, match="The checkpoint has no lambda schedule: create the alchemical states again."):
         fes._recreate_alchemical_states()
 
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *args, **kwargs: "not a state")
+    monkeypatch.setattr(alchemical_factory, "create_alchemical_state", lambda *args, **kwargs: "not a state")
     fes._lambda_schedule, fes._alchemical_atoms = {"LJSoftCore:default": [1.0, 0.0]}, {"default": [0]}
     with pytest.raises(TypeError, match="alchemical_state must be an AlchemicalState object."):
         fes._recreate_alchemical_states()
@@ -450,10 +429,9 @@ def test_a_pickled_fes_keeps_its_settings_but_not_its_states(tmp_path, states, m
 
     made = []
     monkeypatch.setattr(
-        fes_module.alchemical_factory,
+        alchemical_factory,
         "create_alchemical_state",
         lambda strategy_name, **kwargs: made.append(strategy_name) or states[len(made) - 1],
     )
-    again = FES.__new__(FES)
-    again.__setstate__(pickle.loads(data).__getstate__(), recreate_alchemical_states=True)
-    assert made == ["openmm", "openmm"] and again.alchemical_states == states
+    copy._recreate_alchemical_states()
+    assert made == ["openmm", "openmm"] and copy.alchemical_states == states
