@@ -1,0 +1,49 @@
+# MM to ML/MM correction of benzene in water, with non-equilibrium switching.
+#
+# This is the correction of mm_to_emle_windows.yaml, without the windows between the end states.
+# The run samples the MM state and the ML/MM state (ANI-2x and EMLE). From these samples it starts
+# fast switches from MM to ML/MM (forward) and back (reverse). The free energy comes from the
+# work of the switches, with BAR and with Jarzynski's equality.
+#
+# Needs: the ml and emle extras, and a GPU. The run is one job.
+#
+# Check:    fes-ml validate mm_to_emle_switching.yaml
+# Run:      fes-ml run mm_to_emle_switching.yaml
+# Analyse:  fes-ml analyse mm_to_emle_switching.yaml
+#
+# The works are in results/mm_to_emle_switching/benzene_emle_switching.h5.
+schema_version: 2
+name: benzene_emle
+description: MM to ANI-2x/EMLE correction of benzene in water, from switches.
+
+system:
+  strategy: openff
+  ligand: {smiles: "c1ccccc1"}
+  solvent: {smiles: "O", count: 1000}
+  force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
+
+# Two windows: the end states. A switch changes all lambda values together and linearly.
+alchemical_groups:
+  ligand:
+    atoms: "0-11"
+    modifications:
+      MLInterpolation: {lambdas: [0.0, 1.0]}
+      EMLEPotential: {lambdas: [0.0, 1.0], method: electrostatic, electrostatics: pme}
+      MLPotential: {name: ani2x}    # no lambdas: MLInterpolation uses it
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 1 fs
+  nonbonded: {method: pme, cutoff: 10 A}
+  shared_context: true              # required: a switch changes the parameters of one Context
+
+sampling:
+  minimisation: {max_iterations: 1000}
+  equilibration: {steps: 100_000}                               # 100 ps of each end state
+  # 100 switches in each direction. Before each switch, the start state runs 2 ps of
+  # equilibrium dynamics, so that the start configurations are not correlated.
+  production: {method: switching, iterations: 100, steps_per_iteration: 2000}
+  switching: {steps: 5000, directions: both}                    # each switch takes 5 ps
+
+output: {directory: results/mm_to_emle_switching}

@@ -8,15 +8,21 @@ u_1 / u_0 = k_1 / k_0, whichever state it was sampled at.
 """
 
 import numpy as np
+import openmm as mm
 import pytest
 
 import fes_ml.fes as fes_module
-from fes_ml import FES
+from fes_ml import FES, Group
 
 from .toy_systems import distance, harmonic_pair, harmonic_pair_energy, kT, pair_positions, toy_alchemical_state
 
 K = [1000.0, 3000.0]
 T = 300.0
+
+
+def _groups(lambdas, **options):
+    """One group, "default", of atom 0 with one modification (the strategy is replaced in these tests)."""
+    return [Group("default", [0]).add("LJSoftCore", lambdas, **options)]
 
 
 @pytest.fixture
@@ -98,12 +104,7 @@ def test_recreate_uses_original_strategy_and_kwargs(tmp_path, states, monkeypatc
     monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
 
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
-    fes.create_alchemical_states(
-        lambda_schedule={"Toy": [0.0, 1.0]},
-        alchemical_atoms=[0],
-        modifications_kwargs={"Toy": {"opt": 1}},
-        strategy_name="openff",
-    )
+    fes.create_alchemical_states(groups=_groups([0.0, 1.0], opt=1), strategy_name="openff")
     fes._positions = states[0].context.getState(getPositions=True).getPositions()
     fes._pbc = states[0].context.getState().getPeriodicBoxVectors()
     fes._save_state()
@@ -118,7 +119,7 @@ def test_recreate_uses_original_strategy_and_kwargs(tmp_path, states, monkeypatc
 def test_lambda_schedule_lengths_must_match(tmp_path):
     fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
     with pytest.raises(ValueError):
-        fes.create_alchemical_states(lambda_schedule={"A": [0.0, 1.0], "B": [1.0]}, alchemical_atoms=[0])
+        fes.create_alchemical_states(groups=[Group("default", [0]).add("LJSoftCore", [0.0, 1.0]).add("ChargeScaling", [1.0])])
 
 
 def _velocities(state):
@@ -147,57 +148,36 @@ def test_set_velocities_accepts_int_temperature(states, tmp_path):
     _new_fes(tmp_path, states).set_velocities(300)
 
 
-def test_emle_kwargs_is_passed_to_emle_with_a_deprecation_warning(tmp_path, states, monkeypatch):
-    """``emle_kwargs`` (documented in the README) was silently ignored."""
-    calls = []
-
-    def fake_create(strategy_name="sire", *args, **kwargs):
-        calls.append(kwargs)
-        return states[0]
-
-    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
-    given = {"EMLEPotential": {"device": "cpu"}}
-
-    with pytest.warns(DeprecationWarning, match="emle_kwargs"):
-        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(
-            lambda_schedule={"Toy": [1.0]},
-            alchemical_atoms=[0],
-            modifications_kwargs=given,
-            emle_kwargs={"method": "mechanical", "device": "cuda"},
-        )
-
-    assert calls[0]["modifications_kwargs"]["EMLEPotential"] == {"method": "mechanical", "device": "cpu"}  # explicit kwargs win
-    assert "emle_kwargs" not in calls[0]
-    assert given == {"EMLEPotential": {"device": "cpu"}}  # caller's dictionary unchanged
-
-
 def test_extra_positional_arguments_are_rejected(tmp_path):
     """Positional extras were passed after keyword arguments ("multiple values")."""
     with pytest.raises(TypeError, match="keyword arguments only"):
-        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states({"Toy": [1.0]}, [0], None, "sire", "extra")
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(_groups([1.0]), "sire", "extra")
 
 
 @pytest.mark.parametrize(
     ("schedule", "message"),
     [
-        ({}, "empty"),
-        ({"Toy": []}, "no windows"),
-        ({"Toy": [1.0, "a"]}, "not a finite number"),
-        ({"Toy": [1.0, float("nan")]}, "not a finite number"),
-        ({"Toy": [True]}, "not a finite number"),
-        ({"Toy": [1.0, None], "Other": [0.5, None]}, "Window 1 has no"),
+        ({}, "No modification has λ values"),
+        ({"LJSoftCore": []}, "one λ value"),
+        ({"LJSoftCore": [1.0, "a"]}, "one λ value"),
+        ({"LJSoftCore": [1.0, float("nan")]}, "not a finite number"),
+        ({"LJSoftCore": [True]}, "one λ value"),
+        ({"LJSoftCore": [1.0, None], "ChargeScaling": [0.5, None]}, "Window 1 has no"),
     ],
 )
 def test_invalid_lambda_schedules_are_rejected_before_building_states(tmp_path, schedule, message, monkeypatch):
     monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("state built"))
     with pytest.raises(ValueError, match=message):
-        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(lambda_schedule=schedule, alchemical_atoms=[0])
+        group = Group("default", [0])
+        for name, values in schedule.items():
+            group.add(name, values)
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=[group])
 
 
 def test_lambda_outside_unit_interval_warns(tmp_path, states, monkeypatch):
     monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: states[0])
     with pytest.warns(UserWarning, match="outside"):
-        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(lambda_schedule={"Toy": [1.2]}, alchemical_atoms=[0])
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.2]))
 
 
 def test_checkpoint_holds_plain_data(tmp_path, states):
@@ -236,7 +216,7 @@ def test_checkpoint_from_an_older_version_is_read(tmp_path, states):
         "checkpoint_frequency": 5,
         "_iter": 2,
         "_alc_id": 1,
-        "_pos": positions,  # an older name
+        "_pos": positions,  # older name of the attribute
         "_pbc": states[0].context.getState().getPeriodicBoxVectors(),
         "_U_kl": [[1.0, 2.0], [3.0, 4.0]],
         "_U_kln": [[[0.0], [0.0]]],
@@ -263,7 +243,7 @@ def test_default_strategy_is_openff(tmp_path, states, monkeypatch):
         return states[0]
 
     monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
-    FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(lambda_schedule={"Toy": [1.0]}, alchemical_atoms=[0])
+    FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.0]))
     assert used == ["openff"]
 
 
@@ -272,9 +252,7 @@ def test_sire_files_without_strategy_name_ask_for_sire(tmp_path, monkeypatch, gi
     """Amber files without strategy_name were the Sire default before 0.3.0: say so, do not send them to OpenFF."""
     monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *a, **k: pytest.fail("no state may be built"))
     with pytest.raises(ValueError, match="strategy_name='sire'"):
-        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(
-            lambda_schedule={"Toy": [1.0]}, alchemical_atoms=[0], **given
-        )
+        FES(output_prefix=str(tmp_path / "fes"), restart=False).create_alchemical_states(groups=_groups([1.0]), **given)
 
 
 class _RecordingReporter:
@@ -327,3 +305,155 @@ def test_reporters_function_needs_a_state_of_the_fes(tmp_path, states, reference
     other = toy_alchemical_state(harmonic_pair(K[0]), reference_platform, pair_positions(0.12), modifications={"Toy": 0}, temperature=T)
     with pytest.raises(ValueError, match="reporters function"):
         fes.equilibrate(2, alchemical_state=other, reporters=lambda window: [])
+
+
+def test_each_window_gets_its_own_seed(tmp_path, states, monkeypatch):
+    seeds = []
+
+    def fake_create(strategy_name="sire", *args, **kwargs):
+        seeds.append(kwargs["integrator"].getRandomNumberSeed())
+        return states[0]
+
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", fake_create)
+    integrator = mm.LangevinMiddleIntegrator(300, 1, 0.002)
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
+    fes.create_alchemical_states(groups=_groups([0.0, 0.5, 1.0]), integrator=integrator)
+    assert seeds == [0, 0, 0]  # no seed: OpenMM chooses one for each Context
+    integrator.setRandomNumberSeed(7)
+    seeds.clear()
+    fes.create_alchemical_states(groups=_groups([0.0, 0.5, 1.0]), integrator=integrator)
+    assert seeds == [7, 8, 9] and integrator.getRandomNumberSeed() == 7
+
+
+def test_velocities_from_a_temperature_with_a_unit(tmp_path, reference_platform):
+    """Equipartition: N free particles at temperature T have a kinetic energy close to (3N - 3) kT / 2."""
+    n = 5000
+    system = mm.System()
+    for _ in range(n):
+        system.addParticle(12.0)
+    positions = mm.unit.Quantity(np.zeros((n, 3)), mm.unit.nanometer)
+    state = toy_alchemical_state(system, reference_platform, positions, temperature=10.0)
+    fes = _new_fes(tmp_path, [state])
+
+    fes.set_velocities(400.0 * mm.unit.kelvin, window=0)
+
+    kinetic = state.context.getState(getEnergy=True).getKineticEnergy().value_in_unit(mm.unit.kilojoule_per_mole)
+    assert kinetic == pytest.approx(0.5 * (3 * n - 3) * kT(400.0), rel=0.05)
+    with pytest.raises(ValueError, match="Temperature must be a float or a Quantity."):
+        fes.set_velocities("400 K")
+
+
+def test_one_window_is_minimised_by_its_index(tmp_path, states):
+    fes = _new_fes(tmp_path, states)
+    fes.minimize(tolerance=1e-6 * mm.unit.kilojoule_per_mole / mm.unit.nanometer, window=1)
+    # The minimum of the harmonic bond is at r0 = 0.1 nm; window 0 is not touched
+    assert distance(states[1].context.getState(getPositions=True).getPositions()) == pytest.approx(0.1, abs=1e-5)
+    assert distance(states[0].context.getState(getPositions=True).getPositions()) == pytest.approx(0.12)
+
+
+def test_one_window_is_equilibrated_by_its_index(tmp_path, states):
+    fes = _new_fes(tmp_path, states)
+    steps = []
+    states[1].simulation.step = steps.append
+    fes.equilibrate(7, window=1)
+    assert steps == [7]
+
+
+def test_runs_need_alchemical_states(tmp_path):
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
+    message = r"The alchemical states have not been created. Run `create_alchemical_states` first."
+    with pytest.raises(RuntimeError, match=message):
+        fes.minimize()
+    with pytest.raises(RuntimeError, match=message):
+        fes.equilibrate(1)
+    with pytest.raises(RuntimeError, match=message):
+        fes.run_production_batch(1, 1)
+    with pytest.raises(RuntimeError, match=message):
+        fes.run_replica_exchange(1, 1)
+    with pytest.raises(RuntimeError, match=message):
+        fes.run_switching(1, 1, 0)
+
+
+def test_a_window_or_a_state_is_needed_and_must_be_a_state(tmp_path, states):
+    fes = _new_fes(tmp_path, states)
+    with pytest.raises(ValueError, match="Either alchemical_state or window must be provided."):
+        fes.run_single_state(1, 1)
+    for run in (fes.minimize, lambda alchemical_state: fes.equilibrate(1, alchemical_state=alchemical_state)):
+        with pytest.raises(TypeError, match="alchemical_state must be an AlchemicalState object."):
+            run(alchemical_state="window 0")
+    with pytest.raises(TypeError, match="alchemical_state must be an AlchemicalState object."):
+        fes.run_single_state(1, 1, alchemical_state="window 0")
+
+
+@pytest.mark.parametrize(
+    ("nswitches", "nsteps", "steps_between", "lambda_interval"),
+    [(0, 1, 0, 1), (1, 0, 0, 1), (1, 1, -1, 1), (1, 1, 0, 0)],
+)
+def test_switching_numbers_must_be_valid(tmp_path, states, nswitches, nsteps, steps_between, lambda_interval):
+    fes = _new_fes(tmp_path, states)
+    with pytest.raises(ValueError, match="nswitches, nsteps and lambda_interval must be 1 or more, and steps_between 0 or more."):
+        fes.run_switching(nswitches, nsteps, steps_between, lambda_interval=lambda_interval)
+
+
+def test_resumed_switching_runs_only_the_direction_with_missing_switches(tmp_path, reference_platform):
+    from fes_ml.io import output
+
+    from .sampling.test_switching import _oscillator_states
+
+    fes = FES(output_prefix=str(tmp_path / "osc"), restart=False)
+    fes.alchemical_states = _oscillator_states(reference_platform)
+    fes._lambda_schedule = {"Spring": [0.0, 1.0]}
+    forward = fes.run_switching(nswitches=2, nsteps=3, steps_between=2, directions=["forward"])
+    both = fes.run_switching(nswitches=2, nsteps=3, steps_between=2, resume=True)
+
+    assert both["forward"] == forward["forward"] and len(both["reverse"]) == 2
+    data = output.read_switching(output.switching_file(fes.output_prefix))
+    np.testing.assert_array_equal(data.forward_work, forward["forward"])
+    np.testing.assert_array_equal(data.reverse_work, both["reverse"])
+
+
+@pytest.mark.parametrize(
+    ("schedule", "message"),
+    [
+        ({}, "The λ schedule is empty."),
+        ({"LJSoftCore": []}, "The λ schedule has no windows."),
+        ({"LJSoftCore": [1.0, 0.0], "ChargeScaling": [1.0]}, "All λ parameters must have the same number of λ values"),
+    ],
+)
+def test_schedules_of_checkpoints_are_checked(schedule, message):
+    """A checkpoint gives its schedule straight to the states, without fes_ml.Group to check it."""
+    with pytest.raises(ValueError, match=message):
+        FES._check_lambda_schedule(schedule)
+
+
+def test_recreating_the_states_needs_the_schedule_and_states(tmp_path, states, monkeypatch):
+    fes = FES(output_prefix=str(tmp_path / "fes"), restart=False)
+    with pytest.raises(ValueError, match="The checkpoint has no lambda schedule: create the alchemical states again."):
+        fes._recreate_alchemical_states()
+
+    monkeypatch.setattr(fes_module.alchemical_factory, "create_alchemical_state", lambda *args, **kwargs: "not a state")
+    fes._lambda_schedule, fes._alchemical_atoms = {"LJSoftCore:default": [1.0, 0.0]}, {"default": [0]}
+    with pytest.raises(TypeError, match="alchemical_state must be an AlchemicalState object."):
+        fes._recreate_alchemical_states()
+
+
+def test_a_pickled_fes_keeps_its_settings_but_not_its_states(tmp_path, states, monkeypatch):
+    import pickle
+
+    fes = _new_fes(tmp_path, states, checkpoint_frequency=7)
+    fes._lambda_schedule, fes._alchemical_atoms, fes._strategy_name = {"LJSoftCore:default": [1.0, 0.0]}, {"default": [0]}, "openmm"
+    data = pickle.dumps(fes)
+
+    copy = pickle.loads(data)
+    assert (copy.output_prefix, copy.checkpoint_frequency, copy._strategy_name) == (fes.output_prefix, 7, "openmm")
+    assert copy.alchemical_states == []
+
+    made = []
+    monkeypatch.setattr(
+        fes_module.alchemical_factory,
+        "create_alchemical_state",
+        lambda strategy_name, **kwargs: made.append(strategy_name) or states[len(made) - 1],
+    )
+    again = FES.__new__(FES)
+    again.__setstate__(pickle.loads(data).__getstate__(), recreate_alchemical_states=True)
+    assert made == ["openmm", "openmm"] and again.alchemical_states == states

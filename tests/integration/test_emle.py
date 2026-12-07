@@ -24,9 +24,9 @@ NOISE = 0.02  # kJ/mol
 WATER = {"smiles_solvent": "[H:2][O:1][H:3]"}  # 1000 waters: a box of about 31 A
 
 
-def _openff_state(schedule, **kwargs):
+def _openff_state(schedule, options=None, **kwargs):
     """Ethanol in water, with PME."""
-    return _openff_state_vacuum(schedule, mdconfig_dict=_mdconfig(), **WATER, **kwargs)
+    return _openff_state_vacuum(schedule, options, mdconfig_dict=_mdconfig(), **WATER, **kwargs)
 
 
 @pytest.fixture(autouse=True)
@@ -47,8 +47,8 @@ def _positions(state):
 
 def test_lambda_zero_is_the_mm_system(in_tmp_path):
     """The reference is the MM System from the same strategy, with ChargeScaling at 1 (plain charges)."""
-    state = _openff_state({"EMLEPotential": 0.0}, modifications_kwargs={"EMLEPotential": {**EMLE, "forceGroup": 1}})
-    reference = _openff_state({"ChargeScaling": 1.0}, modifications_kwargs={"ChargeScaling": {"use_global_parameter": False}})
+    state = _openff_state({"EMLEPotential": 0.0}, {"EMLEPotential": {**EMLE, "forceGroup": 1}})
+    reference = _openff_state({"ChargeScaling": 1.0}, {"ChargeScaling": {"use_global_parameter": False}})
     positions = _positions(state)
     assert _energy(state, positions, {1}) == 0.0
     # The ML-ML pairs move from PME to a CustomBondForce (as with MLInterpolation), and two CUDA
@@ -60,27 +60,27 @@ def test_lambda_zero_is_the_mm_system(in_tmp_path):
 
 
 def test_shared_context_matches_one_context_per_window(in_tmp_path):
-    from fes_ml import FES
+    from fes_ml import FES, Group
 
     lambdas = [0.0, 0.5, 1.0]
     options = {
         "strategy_name": "openff",
         "smiles_ligand": "CCO",
-        "alchemical_atoms": ETHANOL,
         "partial_charges_method": "gasteiger",
         "write_system_xml": False,
         "mdconfig_dict": _mdconfig(),
         **WATER,
-        "modifications_kwargs": {"MLPotential": {"name": "ani2x"}, "EMLEPotential": EMLE},
     }
-    schedule = {"MLInterpolation": lambdas, "EMLEPotential": lambdas}
-    shared = FES(restart=False).create_alchemical_states(lambda_schedule=schedule, shared_context=True, **deepcopy(options))
+
+    def groups(values):
+        ethanol = Group("default", ETHANOL).add("MLInterpolation", values).add("EMLEPotential", values, **EMLE)
+        return [ethanol.add("MLPotential", name="ani2x")]
+
+    shared = FES(restart=False).create_alchemical_states(groups=groups(lambdas), shared_context=True, **deepcopy(options))
     positions = _positions(shared[0])
     expected = []
     for i, state in enumerate(shared):
-        separate = FES(restart=False).create_alchemical_states(
-            lambda_schedule={key: [values[i]] for key, values in schedule.items()}, **deepcopy(options)
-        )[0]
+        separate = FES(restart=False).create_alchemical_states(groups=groups([lambdas[i]]), **deepcopy(options))[0]
         expected.append(_energy(separate, positions))
         state.activate()
         assert _energy(state, positions) == pytest.approx(expected[-1], abs=0.05), lambdas[i]
@@ -93,7 +93,7 @@ def test_emle_dependency_takes_the_lambda_of_ml_interpolation(in_tmp_path):
     MLInterpolationModification.add_post_dependency("EMLEPotential")
     try:
         options = {"MLPotential": {"name": "ani2x"}, "EMLEPotential": {**EMLE, "forceGroup": 1}}
-        state = _openff_state({"MLInterpolation": 0.3}, modifications_kwargs=options)
+        state = _openff_state({"MLInterpolation": 0.3}, options)
     finally:
         MLInterpolationModification.remove_post_dependency("EMLEPotential")
     assert "lambda_emle" not in state.context.getParameters()
@@ -101,7 +101,8 @@ def test_emle_dependency_takes_the_lambda_of_ml_interpolation(in_tmp_path):
     positions = _positions(state)
     at_03 = _energy(state, positions, {1})
     state.context.setParameter("lambda_interpolate", 0.6)
-    assert _energy(state, positions, {1}) == pytest.approx(2 * at_03, abs=NOISE)
+    # The ANI energy is about -1.2e5 kJ/mol, so float32 rounding is a few 0.01 kJ/mol
+    assert _energy(state, positions, {1}) == pytest.approx(2 * at_03, rel=1e-6)
     assert abs(at_03) > 0.1
 
 
@@ -111,21 +112,21 @@ def test_emle_without_lambda_and_without_interpolation_raises(in_tmp_path):
     LJSoftCoreModification.add_post_dependency("EMLEPotential")
     try:
         with pytest.raises(ValueError, match="MLInterpolation:default"):
-            _openff_state({"LJSoftCore": 1.0}, modifications_kwargs={"EMLEPotential": EMLE})
+            _openff_state({"LJSoftCore": 1.0}, {"EMLEPotential": EMLE})
     finally:
         LJSoftCoreModification.remove_post_dependency("EMLEPotential")
 
 
 def test_charge_scaling_on_the_ml_atoms_raises(in_tmp_path):
     with pytest.raises(ValueError, match="ChargeScaling"):
-        _openff_state({"ChargeScaling": 0.5, "EMLEPotential": 1.0}, modifications_kwargs={"EMLEPotential": EMLE})
+        _openff_state({"ChargeScaling": 0.5, "EMLEPotential": 1.0}, {"EMLEPotential": EMLE})
 
 
 def test_cuda_graph_gives_the_energy_and_forces_without_a_graph(in_tmp_path):
     states = {}
     for graph in (True, False):
         options = {"EMLEPotential": {**EMLE, "cuda_graph": graph, "forceGroup": 1}}
-        states[graph] = _openff_state({"EMLEPotential": 0.7}, modifications_kwargs=options)
+        states[graph] = _openff_state({"EMLEPotential": 0.7}, options)
     positions = _positions(states[False])
 
     def evaluate(state, n=4):

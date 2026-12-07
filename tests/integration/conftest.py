@@ -18,3 +18,11 @@ DYNAMICS_PME = {
 def dynamics_pme(sire_platform):
     """Sire PME settings (dispersion correction off) on the platform Sire should use here."""
     return {**DYNAMICS_PME, "platform": sire_platform}
+
+
+@pytest.fixture(params=["openmm", pytest.param("sire", marks=pytest.mark.requires_sire)])
+def build(request, sire_platform):
+    """Builds states with the openmm strategy, and with the sire strategy when Sire is installed."""
+    from .helpers import Builder
+
+    return Builder(request.param, sire_platform)

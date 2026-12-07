@@ -1,17 +1,101 @@
-# fes-ml
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="dev-tools/figures/fes-ml-logo-dark.svg">
+    <img alt="fes-ml" src="dev-tools/figures/fes-ml-logo.svg" width="400">
+  </picture>
+</p>
 
 ![Continuous Integration](https://github.com/michellab/fes-ml/actions/workflows/main.yaml/badge.svg)
 ![Test Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/JMorado/4e01061daef80d7212844cc9cd272a01/raw/fes_ml_pytest_coverage_report_main.json)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
 
-Alchemical free-energy simulations with hybrid machine-learning / molecular-mechanics (ML/MM)
-potentials on [OpenMM](https://openmm.org): decoupling, MM → ML interpolation, Δ-learning
-corrections and EMLE electrostatic embedding, combined freely in one λ schedule and applied to any
-number of alchemical groups.
+fes-ml runs alchemical free energy calculations on [OpenMM](https://openmm.org), with MM and
+hybrid machine learning / molecular mechanics (ML/MM) potentials. You choose groups of
+alchemical atoms. Each group gets the modifications that change it between the end states, with
+one lambda value for each window. fes-ml builds one state for each lambda window, samples the
+windows, and computes the free energy.
 
-**Documentation:** <https://michellab.github.io/fes-ml> (source in [`docs/`](docs/))
+Documentation: <https://michellab.github.io/fes-ml>.
+
+## Quick start
+
+Write a protocol file, `benzene.yaml`. This one decouples benzene from water:
+
+```yaml
+schema_version: 2
+name: benzene
+
+system:
+  strategy: openff
+  ligand: {smiles: "c1ccccc1"}
+  solvent: {smiles: "O", count: 1000}
+
+alchemical_groups:
+  ligand:
+    atoms: "0-11"                     # benzene is the first molecule
+    modifications:                    # lambda values: one for each window
+      ChargeScaling: {lambdas: [1.0, 0.5, 0.0, 0.0,  0.0, 0.0,  0.0]}
+      LJSoftCore:    {lambdas: [1.0, 1.0, 1.0, 0.75, 0.5, 0.25, 0.0]}
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 2 fs
+
+sampling:
+  equilibration: {steps: 50_000}
+  production: {iterations: 1000, steps_per_iteration: 500}
+
+output: {directory: results}
+```
+
+Check it, run it, and compute the free energy with MBAR:
+
+```bash
+fes-ml validate benzene.yaml
+fes-ml run benzene.yaml               # all windows, then MBAR
+fes-ml run benzene.yaml --window 3    # or one window in each job
+fes-ml analyse benzene.yaml
+```
+
+## Python API
+
+The same calculation from Python:
+
+```python
+import glob
+
+from fes_ml import FES, Group, analysis, config_logger
+
+config_logger()
+
+ligand = Group("ligand", atoms="0-11")
+ligand.add("ChargeScaling", [1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0])
+ligand.add("LJSoftCore", [1.0, 1.0, 1.0, 0.75, 0.5, 0.25, 0.0])
+
+fes = FES(output_prefix="benzene")
+fes.create_alchemical_states(
+    groups=[ligand],
+    smiles_ligand="c1ccccc1",
+    smiles_solvent="O",
+)
+fes.minimize(max_iterations=1000)
+fes.equilibrate(50_000)
+fes.run_production_batch(niterations=1000, nsteps=500)   # writes benzene_window_<k>.h5
+
+result = analysis.mbar(analysis.load_windows(glob.glob("benzene_window_*.h5")), decorrelate=True)
+print(result.free_energy(unit="kcal/mol"), result.uncertainty(unit="kcal/mol"))
+```
 
 ## Installation
+
+```bash
+conda install -c conda-forge -c chemle -c jmorado fes-ml
+```
+
+The package has the core and emle-engine. Install the other packages you use, such as
+`openmm-torch` (for EMLE and the ML potentials), `openff-toolkit` or `pymbar`, from conda-forge.
+To work on fes-ml itself:
 
 ```bash
 micromamba env create -f environment.yaml
@@ -19,49 +103,22 @@ micromamba activate fes-ml
 pip install -e .
 ```
 
-The core needs only OpenMM, NumPy and networkx. Sire, OpenFF, the ML packages and EMLE are optional
-extras (`pip install -e ".[openff,ml]"`); see [Installation](https://michellab.github.io/fes-ml/installation/).
+The core needs OpenMM, NumPy, networkx, h5py, PyYAML and pydantic, and reads Amber, GROMACS,
+CHARMM and PDB files. Sire, OpenFF, the ML packages and EMLE are optional extras, for example
+`pip install -e ".[openff,ml,analysis]"`. The environment has no Sire (only the sire strategy
+needs it). For the fastest ML forces, build openmm-torch from GitHub with
+`dev-tools/build_openmm_torch.sh`. See [Installation](https://michellab.github.io/fes-ml/installation/).
 
-## Quick start
+## Speed
 
-```python
-from fes_ml import FES, config_logger
+For ML potentials on CUDA, set `FES_ML_SHARED_CUDA_CONTEXT=1`. It runs the ML model without
+Python at each step, and at the same time as the MM forces. Use 2 fs steps with heavier
+hydrogens (`hydrogen_mass` 3 amu). See [Speed with an ML region](https://michellab.github.io/fes-ml/guide/running/#speed-with-an-ml-region).
 
-config_logger()
+## Learn more
 
-lambda_schedule = {
-    "LJSoftCore":    [1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0, 0.0, 0.0],
-    "ChargeScaling": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.66, 0.33, 0.0],
-}
-
-fes = FES(output_prefix="benzene_water")
-fes.create_alchemical_states(
-    lambda_schedule=lambda_schedule,
-    alchemical_atoms=list(range(12)),  # benzene is the first molecule: atoms 0 to 11
-    smiles_ligand="c1ccccc1",
-    smiles_solvent="O",
-)
-fes.minimize(max_iterations=1000)
-fes.equilibrate(100_000)
-fes.run_production_batch(1000, 1000)   # writes benzene_water_window_<k>.h5
-```
-
-Then compute the free energy with MBAR:
-
-```bash
-fes-ml-analyse benzene_water_window_*.h5 --decorrelate
-```
-
-More in the user guide:
-[λ schedules and modifications](https://michellab.github.io/fes-ml/guide/schedules/),
-[running simulations](https://michellab.github.io/fes-ml/guide/running/) (one window per job, restarts),
-[Sire and OpenFF strategies](https://michellab.github.io/fes-ml/guide/strategies/),
-[EMLE embedding](https://michellab.github.io/fes-ml/guide/emle/),
-[alchemical groups](https://michellab.github.io/fes-ml/guide/groups/),
-[writing a modification](https://michellab.github.io/fes-ml/guide/extending/),
-[logging](https://michellab.github.io/fes-ml/guide/logging/).
-Examples are in [`examples/`](examples/).
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
+- [Examples](examples/): protocol files for each task, and Python scripts.
+- [User guide](https://michellab.github.io/fes-ml/guide/protocol/): protocol files, running,
+  analysis, lambda schedules, EMLE, binding free energies.
+- [API reference](https://michellab.github.io/fes-ml/api/fes/).
+- [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).

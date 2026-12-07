@@ -18,6 +18,7 @@ one tensor per global parameter, and returns the energy in kJ/mol.
 """
 
 import logging
+import math
 import warnings
 from typing import Any, Dict, List, Sequence, Tuple
 
@@ -63,20 +64,21 @@ def make_torch_force(
         A ``TorchForce`` or a ``PythonTorchForce``.
     """
     import openmmtorch
-    import torch
 
     if torch_force not in TORCH_FORCES:
         raise ValueError(f"torch_force must be one of {TORCH_FORCES}, not {torch_force!r}.")
     on_cuda = _device(module).type == "cuda"
-    has_python_force = hasattr(openmmtorch, "PythonTorchForce")
+    has_python_force = has_python_torch_force()
     if torch_force == "auto" and has_python_force:
         torch_force = "compile"
 
     if torch_force in ("auto", "torchscript"):
-        force = openmmtorch.TorchForce(torch.jit.script(module))
+        force = _torchscript_force(module, asked=torch_force == "torchscript")
         for name, default in parameters:
             force.addGlobalParameter(name, float(default))
-        force.setProperty("useCUDAGraphs", "true" if cuda_graph and on_cuda else "false")
+        # openmm-torch stops the run if its capture fails, so try one capture here first
+        graph = cuda_graph and on_cuda and _capturable(module, periodic, len(parameters))
+        force.setProperty("useCUDAGraphs", "true" if graph else "false")
         force.setUsesPeriodicBoundaryConditions(periodic)
         return force
 
@@ -88,6 +90,123 @@ def make_torch_force(
     python_force = openmmtorch.PythonTorchForce(computation, {name: float(default) for name, default in parameters})
     python_force.setUsesPeriodicBoundaryConditions(periodic)
     return python_force
+
+
+def has_python_torch_force() -> bool:
+    """Return True if openmm-torch has ``PythonTorchForce`` (built from GitHub; release 1.5.1 does not)."""
+    import openmmtorch
+
+    return hasattr(openmmtorch, "PythonTorchForce")
+
+
+_told_about_torchscript = False
+
+
+def _torchscript_force(module: Any, asked: bool) -> Any:
+    """
+    Return a ``TorchForce`` of ``module``, compiled with TorchScript.
+
+    PyTorch deprecates TorchScript. fes-ml uses it only when openmm-torch has no
+    ``PythonTorchForce`` (release 1.5.1) or when ``torch_force="torchscript"`` is asked for, so
+    PyTorch's warning is replaced by one log message that says what to do.
+
+    Parameters
+    ----------
+    module : torch.nn.Module
+        The module.
+    asked : bool
+        ``torch_force="torchscript"`` was given (no message then).
+
+    Returns
+    -------
+    openmmtorch.TorchForce
+        The force, without global parameters.
+
+    Raises
+    ------
+    RuntimeError
+        If this PyTorch cannot compile the module with TorchScript.
+    """
+    import warnings
+
+    import openmmtorch
+    import torch
+
+    global _told_about_torchscript
+    if not asked and not _told_about_torchscript:
+        logger.info(
+            "openmm-torch has no PythonTorchForce, so the ML forces use TorchScript, which PyTorch deprecates. "
+            "Install openmm-torch with PythonTorchForce (from GitHub) to run them with torch.compile."
+        )
+        _told_about_torchscript = True
+    with warnings.catch_warnings():
+        # torch.jit.script and torch.jit.save (in the TorchForce constructor) warn that TorchScript is deprecated
+        warnings.filterwarnings("ignore", message=r".*torch\.jit\..* is deprecated", category=DeprecationWarning)
+        try:
+            scripted = torch.jit.script(module)
+        except Exception as error:
+            raise RuntimeError(
+                f"TorchScript cannot compile the ML force ({type(error).__name__}: {str(error)[:300]}). "
+                "Install openmm-torch with PythonTorchForce (from GitHub) and use torch_force='compile'."
+            ) from error
+        return openmmtorch.TorchForce(scripted)
+
+
+def _capturable(module: Any, periodic: bool, n_parameters: int) -> bool:
+    """
+    Return whether a CUDA graph can capture the energy and forces of ``module``.
+
+    The module gets positions of as many atoms as its largest ML or MM index needs, as
+    ``TorchForce`` gives them. If the capture fails, a warning says that the force runs without a
+    CUDA graph. A module without ``ml`` atoms is not checked.
+
+    Parameters
+    ----------
+    module : torch.nn.Module
+        The module, on a CUDA device.
+    periodic : bool
+        Whether the module takes the box vectors.
+    n_parameters : int
+        The number of global parameters the module takes.
+
+    Returns
+    -------
+    bool
+        True if the capture works, or if the module was not checked.
+    """
+    import torch
+
+    indices = [getattr(module, name) for name in ("ml", "mm") if isinstance(getattr(module, name, None), torch.Tensor)]
+    if not indices:
+        return True
+    n_atoms = 1 + max(int(index.max()) for index in indices if index.numel())
+    device = _device(module)
+    side = math.ceil(n_atoms ** (1 / 3))
+    grid = torch.stack(torch.meshgrid(*[torch.arange(side)] * 3, indexing="ij"), -1).reshape(-1, 3)[:n_atoms]
+    positions = (0.3 * grid).to(device, torch.float32).requires_grad_(True)  # atoms 0.3 nm apart
+    box = torch.eye(3, device=device, dtype=torch.float32) * (0.3 * side + 3.0)
+    arguments = [positions] + ([box] if periodic else []) + [torch.ones((), device=device, dtype=torch.float64)] * n_parameters
+
+    def energy_and_forces() -> None:
+        torch.autograd.grad(module(*arguments), positions)
+
+    try:
+        stream = torch.cuda.Stream(device)
+        stream.wait_stream(torch.cuda.current_stream(device))
+        with torch.cuda.stream(stream):
+            for _ in range(2):
+                energy_and_forces()
+        torch.cuda.current_stream(device).wait_stream(stream)
+        with torch.cuda.graph(torch.cuda.CUDAGraph()):
+            energy_and_forces()
+    except Exception as error:
+        torch.cuda.synchronize(device)
+        logger.warning(
+            f"The ML force cannot run in a CUDA graph, so each step is slower: {type(error).__name__}: {str(error)[:300]}. "
+            "An operation of the model copies data from the CPU or waits for the GPU."
+        )
+        return False
+    return True
 
 
 def _device(module: Any) -> Any:
@@ -145,7 +264,7 @@ class PythonComputation:
         self.parameters = list(parameters)
         self.cuda_graph = cuda_graph
         self.warmup = warmup
-        self.compile = cuda_graph
+        self.compile = cuda_graph and compile_safe(module)
         self.device = _device(module)  # found once: a call runs at each step
         self._reset()
 
@@ -276,14 +395,18 @@ class PythonComputation:
         import torch
 
         scalars = self._scalars(state, positions)
-        if not self.cuda_graph or positions.device != self.device:
+        if positions.device != self.device:
             return self._energy_and_forces(self._split(positions, scalars))
+        if not self.cuda_graph:  # no graph (turned off, or its capture failed): still compiled
+            return self._energy_and_forces(self._split(positions, scalars), self._compiled)
         if self.compile and self._compiled is None:
             _allow_recompiles()
             self._compiled = torch.compile(self.module, dynamic=False)
         self._calls += 1
         if self._graph is None and self._calls <= self.warmup:
-            if self._compiled is not None:
+            # The first call runs without torch.compile: some models set themselves up on their first
+            # call (TorchMDNet 3.1), and torch.compile fails on a model that has not.
+            if self._compiled is not None and self._calls > 1:
                 try:
                     return self._energy_and_forces(self._split(positions, scalars), self._compiled)
                 except Exception as error:
@@ -350,15 +473,61 @@ class PythonComputation:
         torch.cuda.current_stream().wait_stream(stream)
         graph = torch.cuda.CUDAGraph()
         try:
-            with torch.cuda.graph(graph, pool=torch.cuda.graph_pool_handle()):
+            # A compiled frame that checks torch.cuda.is_current_stream_capturing() (emle-engine
+            # does) would be compiled again inside the capture, which PyTorch 2.14 refuses: it runs
+            # without torch.compile there instead.
+            with _no_recompile(), torch.cuda.graph(graph, pool=torch.cuda.graph_pool_handle()):
                 self._outputs = self._energy_and_forces(static, self._compiled)
         except Exception as error:
-            logger.info(f"No CUDA graph for the PythonTorchForce ({type(error).__name__}: {error}); running without one")
+            logger.warning(
+                f"The ML force cannot run in a CUDA graph, so each step is slower: {type(error).__name__}: {str(error)[:300]}. "
+                "An operation of the model copies data from the CPU or waits for the GPU."
+            )
             self.cuda_graph = False
             self._outputs = self._energy_and_forces(self._split(positions, scalars), self._compiled)
             return
         self._graph = graph
         self._graph.replay()
+
+
+def _no_recompile() -> Any:
+    """
+    Return a context in which torch.compile runs a frame without compiling it again.
+
+    Returns
+    -------
+    contextlib.AbstractContextManager
+        ``torch.compiler.set_stance("eager_on_recompile")``, or a context that does nothing if
+        this PyTorch does not have it.
+    """
+    import contextlib
+
+    import torch
+
+    try:
+        return torch.compiler.set_stance("eager_on_recompile")
+    except (AttributeError, ValueError):
+        return contextlib.nullcontext()
+
+
+def compile_safe(module: Any) -> bool:
+    """
+    Return whether ``module`` may run through ``torch.compile``.
+
+    A module (or one of its submodules) with ``compile_safe = False`` gives other results when
+    compiled, so it runs without ``torch.compile``.
+
+    Parameters
+    ----------
+    module : torch.nn.Module
+        The module.
+
+    Returns
+    -------
+    bool
+        False if a submodule says it is not safe to compile.
+    """
+    return all(getattr(submodule, "compile_safe", True) for submodule in module.modules())
 
 
 def _allow_recompiles(limit: int = 256) -> None:
@@ -380,6 +549,30 @@ def _allow_recompiles(limit: int = 256) -> None:
     for name in ("recompile_limit", "cache_size_limit", "accumulated_recompile_limit", "accumulated_cache_size_limit"):
         if hasattr(config, name) and getattr(config, name) < limit:
             setattr(config, name, limit)
+
+
+# Above this number of ML atoms the dense features are much slower than the fused operators (their
+# cost grows with the cube of the number of atoms; see dev-tools/benchmarks/RESULTS.md)
+DENSE_AEV_MAX_ATOMS = 50
+
+
+def check_dense_aev(dense_aev: bool, n_atoms: int) -> None:
+    """
+    Warn if the dense features are used for a large ML region.
+
+    Parameters
+    ----------
+    dense_aev : bool
+        Whether the model uses emle-engine's dense features.
+    n_atoms : int
+        The number of ML atoms.
+    """
+    if dense_aev and n_atoms > DENSE_AEV_MAX_ATOMS:
+        logger.warning(
+            f"The ML region has {n_atoms} atoms and uses the dense features, whose cost grows with the cube of "
+            "the number of atoms. The fused operators are much faster: install a CUDA toolkit that matches "
+            "PyTorch and set CUDA_HOME, so that they compile."
+        )
 
 
 def fused_ops_available(device: Any) -> bool:

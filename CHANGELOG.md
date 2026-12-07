@@ -2,17 +2,140 @@
 
 All notable changes to fes-ml are listed here.
 
-## Unreleased
+## 1.0.0 (not released yet)
 
 ### Fixed
 
+- With PyTorch 2.14, ANI-2x through emle-engine ran with no CUDA graph and no `torch.compile`,
+  about 15 times slower: emle-engine checks if a CUDA graph is being captured, so PyTorch compiled
+  the model again during the capture, which it refuses. fes-ml now captures without compiling
+  again.
+- fes-ml's CUDA kernel for `PythonTorchForce` did not build with PyTorch 2.14, which needs C++20.
+- AceFF with TorchMD-Net 3.1 ran without `torch.compile`, with a warning: compiling the model
+  before its first call fails. The first call of a torch force now runs without `torch.compile`.
+
+- With `torch_force="torchscript"`, a model that a CUDA graph cannot capture (MACE-OFF through
+  emle-engine) stopped the run with a CUDA error or a segmentation fault. fes-ml now tries one
+  capture first, and runs such a model without a CUDA graph, with a warning.
+- The `openff` strategy added a barostat to a non-periodic system when the topology had a box
+  (solvent packed by packmol with a non-periodic `mdconfig_dict`), so OpenMM refused the system.
 - ANI-2x and ANI-1ccx forces were a tenth of the true forces with openmm-ml 1.6 to 1.8
   (openmm/openmm-ml#177), so simulations sampled the wrong distribution. Energies were right.
   `MLPotential` now runs TorchANI itself, as a torch force. Free energies from ANI simulations
   change.
+- Protocol files: `dynamics.mts` without `inner_steps` stopped the run with a `KeyError`. It now
+  takes the default, 2.
+- A window file with fewer samples than its checkpoint gave an h5py `RuntimeError` in place of the
+  message that says so.
+- An `FES` object read back with `pickle` had no `alchemical_states`, so the checks for missing
+  states gave an `AttributeError`. It now has an empty list.
+
+### Removed
+
+- The `lambda_schedule`, `alchemical_atoms`, `modifications_kwargs` and `emle_kwargs` arguments of
+  `create_alchemical_states`. Give `groups=[fes_ml.Group(...)]`: each group holds its atoms and its
+  modifications, with their lambda values and options.
+- Protocol files of schema_version 1. In version 2, each modification is under its group.
+
+### Added
+
+- Protocol files: `dynamics.hydrogen_mass` (openmm and openff) and
+  `dynamics.nonbonded.ewald_error_tolerance` (openmm).
+- The `openmm` creation strategy builds the system from files with the readers of OpenMM: Amber
+  (`.prm7` and `.rst7`), GROMACS (`.top` and `.gro`, with `include_dir`), CHARMM (`.psf` and
+  `.crd` or `.pdb`, with `parameter_files`), and PDB or PDBx with OpenMM force fields
+  (`force_fields`). It does not need Sire. In protocol files: `system.strategy: openmm`. It has
+  the dispersion correction on by default (`dynamics.nonbonded.dispersion_correction`).
+- Multiple time stepping in protocol files: `dynamics.mts: {slow: [MLCorrection], inner_steps: 2}`.
+  The forces of the `slow` modifications run once per `timestep`, and the other forces
+  `inner_steps` times.
+- Atom selections in protocol files: a group gives `selection` in place of `atoms`.
+  `selection: ligand` (openff strategy) selects the ligand, and `selection: resname LIG`
+  (openmm and sire strategies) the residues with these names.
+- Lambda schedule presets: `decoupling` (`ChargeScaling`, then `LJSoftCore`) and
+  `ml-interpolation` (`MLInterpolation`). In Python, `Group.preset("decoupling",
+  charge_windows=4, vdw_windows=8)`. In protocol files, `preset: {name: decoupling, ...}` under a
+  group. `fes-ml validate --resolved` shows the lambda values.
+- Protocol files of schema_version 2 give each modification under its group, with its lambdas
+  and options (`alchemical_groups.<group>.modifications.<Name>: {lambdas: [...], ...}`), in place
+  of `lambda_schedule` and `modifications` with `"Name:group"` keys.
+- `fes_ml.Group`: an alchemical group holds its atoms and its modifications, each with its
+  lambda values and options. `FES.create_alchemical_states(groups=[...])` takes the groups, and
+  checks the names of the modifications and the number of windows before it builds anything.
+- Pydantic models define the protocol file format (`fes_ml.protocol.ProtocolModel`), and
+  `fes-ml schema` prints its JSON Schema for editors. The `protocol` extra now needs pydantic.
+- A warning when an ML region of more than 50 atoms uses the dense features, which are much
+  slower than the fused operators there.
+- `sampling.seed` in protocol files. With a seed, window k uses the seed plus k.
+- The acceptance rates of replica exchange are in `result.json` and in the `fes-ml-analyse`
+  output.
+- Switching evaluates only the force groups that use a lambda that changes, and
+  `lambda_interval` changes lambda every m steps.
+- A switching run continues from its works file (`resume=True`, or a protocol rerun).
+- Protocol files with `legs` can use the switching method.
+- Hamiltonian replica exchange: `FES.run_replica_exchange` runs all windows together and swaps
+  configurations between neighbour windows, with Metropolis acceptance on the reduced potentials
+  computed for MBAR. Window files and analysis are unchanged; the acceptance rates are in
+  `<output_prefix>_replica_exchange.json`, and runs restart from their checkpoints. In protocol
+  files: `sampling.production.method: replica-exchange` (`docs/guide/running.md`).
+- `BoreschRestraint`: Boresch restraints for absolute binding free energies, with anchors
+  chosen from the structure or given, and the analytical standard-state correction
+  (`docs/guide/binding.md`).
+- AceFF (`aceff-1.1`, `aceff-2.0`) runs as a torch force in a CUDA graph, with its Coulomb
+  energy computed without a cutoff (`useCoulombCutoff=True` keeps openmm-ml's cutoff). With
+  alanine dipeptide in 1000 waters on an RTX 4090, a step takes 1.9 ms in place of 10.9 ms.
+  It is also compiled with `torch.compile` from PyTorch 2.13, which halves the time of the model;
+  the Inductor of PyTorch 2.10 to 2.12 adds 0.2 eV to its energy.
+- `MLCorrection` runs the ML model as `MLInterpolation` does, without a CustomCVForce: the
+  torch force scales itself by lambda, and copies of the MM bonded forces scaled by -lambda take
+  off the MM terms. ANI-2x on alanine dipeptide in water: 0.77 ms per step in place of 0.98 ms.
+- Multiple time stepping: `MLCorrection` (in `dynamics.mts.slow`, or in the `force_group_dict`
+  of `MTS.set_force_groups`) also moves the ML force of its group, as `MLPotential` and
+  `MLInterpolation` do.
+- A warning when an ML force cannot run in a CUDA graph. It then still runs compiled, where it
+  ran without `torch.compile` before.
+- ANI-2x runs each element's networks only for the atoms of that element, with the first layer
+  of the 8 ensemble members as one matrix product: about 1.5 times faster on a GPU, same result.
+- The analysis adds the standard-state correction of a Boresch restraint, which the window files
+  now record.
+- Two legs in one run: `legs` in protocol files, `fes-ml-analyse --leg NAME FILES` and
+  `analysis.combine_legs`. The result is the first leg minus the second.
+- `LJSoftCore` refuses a System with a CustomNonbondedForce on the alchemical atoms (non-LJ
+  vdW, NBFIX), which it would not decouple.
+- Non-equilibrium switching: `FES.run_switching` runs fast λ switches between the end states of a
+  shared Context (for example MM to ML/MM), forward and reverse, from equilibrium sampling of the
+  end states, and writes the works to `<output_prefix>_switching.h5`. `fes_ml.analysis.neq` gives
+  the free energy with Jarzynski (each direction) and BAR (both), with uncertainties.
+  `fes-ml-analyse` reads the file, and protocol files run it with
+  `sampling.production.method: switching` (`docs/guide/running.md`).
 
 ### Changed
 
+- `environment.yaml` has no Sire and no NNPOps: only the sire strategy needs Sire (`micromamba
+  install -c openbiosim sire`), and fes-ml does not use NNPOps. Without Sire, conda installs a
+  newer PyTorch. `dev-tools/build_openmm_torch.sh` builds openmm-torch from GitHub, for
+  `PythonTorchForce`.
+- Without openmm-torch's `PythonTorchForce` (openmm-torch 1.5), AceFF runs with openmm-ml, with a
+  warning. TorchScript cannot compile it.
+- MACE-OFF runs in single precision by default (`precision="double"` for double, as openmm-ml).
+  It is about 3 times faster on GPUs with slow double precision, such as an RTX 4090.
+- The license is MIT. It was GPL-3.0.
+- PyYAML and pydantic are required: protocol files work without an extra.
+- The TorchScript fallback (openmm-torch 1.5.1) hides PyTorch's deprecation warnings, says once
+  in the log why it is used, and stops with a clear message if TorchScript cannot compile the force.
+- `MTS.set_force_groups(force_group_dict=...)` takes the names of modifications, such as
+  `{"MLCorrection": 0}`, for their forces in every group. The name of one force, such as
+  `"MLCorrection:ligand"`, still works and wins over the name of a modification.
+- The examples and the user guide use the `openmm` strategy for Amber files, in place of `sire`.
+- New examples: protocol files in `examples/protocols/` for each task, and short Python scripts
+  in `examples/python/`. The README and the user guide start from protocol files.
+- Modules are grouped in packages: `fes_ml.sampling` (shared Context, replica exchange,
+  switching, MTS), `fes_ml.analysis` (`mbar`, `legs`, `neq`), `fes_ml.io` (checkpoint, output,
+  provenance, log) and `fes_ml.protocol` (`schema`, `runner`). `from fes_ml import FES, MTS,
+  analysis, provenance, protocol` and the names of `fes_ml.analysis` and `fes_ml.protocol` work
+  as before; imports of `fes_ml.output`, `fes_ml.checkpoint`, `fes_ml.switching`, `fes_ml.mts` and
+  `fes_ml.log` change to the new paths. Old checkpoints still load. The unit tests are in
+  folders that follow the packages.
 - With an `MLPotential` of ANI-2x or MACE-OFF23 and an `EMLEPotential` in the same group, one
   emle-engine model (ANI2xEMLE or MACEEMLE) computes the in vacuo ML energy and the embedding in
   one force. `combine_ml=False` keeps the two forces apart.
@@ -21,7 +144,8 @@ All notable changes to fes-ml are listed here.
   PyTorch deprecates) if not. `torch_force` picks one: `"torchscript"` or `"compile"`.
 - `fes_ml.share_cuda_context()` (or `FES_ML_SHARED_CUDA_CONTEXT=1`) makes OpenMM use PyTorch's CUDA
   context (opt-in, Linux x86-64). `"compile"` forces then replay their CUDA graph from a CUDA
-  kernel of fes-ml, with no Python call at each step.
+  kernel of fes-ml, with no Python call at each step. The kernel runs the ML model on a CUDA
+  stream of its own, at the same time as the MM forces (`FES_ML_OVERLAP=0` turns this off).
 - On CUDA, emle-engine's fused operators run the EMLE and ANI-2x models when they build
   (`fused_ops`).
 - `MLInterpolation` scales the MM terms between ML atoms with custom forces, and the ML force

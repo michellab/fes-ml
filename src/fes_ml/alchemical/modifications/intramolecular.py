@@ -100,8 +100,8 @@ class IntraMolecularNonBondedForcesModification(BaseModification):
         nb_force = forces["NonbondedForce"]
 
         if reaction_field:
-            # Read: https://github.com/openmm/openmm/issues/3281
-            # Read: http://docs.openmm.org/latest/userguide/theory/02_standard_forces.html?highlight=cutoffperiodic
+            # See https://github.com/openmm/openmm/issues/3281
+            # and http://docs.openmm.org/latest/userguide/theory/02_standard_forces.html?highlight=cutoffperiodic
             cutoff = nb_force.getCutoffDistance()
             eps_solvent = nb_force.getReactionFieldDielectric()
             krf = (1 / (cutoff**3)) * (eps_solvent - 1) / (2 * eps_solvent + 1)

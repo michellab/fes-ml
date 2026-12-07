@@ -92,3 +92,13 @@ def test_energy_decomposition_with_more_than_32_forces(reference_platform):
 
     assert len(decomposition) == n
     assert sum(_kj(e) for e in decomposition.values()) == pytest.approx(n * harmonic_pair_energy(k, r), rel=1e-6)
+
+
+def test_plot_lambda_schedule_writes_a_figure(tmp_path):
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg")
+    from fes_ml.utils import plot_lambda_schedule
+
+    path = tmp_path / "schedule.png"
+    plot_lambda_schedule({"LJSoftCore:ligand": [1.0, 0.5, 0.0], "ChargeScaling:ligand": [1.0, 0.0, 0.0]}, str(path))
+    assert path.stat().st_size > 1000

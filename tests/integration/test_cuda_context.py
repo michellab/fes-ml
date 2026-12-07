@@ -28,7 +28,7 @@ def _run(mode):
 
     if not torch.cuda.is_available():
         pytest.skip("needs CUDA")
-    environment = {key: value for key, value in os.environ.items() if key != "FES_ML_SHARED_CUDA_CONTEXT"}
+    environment = {key: value for key, value in os.environ.items() if key not in ("FES_ML_SHARED_CUDA_CONTEXT", "FES_ML_OVERLAP")}
     environment["PYTHONPATH"] = ROOT + os.pathsep + environment.get("PYTHONPATH", "")
     process = subprocess.run(
         [sys.executable, os.path.join(ROOT, "tests", "integration", "_shared_context_run.py"), mode],
@@ -54,3 +54,11 @@ def test_shared_context_gives_the_same_energies_and_forces():
     # With a shared context, fes-ml's kernel replays the graph without calling Python
     assert own["compile"][2] == 20
     assert shared["compile"][2] == 0
+
+
+def test_the_ml_force_gives_the_same_results_with_and_without_running_alongside_the_mm_forces():
+    serial, overlapped = _run("shared-serial"), _run("shared")
+    for results in (serial, overlapped):
+        assert results["compile"][2] == 0  # replayed by fes-ml's kernel
+    assert overlapped["compile"][0] == pytest.approx(serial["compile"][0], abs=NOISE)
+    assert np.allclose(overlapped["compile"][1], serial["compile"][1], atol=0.05)

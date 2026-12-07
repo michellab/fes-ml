@@ -1,11 +1,13 @@
 """
 Run in a subprocess by test_cuda_context.py: EMLE energy and forces on CUDA, as JSON on stdout.
 
-Argument: "shared" to make OpenMM use the primary context first, or "own".
+Argument: "shared" to make OpenMM use the primary context first, "shared-serial" for the same with
+the ML force and the MM forces one after the other (FES_ML_OVERLAP=0), or "own".
 """
 
 import ctypes
 import json
+import os
 import sys
 
 import numpy as np
@@ -15,7 +17,9 @@ import openmm.unit as unit
 from fes_ml import share_cuda_context
 from fes_ml._torch import cuda as _cuda_context
 
-shared = sys.argv[1] == "shared"
+shared = sys.argv[1].startswith("shared")
+if sys.argv[1] == "shared-serial":
+    os.environ["FES_ML_OVERLAP"] = "0"
 if shared:
     assert share_cuda_context()
 
@@ -34,7 +38,7 @@ def _counted(self, state, positions):
 
 
 _torch_force.PythonComputation.__call__ = _counted
-from tests.unit.test_emle_force import ML, POSITIONS_NM, _system  # noqa: E402
+from tests.unit.torch_forces.test_emle_force import ML, POSITIONS_NM, _system  # noqa: E402
 
 
 def run(torch_force):

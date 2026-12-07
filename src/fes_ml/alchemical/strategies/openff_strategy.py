@@ -4,14 +4,11 @@ import logging
 import os as _os
 import re as _re
 from copy import deepcopy as _deepcopy
-from typing import Any, Dict, List, Mapping, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
-# OpenMM imports
 import openmm as _mm
 import openmm.app as _app
 import openmm.unit as _unit
-
-# OpenFF imports
 from openff.interchange.components import _packmol  # pack_box and UNIT_CUBE are only in this private module
 from openff.interchange.components.mdconfig import MDConfig as _MDConfig
 from openff.interchange.exceptions import UnsupportedExportError as _UnsupportedExportError
@@ -19,10 +16,9 @@ from openff.toolkit import Molecule as _Molecule, Topology as _Topology
 from openff.toolkit.typing.engines.smirnoff import ForceField as _ForceField
 from openff.units import unit as _offunit
 
-# FES-ML imports
 from ...utils import is_number
 from ..alchemical_state import AlchemicalState
-from ..groups import AlchemicalAtoms, all_alchemical_atoms, normalise_alchemical_groups
+from ..groups import AlchemicalAtoms
 from .base_strategy import AlchemicalStateCreationStrategy, BaseSystem
 
 logger = logging.getLogger(__name__)
@@ -122,6 +118,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         -----
         This method assumes that the water molecule is rigid and that the virtual sites are not involved in the HMR.
         Code adapted from https://github.com/openforcefield/openff-interchange/blob/426e3ebc630604b2f15fab014410fac0e48aa514/openff/interchange/interop/openmm/__init__.py#L173-L226.
+        OpenFF Interchange is Copyright (c) 2020 Open Force Field Initiative, under the MIT License.
         """
         logger.warning("Applying hydrogen mass repartitioning on a system with virtual sites!")
         logger.warning("Assuming the water molecule is rigid.")
@@ -157,8 +154,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
                 hydrogen_index = interchange.topology.atom_index(hydrogen_atom)
                 heavy_index = interchange.topology.atom_index(heavy_atom)
 
-                # This will need to be wired up through the OpenFF-OpenMM particle index map
-                # when virtual sites + HMR are supported
                 mass_to_transfer = hydrogen_mass - system.getParticleMass(hydrogen_index)
 
                 system.setParticleMass(
@@ -218,7 +213,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             return _mm.VerletIntegrator(timestep)
 
     @staticmethod
-    def _create_ligand_molecule(sdf_file_ligand: str, smiles_ligand: str) -> _Molecule:
+    def _create_ligand_molecule(sdf_file_ligand: Optional[str], smiles_ligand: Optional[str]) -> _Molecule:
         """
         Create a ligand molecule from an SDF file or a SMARTS pattern.
 
@@ -246,7 +241,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         return ligand
 
     @staticmethod
-    def _create_solvent_molecule(sdf_file_solvent: str, smiles_solvent: str) -> Union[_Molecule, None]:
+    def _create_solvent_molecule(sdf_file_solvent: Optional[str], smiles_solvent: Optional[str]) -> Union[_Molecule, None]:
         """
         Create a solvent molecule from an SDF file or a SMARTS pattern.
 
@@ -309,7 +304,9 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         """
         if molecules["solvent"] is None:
             logger.debug("Not solvating the system.")
-            topology_off = molecules["ligand"].to_topology()
+            ligand = molecules["ligand"]
+            assert ligand is not None, "the ligand is always created"
+            topology_off = ligand.to_topology()
         else:
             logger.debug("Solvating the system.")
 
@@ -342,7 +339,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         return topology_off
 
     @staticmethod
-    def _get_alchemical_atoms(topology: _app.Topology, alchemical_atoms: Optional[List[int]]) -> List[int]:
+    def _get_alchemical_atoms(topology: _app.Topology, alchemical_atoms: Optional[Sequence[int]]) -> List[int]:
         """
         Get the alchemical atoms.
 
@@ -510,7 +507,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         logger.debug("")
         logger.debug("=" * 100)
 
-        # Generate local copies of the system generator kwargs
         if any([sdf_file_solvent, smiles_solvent]):
             mdconfig_dict = _deepcopy(self._MDCONFIG_DICT) if mdconfig_dict is None else _deepcopy(mdconfig_dict)
         else:
@@ -525,7 +521,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         # Directory for the files written here, unique to this state unless given
         work_dir, created_work_dir = self._make_work_dir(work_dir, self._TMP_PREFIX)
 
-        # Create local variables
         additional_forces: List[Union[_mm.Force, None]] = []
         molecules: Dict[str, Union[_Molecule, None]] = {}
 
@@ -534,7 +529,6 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         protein = self._create_protein_molecule()
         solvent = self._create_solvent_molecule(sdf_file_solvent, smiles_solvent)
 
-        # Set the molecules
         molecules["ligand"] = ligand
         molecules["protein"] = protein
         molecules["solvent"] = solvent
@@ -558,10 +552,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             # Solvate the system
             topology_off = self._solvate(molecules, packmol_kwargs)
 
-        # Convert topology to OpenMM
         topology = topology_off.to_openmm()
 
-        # Create the Interchange object
         ffs = forcefields or self._DEFAULT_FORCEFIELDS
         # Use the ligand charges assigned above; without this the force field assigns its own
         charged = [molecules["ligand"]] if molecules["ligand"] is not None and molecules["ligand"].partial_charges is not None else None
@@ -600,21 +592,20 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             if hmr is not None:
                 system = self._apply_hmr(interchange, system, hmr * _unit.amu)
 
-        # Create barostat (only if system is periodic)
-        if (topology.getPeriodicBoxVectors() is not None) or system.usesPeriodicBoundaryConditions():
+        # Create barostat (only if system is periodic: a packmol box with a non-periodic MDConfig is not)
+        if system.usesPeriodicBoundaryConditions():
             additional_forces.append(self._create_barostat(pressure, temperature))
 
-        # Add additional forces
         for force in additional_forces:
             if force is not None:
                 system.addForce(force)
 
         # Infer the alchemical atoms if not provided; a dict gives several alchemical groups
+        alchemical_groups: AlchemicalAtoms
         if isinstance(alchemical_atoms, Mapping):
             alchemical_groups = alchemical_atoms
-            alchemical_atoms = all_alchemical_atoms(normalise_alchemical_groups(alchemical_groups))
         else:
-            alchemical_atoms = alchemical_groups = self._get_alchemical_atoms(topology, alchemical_atoms)
+            alchemical_groups = self._get_alchemical_atoms(topology, alchemical_atoms)
 
         # Report the energy decomposition before applying the alchemical modifications
         positions = interchange.get_positions(include_virtual_sites=True).to_openmm()
@@ -627,10 +618,8 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         inputs: Dict[str, Any] = {}
         inputs.update(
             {
-                "topology": lambda group, atoms: topology,
                 "original_offxml": lambda group, atoms: ffs,
                 "topology_off": lambda group, atoms: topology_off,
-                "positions": lambda group, atoms: positions,
             }
         )
 

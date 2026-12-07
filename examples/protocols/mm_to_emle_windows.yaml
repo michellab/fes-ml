@@ -1,0 +1,52 @@
+# MM to ML/MM correction of benzene in water, with lambda windows.
+#
+# The first window is MM. The last window is ML/MM: ANI-2x for benzene, and EMLE electrostatic
+# embedding for its interactions with the water. The result is the free energy of the ML/MM
+# state minus that of the MM state. Add it to an MM free energy to correct it to ML/MM.
+#
+# Needs: the ml and emle extras, and a GPU.
+#
+# Check:    fes-ml validate mm_to_emle_windows.yaml
+# Run:      fes-ml run mm_to_emle_windows.yaml             (all windows, then MBAR)
+#           fes-ml run mm_to_emle_windows.yaml --window 3  (one window, one job per window)
+# Analyse:  fes-ml analyse mm_to_emle_windows.yaml
+schema_version: 2
+name: benzene_emle
+description: MM to ANI-2x/EMLE correction of benzene in water.
+
+system:
+  strategy: openff
+  ligand: {smiles: "c1ccccc1"}
+  solvent: {smiles: "O", count: 1000}
+  force_fields: [openff_unconstrained-2.0.0.offxml, tip3p.offxml]
+
+# 6 windows. MLInterpolation moves the intramolecular energy from MM to ANI-2x.
+# EMLEPotential moves the electrostatics with the water from MM to EMLE.
+# With ANI-2x and EMLE on the same atoms, one emle-engine model (ANI2xEMLE) computes both.
+alchemical_groups:
+  ligand:
+    atoms: "0-11"
+    modifications:
+      MLInterpolation:
+        lambdas: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+      EMLEPotential:
+        lambdas: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+        method: electrostatic
+        electrostatics: pme
+      MLPotential: {name: ani2x}    # no lambdas: MLInterpolation uses it
+
+dynamics:
+  temperature: 298.15 K
+  pressure: 1 atm
+  timestep: 1 fs                    # the ML atoms have no constraints
+  nonbonded: {method: pme, cutoff: 10 A}
+  shared_context: true              # one Context, and one copy of the models, for all windows
+
+sampling:
+  minimisation: {max_iterations: 1000}
+  equilibration: {steps: 50_000}                                 # 50 ps
+  production: {iterations: 1000, steps_per_iteration: 1000}     # 1000 samples, 1 ps apart
+
+checkpoint: {every: 50}
+output: {directory: results/mm_to_emle_windows}
+analysis: {discard: 0, decorrelate: true}

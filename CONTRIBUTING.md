@@ -59,3 +59,14 @@ The [extension guide](docs/guide/extending.md) has a complete example.
 - One topic per pull request; one commit per bug fix, so each can be reverted alone.
 - Update `CHANGELOG.md` (Keep a Changelog format) under "Unreleased".
 - Docstrings use the numpy style; `mkdocs build --strict` must pass.
+
+## Releases
+
+1. Check the full test suite on a GPU, with Sire, OpenFF, the ML packages and EMLE installed.
+2. Set `__version__` in `src/fes_ml/__init__.py`, and give the top section of `CHANGELOG.md`
+   that version and the date.
+3. Commit, tag `v<version>` on `main`, and push the tag. The "Conda package" workflow builds the
+   package from the tag and uploads it to the channel named by the repository variable
+   `ANACONDA_OWNER`, with the repository secret `ANACONDA_API_TOKEN`.
+4. To build the package by hand:
+   `rattler-build build -r dev-tools/conda-recipe/recipe.yaml -c conda-forge -c chemle`.

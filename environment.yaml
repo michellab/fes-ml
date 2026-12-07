@@ -1,11 +1,13 @@
 # Full fes-ml environment (GPU): every strategy and modification.
 #   conda env create -f environment.yaml && conda activate fes-ml && pip install -e .
 # For a CPU-only or smaller install, see dev-tools/conda-envs/ and the extras in pyproject.toml.
+# Sire is not here (only the sire strategy needs it): micromamba install -c openbiosim sire.
+# openmm-torch 1.5 runs the ML potentials with TorchScript; for torch.compile (and AceFF on the
+# GPU), build openmm-torch from GitHub afterwards: bash dev-tools/build_openmm_torch.sh.
 name: fes-ml
 
 channels:
   - conda-forge
-  - openbiosim
 
 dependencies:
   - python=3.12
@@ -13,11 +15,10 @@ dependencies:
   - networkx
   - h5py
   - pyyaml
+  - pydantic>=2
   # OpenMM 8.5 is built against NumPy 2, which mace-torch (pip) installs (#17)
   - openmm>=8.5
   - coloredlogs
-  # Sire strategy
-  - sire
   # OpenFF strategy, CustomLJ
   - openff-toolkit
   - openff-interchange
@@ -29,7 +30,6 @@ dependencies:
   - openmm-ml
   - pytorch=*=*cuda*
   - torchani
-  - nnpops
   # torch.compile (Triton) needs the CUDA runtime headers, and emle-engine's fused operators nvcc
   - cuda-cudart-dev
   - cuda-nvcc
