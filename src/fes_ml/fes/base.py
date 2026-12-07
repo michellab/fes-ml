@@ -75,6 +75,7 @@ class FESBase:
     _exchange_attempts: Optional[List[int]]
     _exchange_accepted: Optional[List[int]]
     _exchange_rng: Optional[np.random.Generator]
+    _openmm_state: Optional[str]
     _lambda_schedule: Optional[Dict[str, List[Union[float, None]]]]
     _alchemical_atoms: Optional[Union[List[int], Dict[str, List[int]]]]
     _modifications_kwargs: Optional[Dict[str, Dict[str, Any]]]

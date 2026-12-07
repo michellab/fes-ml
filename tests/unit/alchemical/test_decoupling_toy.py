@@ -366,3 +366,45 @@ def test_charge_scaling_can_build_lambda_in(reference_platform):
     for index in LIGAND:
         charge = force.getParticleParameters(index)[0].value_in_unit(unit.elementary_charge)
         assert charge == pytest.approx(0.3 * base.getParticleParameters(index)[0].value_in_unit(unit.elementary_charge))
+
+
+@pytest.mark.parametrize("periodic", [False, True])
+def test_a_group_that_is_part_of_a_molecule_also_decouples_its_exceptions(reference_platform, periodic):
+    """Atoms 0 and 1 only: the 1-4-like exception 0-2 crosses the group boundary and must turn off with it."""
+    system = _toy_system(periodic=periodic)
+    group = [0, 1]
+    box = _box_vectors() if periodic else None
+
+    def apply(lambda_q, lambda_lj):
+        modified = oracle.copy_system(system)
+        alchemist = Alchemist()
+        alchemist.create_alchemical_graph({"ChargeScaling": lambda_q, "LJSoftCore": lambda_lj})
+        alchemist.apply_modifications(modified, group, {})
+        return oracle.potential_energy(modified, _positions(), reference_platform, box)
+
+    reference = oracle.copy_system(system)
+    nb = next(f for f in reference.getForces() if isinstance(f, mm.NonbondedForce))
+    for atom in group:
+        nb.setParticleParameters(atom, 0.0, 1.0, 0.0)
+    for index in range(nb.getNumExceptions()):
+        p1, p2, _, sigma, _ = nb.getExceptionParameters(index)
+        if (p1 in group) != (p2 in group):
+            nb.setExceptionParameters(index, p1, p2, 0.0, sigma, 0.0)
+
+    assert apply(1.0, 1.0) == pytest.approx(oracle.potential_energy(system, _positions(), reference_platform, box), abs=1e-4)
+    assert apply(0.0, 0.0) == pytest.approx(oracle.potential_energy(reference, _positions(), reference_platform, box), abs=1e-4)
+
+
+def test_an_exception_between_two_groups_is_refused():
+    from fes_ml import Group
+    from fes_ml.alchemical.groups import schedule_from_groups
+
+    system = _toy_system(periodic=False)
+
+    groups, schedule, kwargs = schedule_from_groups(
+        [Group("a", atoms=[0, 1]).add("ChargeScaling", [0.0]), Group("b", atoms=[2]).add("ChargeScaling", [0.0])]
+    )
+    alchemist = Alchemist()
+    alchemist.create_alchemical_graph({k: v[0] for k, v in schedule.items()}, modifications_kwargs=kwargs, alchemical_groups=groups)
+    with pytest.raises(ValueError, match="in two alchemical groups"):
+        alchemist.apply_modifications(oracle.copy_system(system), [0, 1, 2], kwargs)

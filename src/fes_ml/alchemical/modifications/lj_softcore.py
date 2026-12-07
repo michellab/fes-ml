@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Union
 
 import openmm as _mm
 
-from .base_modification import BaseModification, Phase, copy_nonbonded_exclusions, nonbonded_force
+from .base_modification import BaseModification, Phase, boundary_exceptions, copy_nonbonded_exclusions, nonbonded_force
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
 
 logger = logging.getLogger(__name__)
@@ -116,6 +116,16 @@ class LJSoftCoreModification(BaseModification):
             first, second = sorted([self.alchemical_group, group])
             cross_force.setName(f"{self.NAME}Cross:{first}+{second}")
             system.addForce(cross_force)
+
+        # Exceptions with one atom in the group (1-4 pairs when the group is part of a molecule)
+        # scale linearly: bonded atoms never overlap, so they need no soft core
+        for index, p1, p2, charge_prod, sigma, epsilon in boundary_exceptions(
+            nb_force, own_atoms, sorted(other_atoms), "epsilon", self.modification_name
+        ):
+            if own_parameter not in [nb_force.getGlobalParameterName(i) for i in range(nb_force.getNumGlobalParameters())]:
+                nb_force.addGlobalParameter(own_parameter, float(lambda_value))
+            nb_force.setExceptionParameters(index, p1, p2, charge_prod, sigma, 0.0)
+            nb_force.addExceptionParameterOffset(own_parameter, index, 0.0, 0.0, epsilon)
 
         # Remove the LJ 12-6 interaction of this group from the NonbondedForce: epsilon exactly 0, not a small value
         for index in own_atoms:

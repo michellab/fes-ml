@@ -559,6 +559,18 @@ def test_sire_takes_the_platform():
         (_with(SIRE, "alchemical_groups", {}), "alchemical_groups: give at least one group"),
         (_with(SIRE, "dynamics.nonbonded.method", "none"), "dynamics.pressure: a system without periodic boundaries cannot use a barostat."),
         (_with(SIRE, "sampling.switching", {"steps": 10}), "sampling.switching.steps: used only by the switching method"),
+        (
+            _with(
+                _with(
+                    _with(_with(SIRE, "sampling.production.method", "switching"), "sampling.switching", {"steps": 10}),
+                    "dynamics.shared_context",
+                    True,
+                ),
+                "output.trajectory_every",
+                100,
+            ),
+            "output.trajectory_every: the switching method does not write trajectories.",
+        ),
         (_with(SIRE, "system.topology", 5), "system.topology: expected text."),
         (
             _with(SIRE, "alchemical_groups.ligand.atoms", "0-3, C1"),
@@ -829,3 +841,27 @@ def test_minimisation_tolerance_reaches_minimize(monkeypatch):
     runner._prepare(FakeFES(), sampling, window=1)
     assert calls[0]["max_iterations"] == 5 and calls[0]["window"] == 1
     assert calls[0]["tolerance"].value_in_unit(calls[0]["tolerance"].unit) == pytest.approx(2.0)
+
+
+def test_the_output_directory_is_named_after_the_protocol_by_default(tmp_path):
+    data = {key: value for key, value in SIRE.items() if key != "output"}
+    proto = protocol.check({**data, "name": "benzene"}, str(tmp_path / "p.yaml"))
+    assert proto.data["output"]["directory"] == "results_benzene"
+    assert proto.output_dir == str(tmp_path / "results_benzene")
+    assert protocol.check(_with(data, "output.directory", "here"), str(tmp_path / "p.yaml")).output_dir == str(tmp_path / "here")
+
+
+def test_a_window_file_that_another_job_is_writing_is_not_complete(tmp_path, monkeypatch):
+    import fes_ml.io.output as output
+    from fes_ml.protocol import runner
+
+    proto = protocol.check(SIRE, str(tmp_path / "p.yaml"))
+    path = output.window_file(proto.window_prefix(0), 0)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").close()
+
+    def locked(path):
+        raise OSError("unable to lock file")
+
+    monkeypatch.setattr(output, "read_window", locked)
+    assert runner._window_complete(proto, 0) is False

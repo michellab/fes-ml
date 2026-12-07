@@ -11,6 +11,7 @@ import json
 
 import numpy as np
 import openmm as mm
+import openmm.unit as unit
 import pytest
 
 from fes_ml import FES, Group
@@ -88,6 +89,9 @@ def test_restart_after_crash_completes_all_samples(tmp_path, states):
     with pytest.raises(RuntimeError, match="simulated crash"):
         fes.run_production_batch(niterations=niterations, nsteps=2)
     states[1].simulation.step = original_step
+    # The OpenMM state of the window is inside the checkpoint: there is no second file to disagree with it
+    assert Checkpoint.load(str(tmp_path / "fes_checkpoint.h5")).openmm_state.startswith("<?xml")
+    assert not list(tmp_path.glob("*.chk"))
 
     restarted = FES(output_prefix=str(tmp_path / "fes"), checkpoint_frequency=3, restart=True)
     restarted.alchemical_states = states
@@ -435,3 +439,38 @@ def test_a_pickled_fes_keeps_its_settings_but_not_its_states(tmp_path, states, m
     )
     copy._recreate_alchemical_states()
     assert made == ["openmm", "openmm"] and copy.alchemical_states == states
+
+
+def test_scoring_a_sample_keeps_the_configuration_of_the_other_windows(states):
+    from fes_ml.sampling.shared_context import reduced_potentials, thermal_energy
+
+    states[1].context.setPositions(pair_positions(0.2))
+    source = states[0].context.getState(getPositions=True)
+    reduced_potentials(states, source.getPositions(), source.getPeriodicBoxVectors(), thermal_energy(states[0]))
+    kept = states[1].context.getState(getPositions=True).getPositions(asNumpy=True).value_in_unit(unit.nanometer)
+    np.testing.assert_allclose(kept, pair_positions(0.2).value_in_unit(unit.nanometer))
+
+
+def test_windows_at_different_temperatures_are_refused(tmp_path, states, reference_platform):
+    states[1] = toy_alchemical_state(harmonic_pair(K[1]), reference_platform, pair_positions(0.12), modifications={"Toy": 1}, temperature=2 * T)
+    with pytest.raises(ValueError, match="same temperature"):
+        _new_fes(tmp_path, states).run_production_batch(niterations=1, nsteps=1)
+
+
+def test_a_finished_batch_returns_its_samples_again(tmp_path, states):
+    fes = _new_fes(tmp_path, states)
+    first = fes.run_production_batch(niterations=2, nsteps=2)
+    assert fes.run_production_batch(niterations=2, nsteps=2) == first
+
+
+def test_a_restart_with_other_modifications_is_refused(tmp_path, states):
+    fes = _new_fes(tmp_path, states, checkpoint_frequency=1)
+    fes._modifications_kwargs = {"Toy:default": {"option": 1}}
+    fes.run_single_state(1, 1, window=0)
+
+    restarted = FES(output_prefix=str(tmp_path / "fes"), restart=False)
+    restarted.alchemical_states = states
+    restarted._provenance = fes.provenance
+    restarted._modifications_kwargs = {"Toy:default": {"option": 2}}
+    with pytest.raises(ValueError, match="mix two Hamiltonians"):
+        restarted.run_single_state(1, 1, window=0)

@@ -3,6 +3,9 @@
 # The protocol decouples benzene in two legs: in vacuum and in water. The result is the vacuum
 # leg minus the water leg, which is the hydration free energy.
 #
+# The sections below describe the water leg. The `legs:` section at the end makes the two legs
+# from them: `water` uses them as they are, and `vacuum` removes the water and the box.
+#
 # Check:    fes-ml validate hydration_benzene.yaml
 # Run:      fes-ml run hydration_benzene.yaml             (all windows of both legs, then MBAR)
 #           fes-ml run hydration_benzene.yaml --window 3  (window 3 of both legs, one job per window)

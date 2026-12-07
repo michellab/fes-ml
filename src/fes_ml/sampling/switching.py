@@ -124,8 +124,14 @@ def dependent_groups(system: _mm.System, path: Sequence[Dict[str, float]]) -> Op
         that is every group of the System, so that the energy of all groups is needed.
     """
     changing = {name for name in path[0] if any(window[name] != path[0][name] for window in path)}
-    groups = {force.getForceGroup() for force in system.getForces() if changing & set(_force_parameters(force))}
-    if groups == {force.getForceGroup() for force in system.getForces()}:
+    groups = set()
+    for force in system.getForces():
+        if changing & set(_force_parameters(force)):
+            groups.add(force.getForceGroup())
+            # PME and Ewald can put the reciprocal-space energy in a group of its own
+            if isinstance(force, _mm.NonbondedForce) and force.getReciprocalSpaceForceGroup() >= 0:
+                groups.add(force.getReciprocalSpaceForceGroup())
+    if groups == {force.getForceGroup() for force in system.getForces()} | groups:
         return None
     return groups
 

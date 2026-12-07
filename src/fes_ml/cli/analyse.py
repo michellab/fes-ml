@@ -142,7 +142,7 @@ def _analyse_switching(path: str) -> "NEQResult":
     from ..io.output import read_switching
 
     data = read_switching(path)
-    result = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K, data.provenance)
+    result = analysis.neq(data.forward_work, data.reverse_work, data.temperature_K, data.provenance, data.lambda_schedule)
     print(f"{data.forward_work.size} forward and {data.reverse_work.size} reverse switches of {data.nsteps} steps at {data.temperature_K:g} K")
     for name in result.estimates:
         print(f"  {name:18s} {result.free_energy(name):.3f} +- {result.uncertainty(name):.3f} kJ/mol")

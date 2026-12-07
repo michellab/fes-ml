@@ -60,6 +60,7 @@ class CheckpointMixin(StatesMixin):
             exchange_attempts=self._exchange_attempts,
             exchange_accepted=self._exchange_accepted,
             exchange_rng=None if self._exchange_rng is None else dict(self._exchange_rng.bit_generator.state),
+            openmm_state=self._openmm_state,
         )
 
     def _apply_checkpoint(self, checkpoint: Checkpoint) -> None:
@@ -93,6 +94,7 @@ class CheckpointMixin(StatesMixin):
         self._replicas = checkpoint.replicas
         self._exchange_attempts = checkpoint.exchange_attempts
         self._exchange_accepted = checkpoint.exchange_accepted
+        self._openmm_state = checkpoint.openmm_state
         self._exchange_rng = None
         if checkpoint.exchange_rng is not None:
             self._exchange_rng = np.random.default_rng()
@@ -148,7 +150,15 @@ class CheckpointMixin(StatesMixin):
         }
         record = provenance.collect([alchemical_state], settings)
         if self.provenance:
-            changed = provenance.differences(self.provenance[0], record)
+            # The first record of this window, if there is one, so that its System is compared too
+            first = next((r for r in self.provenance if r.get("settings", {}).get("window") == window), self.provenance[0])
+            changed = provenance.differences(first, record)
+            hamiltonian = sorted(set(changed) & {"system", *provenance.HAMILTONIAN_SETTINGS})
+            if hamiltonian:
+                raise ValueError(
+                    f"The {', '.join(hamiltonian)} of this run differ from the first record in {self.provenance_file}: "
+                    "the samples would mix two Hamiltonians. Use a new output directory, or start again without restart."
+                )
             if changed:
                 logger.warning(f"The setup of this run differs from its first record in {self.provenance_file}: {changed}")
         self._provenance = [*self.provenance, record]

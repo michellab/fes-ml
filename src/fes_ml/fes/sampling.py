@@ -1,6 +1,7 @@
 """Run the windows: minimisation, equilibration, production, replica exchange and switching."""
 
 import functools
+import io
 import json
 import logging
 import os
@@ -92,15 +93,20 @@ class SamplingMixin(CheckpointMixin):
 
     def _check_states(self) -> None:
         """
-        Raise if the alchemical states have not been created.
+        Raise if the alchemical states have not been created, or have different temperatures.
 
         Raises
         ------
         RuntimeError
             If there are no alchemical states.
+        ValueError
+            If the windows have different temperatures.
         """
         if not self.alchemical_states:
             raise RuntimeError("The alchemical states have not been created. Run `create_alchemical_states` first.")
+        kT = thermal_energy(self.alchemical_states[0])
+        if any(abs(thermal_energy(alc) / kT - 1.0) > 1e-12 for alc in self.alchemical_states):
+            raise ValueError("The windows have different temperatures: give every window the same temperature.")
 
     def _windows(self, window: Optional[int], alchemical_state: Optional[AlchemicalState]) -> List[AlchemicalState]:
         """
@@ -232,15 +238,17 @@ class SamplingMixin(CheckpointMixin):
         U_kl : list of list float
             Potential energies of the sampled configurations evaluated for the various alchemical states.
         """
+        if self.alchemical_states:
+            self._check_states()
         alchemical_state = self._state(window, alchemical_state)
         alchemical_state.activate()
 
         if not self._U_kl:
             self._iter = 0
             self._U_kl = [[] for _ in range(len(self.alchemical_states))]
-        else:
-            # Resuming from a checkpoint: start from its state
-            alchemical_state.simulation.loadState(f"{self.output_prefix}_openmm.chk")
+        elif self._openmm_state is not None:
+            # Resuming from a checkpoint: start from the Simulation state saved with it
+            alchemical_state.simulation.loadState(io.StringIO(self._openmm_state))
 
         logger.info(f"Running production for {alchemical_state} with {niterations} iterations and {nsteps} steps per iteration")
         window = next((i for i, alc in enumerate(self.alchemical_states or []) if alc is alchemical_state), None)
@@ -265,11 +273,15 @@ class SamplingMixin(CheckpointMixin):
 
                 if self.checkpoint_frequency > 0 and (iteration + 1) % self.checkpoint_frequency == 0:
                     self._iter = iteration + 1
+                    # The Simulation state goes in the same file, so the two cannot disagree
+                    state = io.StringIO()
+                    alchemical_state.simulation.saveState(state)
+                    self._openmm_state = state.getvalue()
                     self._save_state()
-                    alchemical_state.simulation.saveState(f"{self.output_prefix}_openmm.chk")
 
         tmp_U_kl = _deepcopy(self._U_kl)
         self._U_kl = None
+        self._openmm_state = None
 
         return tmp_U_kl
 
@@ -302,7 +314,8 @@ class SamplingMixin(CheckpointMixin):
             self._alc_id = 0
             self._U_kln = []
 
-        logger.info(f"Starting production run with {self.alchemical_states[self._alc_id]} with id {self._alc_id}")
+        if self._alc_id < len(self.alchemical_states):
+            logger.info(f"Starting production run with {self.alchemical_states[self._alc_id]} with id {self._alc_id}")
         for alc_id in range(self._alc_id, len(self.alchemical_states)):
             alc = self.alchemical_states[alc_id]
             self._U_kln.append(self.run_single_state(niterations, nsteps, alc, reporters=reporters))
@@ -383,8 +396,6 @@ class SamplingMixin(CheckpointMixin):
         self._check_states()
         states = self.alchemical_states
         kT = thermal_energy(states[0])
-        if any(abs(thermal_energy(alc) / kT - 1.0) > 1e-12 for alc in states):
-            raise ValueError("Replica exchange needs the same temperature in every window.")
 
         if not self._U_kln:
             self._iter = 0

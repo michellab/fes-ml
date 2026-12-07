@@ -274,10 +274,13 @@ def reduced_potentials(states: Sequence[AlchemicalState], positions: Any, box_ve
     """
     energies: List[Optional[float]] = [None] * len(states)
     configured: List[_mm.Context] = []
+    saved: List[Any] = []
     shared: List[SharedContext] = []
     for state in states:
         context = state.context
         if not any(context is done for done in configured):
+            # Keep the configuration of each Context, so that every window continues from its own
+            saved.append(context.getState(getPositions=True))
             context.setPositions(positions)
             context.setPeriodicBoxVectors(*box_vectors)
             configured.append(context)
@@ -298,4 +301,7 @@ def reduced_potentials(states: Sequence[AlchemicalState], positions: Any, box_ve
     for group in shared:
         if group.active is not None:
             group.set_parameters(group.active.parameters or {})
+    for context, state in zip(configured, saved):
+        context.setPeriodicBoxVectors(*state.getPeriodicBoxVectors())
+        context.setPositions(state.getPositions())
     return [float(energy) for energy in energies if energy is not None]

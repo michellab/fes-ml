@@ -144,3 +144,23 @@ def test_groups_that_depend_on_a_lambda_include_torch_and_cv_forces():
 
     assert dependent_groups(system, path("lambda_interpolate")) == {1}
     assert dependent_groups(system, path("lambda_cv")) == {2}
+
+
+def test_groups_that_depend_on_a_lambda_include_the_reciprocal_space_group():
+    system = mm.System()
+    for _ in range(2):
+        system.addParticle(12.0)
+    nonbonded = mm.NonbondedForce()
+    nonbonded.setNonbondedMethod(mm.NonbondedForce.PME)
+    nonbonded.addGlobalParameter("lambda_electrostatics", 1.0)
+    for _ in range(2):
+        nonbonded.addParticle(0.0, 0.3, 0.0)
+    nonbonded.setReciprocalSpaceForceGroup(2)
+    system.addForce(nonbonded)
+    bond = mm.HarmonicBondForce()
+    bond.addBond(0, 1, 0.1, 1000.0)
+    bond.setForceGroup(1)
+    system.addForce(bond)
+
+    path = [{"lambda_electrostatics": 1.0}, {"lambda_electrostatics": 0.0}]
+    assert dependent_groups(system, path) == {0, 2}

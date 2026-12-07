@@ -64,7 +64,9 @@ standard volume (1 mol/L). It is analytical:
 it is negative.
 
 The window files record the restraint (anchors, reference values and force constants). So the
-analysis adds `dG_release` to the complex leg. Put the solvent leg first and the complex leg
+analysis adds `dG_release` to the complex leg. It releases the restraint as it is in the last
+state, where the ligand is decoupled: with λ below 1 there, the force constants are multiplied by
+λ, and with λ = 0 there is no correction. Put the solvent leg first and the complex leg
 second: then two [legs](protocol.md#two-legs) in a protocol file, or
 `fes-ml-analyse --leg solvent ... --leg complex ...`, give `dG_bind` directly.
 

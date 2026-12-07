@@ -633,7 +633,7 @@ class Checkpoint(_Section):
 class Output(_Section):
     """Output files."""
 
-    directory: str = Field(".", description="The output directory, relative to the protocol file.")
+    directory: Optional[str] = Field(None, description="The output directory, relative to the protocol file. Default: results_<name>.")
     trajectory_every: Count = Field(0, description="Steps between trajectory frames. 0 writes none.")
 
 
@@ -743,6 +743,8 @@ class ProtocolModel(_Section):
                 problems.add("execution.windows", "the switching method runs all windows in one job. Use 'all'.")
             if n_windows is not None and n_windows < 2:
                 problems.add("alchemical_groups", "the switching method needs at least two windows (two lambda values): the two end states.")
+            if self.output.trajectory_every:
+                problems.add("output.trajectory_every", "the switching method does not write trajectories. Use 0.")
         if isinstance(selected, list) and n_windows is not None and any(w < 0 or w >= n_windows for w in selected):
             problems.add("execution.windows", f"the schedule has windows 0 to {n_windows - 1}.")
         problems.raise_any()

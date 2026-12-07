@@ -117,7 +117,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `execution.windows` | `all` | The windows that `fes-ml run` runs: `all`, or a list. |
 | `checkpoint.every` | `10` | Iterations between checkpoints. `0` turns them off. |
 | `checkpoint.restart` | `true` | Continue windows from their checkpoints, and skip complete windows. |
-| `output.directory` | `.` | Where the run writes its files. |
+| `output.directory` | `results_<name>` | Where the run writes its files, relative to the protocol file. |
 | `output.trajectory_every` | `0` | Steps between trajectory frames. `0` writes no trajectory. A restart appends to the trajectory, so frames written after the last checkpoint appear twice. |
 | `analysis.discard`, `analysis.decorrelate` | `0`, `true` | The samples that MBAR uses (see [analysis](analysis.md#free-energies-with-mbar)). |
 | `legs` | `{}` | Two legs, each with its changes to the protocol (see below). |
