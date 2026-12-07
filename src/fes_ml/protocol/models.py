@@ -17,6 +17,8 @@ from typing import Annotated, Any, Callable, Dict, List, Optional, Sequence, Tup
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WithJsonSchema, model_validator
 from pydantic_core import PydanticCustomError
 
+from ..alchemical.groups import GROUP_NAME_PATTERN
+
 SCHEMA_VERSION = 2
 
 UNIT_EXAMPLES = {"temperature": "298.15 K", "time": "1 fs", "length": "10 A", "pressure": "1 atm", "rate": "1 /ps", "mass": "3 amu"}
@@ -702,6 +704,8 @@ class ProtocolModel(_Section):
             problems.add("alchemical_groups", "give at least one group, for example {ligand: {atoms: '0-11'}}.")
         windows: Dict[int, str] = {}
         for name, group in groups.items():
+            if not re.fullmatch(GROUP_NAME_PATTERN, name):
+                problems.add(f"alchemical_groups.{name}", "use letters, digits, '_' and '.' only in group names.")
             kind = str(group.selection or "").split()[:1]
             if kind == ["ligand"] and strategy != "openff":
                 problems.add(f"alchemical_groups.{name}.selection", "'ligand' needs the openff strategy. Otherwise, use 'resname LIG'.")

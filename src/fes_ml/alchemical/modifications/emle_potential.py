@@ -243,11 +243,17 @@ class EMLEPotentialModification(BaseModification):
             raise ValueError(f"EMLEPotential needs one NonbondedForce, not {len(nonbonded)}.")
         nonbonded_force = nonbonded[0]
         ml_atoms = set(alchemical_atoms)
+        charges = [nonbonded_force.getParticleParameters(i)[0].value_in_unit(_unit.elementary_charge) for i in range(system.getNumParticles())]
         for offset in range(nonbonded_force.getNumParticleParameterOffsets()):
             _, index, charge_scale, _, _ = nonbonded_force.getParticleParameterOffset(offset)
             if index in ml_atoms and charge_scale != 0.0:
                 raise ValueError("EMLEPotential and ChargeScaling cannot both scale the charges of the same atoms.")
-        charges = [nonbonded_force.getParticleParameters(i)[0].value_in_unit(_unit.elementary_charge) for i in range(system.getNumParticles())]
+            if charge_scale != 0.0 and charges[index] == 0.0:
+                # ChargeScaling of another group keeps its charges in offsets, which EMLE cannot follow
+                raise ValueError(
+                    f"EMLEPotential embeds the ML region in fixed MM charges, but the charge of atom {index} is scaled by "
+                    "another modification. Scale the charges of other groups with a separate run, or not at all."
+                )
         ml_charges = [charges[i] for i in alchemical_atoms]
         if qm_charge is None:
             qm_charge = round(sum(ml_charges))

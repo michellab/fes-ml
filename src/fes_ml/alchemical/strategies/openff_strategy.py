@@ -175,42 +175,39 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         timestep: Union[float, _unit.Quantity],
     ) -> _mm.Integrator:
         """
-        Create an OpenMM integrator.
+        Create the default integrator: a LangevinMiddleIntegrator.
 
         Parameters
         ----------
-        temperature : float or _unit.Quantity
-            The temperature in Kelvin.
-        friction : float or _unit.Quantity
-            The friction coefficient in 1/ps.
-        timestep : float or _unit.Quantity
-            The timestep in ps.
+        temperature : float or openmm.unit.Quantity
+            The temperature, in K if a number.
+        friction : float or openmm.unit.Quantity
+            The friction coefficient, in 1/ps if a number.
+        timestep : float or openmm.unit.Quantity
+            The time step, in ps if a number.
 
         Returns
         -------
-        _mm.Integrator
+        openmm.LangevinMiddleIntegrator
+            The integrator.
 
-            The OpenMM integrator.
+        Raises
+        ------
+        ValueError
+            If a value is not a number or a Quantity.
         """
-        if temperature is not None:
-            if isinstance(temperature, _unit.Quantity):
-                temperature = temperature.value_in_unit(_unit.kelvin)
-            elif not is_number(temperature):
-                raise ValueError("Temperature must be a float or a Quantity.")
-
-            if isinstance(friction, _unit.Quantity):
-                friction = friction.value_in_unit(_unit.picosecond**-1)
-            elif not is_number(friction):
-                raise ValueError("Friction must be a float or a Quantity.")
-
-            if isinstance(timestep, _unit.Quantity):
-                timestep = timestep.value_in_unit(_unit.picosecond)
-            elif not is_number(timestep):
-                raise ValueError("Timestep must be a float or a Quantity.")
-
-            return _mm.LangevinIntegrator(temperature, friction, timestep)
-        else:
-            return _mm.VerletIntegrator(timestep)
+        values = []
+        for name, value, unit in (
+            ("temperature", temperature, _unit.kelvin),
+            ("friction", friction, _unit.picosecond**-1),
+            ("timestep", timestep, _unit.picosecond),
+        ):
+            if isinstance(value, _unit.Quantity):
+                value = value.value_in_unit(unit)
+            elif not is_number(value):
+                raise ValueError(f"The {name} must be a number or a Quantity, not {value!r}.")
+            values.append(value)
+        return _mm.LangevinMiddleIntegrator(*values)
 
     @staticmethod
     def _create_ligand_molecule(sdf_file_ligand: Optional[str], smiles_ligand: Optional[str]) -> _Molecule:

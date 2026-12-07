@@ -22,6 +22,10 @@ AlchemicalAtoms = Union[Sequence[int], Mapping[str, Sequence[int]]]
 
 DEFAULT_GROUP = ModificationName.DEFAULT_GROUP
 
+# Group names are part of OpenMM global parameter names (``lambda_sterics_<group>``), which a
+# '-' would split in the energy expressions
+GROUP_NAME_PATTERN = r"[A-Za-z0-9_.]+"
+
 
 def normalise_alchemical_groups(alchemical_atoms: Optional[AlchemicalAtoms]) -> Dict[str, List[int]]:
     """
@@ -52,7 +56,7 @@ def normalise_alchemical_groups(alchemical_atoms: Optional[AlchemicalAtoms]) -> 
         groups = {DEFAULT_GROUP: _as_atoms(alchemical_atoms, DEFAULT_GROUP)}
 
     for name in groups:
-        ModificationName("Group", name)  # validates the name
+        _check_group_name(name)
     names = list(groups)
     for i, a in enumerate(names):
         for b in names[i + 1 :]:
@@ -62,6 +66,24 @@ def normalise_alchemical_groups(alchemical_atoms: Optional[AlchemicalAtoms]) -> 
                     f"Alchemical groups '{a}' and '{b}' partly overlap (atoms {sorted(set_a & set_b)}). Groups must be identical or disjoint."
                 )
     return groups
+
+
+def _check_group_name(name: Any) -> None:
+    """
+    Raise if ``name`` cannot name an alchemical group.
+
+    Parameters
+    ----------
+    name : Any
+        The group name.
+
+    Raises
+    ------
+    ValueError
+        If the name is not text of letters, digits, '_' and '.'.
+    """
+    if not isinstance(name, str) or not re.fullmatch(GROUP_NAME_PATTERN, name):
+        raise ValueError(f"Invalid group name {name!r}: use letters, digits, '_' and '.'.")
 
 
 def all_alchemical_atoms(groups: Mapping[str, Iterable[int]]) -> List[int]:
@@ -173,8 +195,7 @@ class Group:
 
     def __init__(self, name: str, atoms: Union[Iterable[int], str]) -> None:
         """Create the group (see the class docstring for the parameters)."""
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
-            raise ValueError(f"Invalid group name {name!r}: use letters, digits, '_', '.' and '-'.")
+        _check_group_name(name)
         self.name = name
         self.atoms = parse_atoms(atoms, name)
         self._lambdas: Dict[str, Optional[List[Optional[float]]]] = {}

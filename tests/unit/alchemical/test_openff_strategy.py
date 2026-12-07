@@ -269,16 +269,14 @@ def test_alchemical_atoms(caplog):
 
 def test_integrator():
     langevin = Strategy._create_integrator(300.0 * unit.kelvin, 2.0 / unit.picosecond, 2.0 * unit.femtosecond)
-    assert isinstance(langevin, mm.LangevinIntegrator)
+    assert isinstance(langevin, mm.LangevinMiddleIntegrator)
     assert langevin.getTemperature().value_in_unit(unit.kelvin) == pytest.approx(300.0)
     assert langevin.getFriction().value_in_unit(unit.picosecond**-1) == pytest.approx(2.0)
     assert langevin.getStepSize().value_in_unit(unit.picosecond) == pytest.approx(0.002)
     numbers = Strategy._create_integrator(310, 1.0, 0.001)
     assert numbers.getTemperature().value_in_unit(unit.kelvin) == pytest.approx(310.0)
-    verlet = Strategy._create_integrator(None, 1.0, 0.004)
-    assert isinstance(verlet, mm.VerletIntegrator) and verlet.getStepSize().value_in_unit(unit.picosecond) == pytest.approx(0.004)
-    for arguments, name in ((("hot", 1.0, 0.001), "Temperature"), ((300, "high", 0.001), "Friction"), ((300, 1.0, "short"), "Timestep")):
-        with pytest.raises(ValueError, match=f"{name} must be a float or a Quantity"):
+    for arguments, name in ((("hot", 1.0, 0.001), "temperature"), ((300, "high", 0.001), "friction"), ((300, 1.0, "short"), "timestep")):
+        with pytest.raises(ValueError, match=f"{name} must be a number or a Quantity"):
             Strategy._create_integrator(*arguments)
 
 

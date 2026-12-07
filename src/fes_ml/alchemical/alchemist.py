@@ -246,7 +246,7 @@ class Alchemist:
             frozenset of int or None
                 The ``alchemical_atoms`` of its keyword arguments, else the atoms of its group, else None.
             """
-            atoms = kwargs.get(name, {}).get("alchemical_atoms")
+            atoms = _options_of(name, kwargs).get("alchemical_atoms")
             if atoms is None:
                 atoms = groups.get(name.group)
             return None if atoms is None else frozenset(atoms)
@@ -572,6 +572,7 @@ class Alchemist:
                     f"'{name}' needs a lambda value, but it has none: it was added as a dependency or through "
                     "additional_modifications. Give it a value in the lambda schedule."
                 )
+        options = {name: dict(_options_of(ModificationName(name), modifications_kwargs)) for name in order}
         context = AlchemicalContext(
             tuple(
                 GroupModification(
@@ -580,7 +581,7 @@ class Alchemist:
                     tuple(
                         alchemical_atoms if self._graph.nodes[name]["alchemical_atoms"] is None else self._graph.nodes[name]["alchemical_atoms"]
                     ),
-                    dict(_options_of(ModificationName(name), modifications_kwargs)),
+                    options[name],
                 )
                 for name in order
             )
@@ -589,7 +590,7 @@ class Alchemist:
             node = self._graph.nodes[name]
             modification = node["modification"]
             lambda_value = node["lambda_value"]
-            mod_kwargs = dict(modifications_kwargs.get(name, modifications_kwargs.get(modification.NAME, {})))
+            mod_kwargs = dict(options[name])
             mod_kwargs.pop("alchemical_atoms", None)  # resolved into the node when the graph was built
             atoms = alchemical_atoms if node["alchemical_atoms"] is None else node["alchemical_atoms"]
 

@@ -31,6 +31,7 @@ def test_a_group_holds_its_modifications():
     ("build", "message"),
     [
         (lambda: Group("lig and", atoms=[0]), "Invalid group name"),
+        (lambda: Group("lig-1", atoms=[0]), "Invalid group name"),
         (lambda: Group("g", atoms=[0]).add("LJSoftCore:other", [1.0]), "give the name only"),
         (lambda: Group("g", atoms=[0]).add("LJSoftCore", [1.0]).add("LJSoftCore", [0.0]), "has LJSoftCore already"),
         (lambda: Group("g", atoms=[0]).add("LJSoftCore", ["one"]), "one λ value"),
