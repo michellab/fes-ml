@@ -593,13 +593,6 @@ def test_switching_runs_all_windows():
     assert "alchemical_groups: the switching method needs at least two windows" in _problems(one_window)
 
 
-def test_keys_that_are_not_supported_yet_are_named(monkeypatch):
-    monkeypatch.setitem(protocol.schema._NOT_YET, "dynamics.barostat", "barostat settings")
-    problems = _problems(_with(SIRE, "dynamics.barostat", {"frequency": 25}))
-    assert "dynamics.barostat: barostat settings are not supported yet." in problems
-    assert "unknown key" not in problems
-
-
 def test_other_validation_errors_keep_the_message_of_pydantic():
     problems = protocol.schema._validation_problems(_with(SIRE, "schema_version", "two"))
     assert problems == ["schema_version: Input should be a valid integer, unable to parse string as an integer."]

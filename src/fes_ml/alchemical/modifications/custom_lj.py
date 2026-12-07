@@ -101,7 +101,6 @@ class CustomLJModification(BaseModification):
             for p in force_field_opt.get_parameter_handler("vdW")
         }
 
-        # Get atom types
         labels_opt = force_field_opt.label_molecules(topology_off)
 
         # Get dictionary with the original Lennard-Jones parameters for each atom type
@@ -114,7 +113,6 @@ class CustomLJModification(BaseModification):
             for p in force_field.get_parameter_handler("vdW")
         }
 
-        # Get atom types
         labels_orig = force_field.label_molecules(topology_off)
 
         # Flatten the vdW parameters for all molecules
@@ -135,14 +133,13 @@ class CustomLJModification(BaseModification):
             for i in range(len(orig_vdw_parameters))
         ]
 
-        # Update the Lennard-Jones parameters in a single loop
         alchemical_set = set(alchemical_atoms)
         for index, parameters in enumerate(vdw_parameters):
             if alchemical_atoms_only and index not in alchemical_set or non_alchemical_atoms_only and index in alchemical_set:
                 continue
             custom_nb_force.setParticleParameters(index, parameters)
 
-        # Update name (will override LJSoftCore name)
+        # The name replaces that of LJSoftCore
         custom_nb_force.setName(self.modification_name)
 
         return system

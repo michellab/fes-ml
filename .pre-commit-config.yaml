@@ -10,7 +10,7 @@ repos:
     rev: v2.4.1
     hooks:
       - id: mypy
-        # Checks src/fes_ml with the settings in pyproject.toml (lenient to start; see [tool.mypy])
+        # Checks src/fes_ml with the settings in pyproject.toml
         pass_filenames: false
         args: []
         additional_dependencies: ["numpy", "pydantic>=2"]

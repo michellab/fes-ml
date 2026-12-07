@@ -127,7 +127,7 @@ class LJSoftCoreModification(BaseModification):
             cross_force.setName(f"{self.NAME}Cross:{first}+{second}")
             system.addForce(cross_force)
 
-        # Remove the LJ 12-6 interaction of this group from the NonbondedForce (if 1e-9, the free energies are weirdly wrong)
+        # Remove the LJ 12-6 interaction of this group from the NonbondedForce: epsilon exactly 0, not a small value
         for index in own_atoms:
             charge, sigma, _ = nb_force.getParticleParameters(index)
             nb_force.setParticleParameters(index, charge, sigma, 0.0)
