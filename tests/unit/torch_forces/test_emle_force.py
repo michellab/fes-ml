@@ -175,7 +175,9 @@ def test_lambda_is_a_global_parameter(torch_force):
 
 
 def test_minimisation_runs():
-    context = _emle_context(1.0)
+    # The first step of the minimiser stretches the water to a radius of about 2.4 A, so the PME
+    # cutoff leaves room for it in the 20 A box (emle-engine refuses cutoff + radius > 10 A)
+    context = _emle_context(1.0, pme_cutoff=6.0)
     before = _energy(context)
     mm.LocalEnergyMinimizer.minimize(context, 10.0, 20)
     assert _energy(context) < before
@@ -200,6 +202,43 @@ def test_unknown_options_warn():
     system, topology = _system()
     with pytest.warns(UserWarning, match="mesh_spacing"):
         EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, **OPTIONS, mesh_spacing=1.0)
+
+
+@pytest.mark.parametrize("lam", [0.0, 0.5, 1.0])
+def test_decoupled_lambda_zero(lam):
+    """With lambda_zero="decoupled" the ML atoms have no MM charges at any lambda, and the EMLE
+    force is lambda * E_EMLE: lambda = 0 has no ML-MM electrostatics."""
+    context = _emle_context(lam, lambda_zero="decoupled")
+    system, _ = _system()
+    nonbonded = next(f for f in system.getForces() if isinstance(f, mm.NonbondedForce))
+    for index in ML:
+        _, sigma, epsilon = nonbonded.getParticleParameters(index)
+        nonbonded.setParticleParameters(index, 0.0, sigma, epsilon)
+    energy, forces = _reference(lam, electrostatics="pme", pme_cutoff=PME_CUTOFF_A)
+    assert _energy(context, {1}) == pytest.approx(energy, rel=1e-5, abs=1e-6)
+    assert np.allclose(_forces(context, {1}), forces, rtol=1e-4, atol=1e-4)
+    assert _energy(context, {0}) == pytest.approx(_energy(_context(system), {0}), rel=1e-6, abs=1e-6)
+
+
+def test_lambda_zero_is_checked():
+    system, topology = _system()
+    with pytest.raises(ValueError, match="lambda_zero"):
+        EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, **OPTIONS, lambda_zero="off")
+
+
+def test_model_kwargs_go_to_the_model():
+    """model_kwargs reach the emle-engine model: the energy is that of the model built with them."""
+    energy = _energy(_emle_context(1.0, model_kwargs={"qm_images": True}), {1})
+    reference, _ = _reference(1.0, electrostatics="pme", pme_cutoff=PME_CUTOFF_A, qm_images=True)
+    without, _ = _reference(1.0, electrostatics="pme", pme_cutoff=PME_CUTOFF_A)
+    assert energy == pytest.approx(reference, rel=1e-5, abs=1e-6)
+    assert reference != pytest.approx(without, rel=1e-5, abs=1e-6)
+
+
+def test_model_kwargs_cannot_override_options():
+    system, topology = _system()
+    with pytest.raises(ValueError, match="device"):
+        EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, **OPTIONS, model_kwargs={"device": "cpu"})
 
 
 def test_cutoff_text():

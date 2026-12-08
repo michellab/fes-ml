@@ -8,6 +8,10 @@ between the ML and MM atoms go from full (lambda = 0) to none (lambda = 1). The 
 to a separate force, as with MLInterpolation, so they do not change with lambda. At lambda = 0 the
 System is the MM System; at lambda = 1 the ML-MM electrostatics are EMLE.
 
+With ``lambda_zero="decoupled"``, the MM charges of the ML atoms are zero for all lambda instead,
+so lambda = 0 has no ML-MM electrostatics. That decouples the electrostatics of the ML atoms
+from EMLE directly, for example for a hydration free energy.
+
 If the group also has an MLPotential with ANI-2x or MACE-OFF23, one combined model of emle-engine
 (ANI2xEMLE or MACEEMLE) gives both the in vacuo ML energy and the embedding, in the same force:
 ``lambda_interpolate * E_vac + lambda * E_EMLE``. MLPotential then adds no force of its own, and
@@ -20,7 +24,7 @@ The force is TorchScript, replayed from a CUDA graph on CUDA devices: no Python 
 
 import logging
 import warnings
-from typing import Any, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 import openmm as _mm
@@ -76,7 +80,8 @@ class EMLEPotentialModification(BaseModification):
     """
     EMLE electrostatic embedding of the alchemical atoms.
 
-    lambda = 1 is electrostatic embedding with EMLE, and lambda = 0 is the MM electrostatics. Without
+    lambda = 1 is electrostatic embedding with EMLE, and lambda = 0 is the MM electrostatics, or no
+    ML-MM electrostatics with ``lambda_zero="decoupled"``. Without
     its own lambda, EMLEPotential uses the lambda of the MLInterpolation of its group. It needs
     emle-engine and openmm-torch, and not Sire.
     """
@@ -117,6 +122,8 @@ class EMLEPotentialModification(BaseModification):
         dense_aev: Optional[bool] = None,
         fused_ops: Optional[bool] = None,
         combine_ml: bool = True,
+        lambda_zero: str = "mm",
+        model_kwargs: Optional[Dict[str, Any]] = None,
         torch_force: str = "auto",
         forceGroup: Optional[int] = None,
         *args: Any,
@@ -172,6 +179,14 @@ class EMLEPotentialModification(BaseModification):
         combine_ml : bool, optional, default=True
             With an MLPotential of ANI-2x or MACE-OFF23 in the group, compute the ML energy in the
             same force, with one combined model. False keeps the two forces apart.
+        lambda_zero : str, optional, default="mm"
+            The state at lambda = 0. "mm": the MM electrostatics of the ML atoms, whose MM charges
+            are scaled by ``1 - lambda``. "decoupled": no ML-MM electrostatics, with the MM
+            charges of the ML atoms zero for all lambda.
+        model_kwargs : dict, optional
+            Other options of the emle-engine model: ``EMLE``, or ``ANI2xEMLE`` or ``MACEEMLE``
+            for a combined model, with the names that model takes. They can't set the options
+            that EMLEPotential sets itself.
         torch_force : str, optional, default="auto"
             How OpenMM runs the model: "torchscript" (openmm-torch's ``TorchForce``), "compile"
             (``PythonTorchForce``, from openmm-torch on GitHub, with ``torch.compile``, the
@@ -201,6 +216,8 @@ class EMLEPotentialModification(BaseModification):
             warnings.warn(f"EMLEPotential ignores the options {sorted(kwargs)}.", stacklevel=2)
         if topology is None:
             raise ValueError("EMLEPotential needs the topology, for the elements of the ML atoms.")
+        if lambda_zero not in ("mm", "decoupled"):
+            raise ValueError(f"lambda_zero must be 'mm' or 'decoupled', not {lambda_zero!r}.")
         if not 0.0 < switch_width <= 1.0:
             raise ValueError("switch_width must be more than 0 and at most 1.")
         periodic = system.usesPeriodicBoundaryConditions()
@@ -246,12 +263,18 @@ class EMLEPotentialModification(BaseModification):
         elements = {atom.index: atom.element for atom in topology.atoms()}
         atomic_numbers = [elements[i].atomic_number for i in alchemical_atoms]
 
-        # The MM charges of the ML atoms are (1 - lambda) q: no ML-MM MM electrostatics at lambda = 1
-        if parameter not in [nonbonded.getGlobalParameterName(i) for i in range(nonbonded.getNumGlobalParameters())]:
-            nonbonded.addGlobalParameter(parameter, float(lambda_value))
-        for index, charge in zip(alchemical_atoms, ml_charges):
-            if charge != 0.0:
-                nonbonded.addParticleParameterOffset(parameter, index, -charge, 0.0, 0.0)
+        if lambda_zero == "decoupled":
+            # No MM charges on the ML atoms: the only ML-MM electrostatics are lambda * E_EMLE
+            for index in alchemical_atoms:
+                _, sigma, epsilon = nonbonded.getParticleParameters(index)
+                nonbonded.setParticleParameters(index, 0.0, sigma, epsilon)
+        else:
+            # The MM charges of the ML atoms are (1 - lambda) q: no ML-MM MM electrostatics at lambda = 1
+            if parameter not in [nonbonded.getGlobalParameterName(i) for i in range(nonbonded.getNumGlobalParameters())]:
+                nonbonded.addGlobalParameter(parameter, float(lambda_value))
+            for index, charge in zip(alchemical_atoms, ml_charges):
+                if charge != 0.0:
+                    nonbonded.addParticleParameterOffset(parameter, index, -charge, 0.0, 0.0)
 
         torch_device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         if fused_ops is None:
@@ -273,6 +296,11 @@ class EMLEPotentialModification(BaseModification):
             use_fused_ops=fused_ops,
             **options,
         )
+        model_kwargs = dict(model_kwargs or {})
+        reserved = sorted(set(model_kwargs) & (set(common) | {"model", "method", "emle_model", "emle_method", "mace_model", "dtype"}))
+        if reserved:
+            raise ValueError(f"model_kwargs can't set {reserved}: they are set by EMLEPotential or its own options.")
+        common.update(model_kwargs)
         ml_model = combined_model(self.alchemical_context, group) if combine_ml else None
         if ml_model is None:
             emle = emle_models.EMLE(model=model, method=method, **common)
