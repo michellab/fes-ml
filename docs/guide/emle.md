@@ -29,6 +29,36 @@ At lambda = 0, the System is the MM System. At lambda = 1, the ML-MM electrostat
 Between them, the energy is linear in lambda. The exception is the interaction of the ML region
 with its own periodic images in the MM term, which changes as (1 - lambda)^2.
 
+### Decoupling
+
+With `lambda_zero: decoupled`, the MM charges of the ML atoms are zero for all lambda:
+
+```
+E(lambda) = E_MM[ML charges 0] + lambda E_EMLE
+```
+
+At lambda = 0 the ML atoms have no electrostatics with the MM atoms, so the EMLE embedding is
+decoupled directly, without the MM charges as an intermediate state. For a hydration free
+energy, take lambda from 1 to 0 with `LJSoftCore` at 1, then the Lennard-Jones terms to 0:
+
+```yaml
+alchemical_groups:
+  ligand:
+    atoms: "0-5"
+    modifications:
+      MLInterpolation:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      EMLEPotential:
+        lambdas: [1.0, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0, 0.0, 0.0]
+        lambda_zero: decoupled
+      LJSoftCore:
+        lambdas: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.7, 0.4, 0.0]
+      MLPotential: {name: ani2x}
+```
+
+`MLInterpolation` at 1 in all windows keeps the ML energy of the solute, so its in vacuo energy
+is the same in all windows. `ChargeScaling` is not needed, and it cannot act on the same atoms.
+
 With periodic boundary conditions, EMLE sums the electrostatics over all periodic images with
 PME (`electrostatics="pme"`, the default). `electrostatics="cutoff"` uses a cutoff and a smooth
 switch. Without periodic boundary conditions, EMLE uses all MM atoms.
@@ -156,6 +186,7 @@ needs the torch forces in force groups of their own, which is the default (group
 | `fused_ops` | if they load | the fused CUDA operators of emle-engine |
 | `dense_aev` | `not fused_ops` | the dense features of emle-engine, which a CUDA graph can capture (the cost increases with the cube of the number of ML atoms) |
 | `combine_ml` | `True` | compute the ML energy in the same force, with ANI2xEMLE or MACEEMLE |
+| `lambda_zero` | `"mm"` | the state at lambda = 0: `"mm"`, the MM electrostatics, or `"decoupled"`, no ML-MM electrostatics |
 | `model_kwargs` | `None` | other options of the emle-engine model (`EMLE`, `ANI2xEMLE` or `MACEEMLE`), with the names that model takes |
 | `torch_force` | `"auto"` | `"torchscript"`, `"compile"` or `"auto"` |
 | `forceGroup` | `1` | force group of the EMLE force |

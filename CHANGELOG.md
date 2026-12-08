@@ -6,6 +6,10 @@ All notable changes to fes-ml are listed here.
 
 ### Added
 
+- `lambda_zero` on `EMLEPotential` chooses the state at lambda = 0: `"mm"` (the default, as
+  before), the MM electrostatics of the ML atoms, or `"decoupled"`, no ML-MM electrostatics.
+  With `"decoupled"` the MM charges of the ML atoms are zero for all lambda, so the EMLE
+  embedding can be decoupled directly, for example for a hydration free energy.
 - `model_kwargs` on `EMLEPotential` passes other options to the emle-engine model (`EMLE`,
   `ANI2xEMLE` or `MACEEMLE`), such as those of a newer emle-engine that fes-ml doesn't set
   itself. It can't set the options that `EMLEPotential` sets.
