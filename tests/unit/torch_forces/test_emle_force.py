@@ -175,7 +175,9 @@ def test_lambda_is_a_global_parameter(torch_force):
 
 
 def test_minimisation_runs():
-    context = _emle_context(1.0)
+    # The first step of the minimiser stretches the water to a radius of about 2.4 A, so the PME
+    # cutoff leaves room for it in the 20 A box (emle-engine refuses cutoff + radius > 10 A)
+    context = _emle_context(1.0, pme_cutoff=6.0)
     before = _energy(context)
     mm.LocalEnergyMinimizer.minimize(context, 10.0, 20)
     assert _energy(context) < before
