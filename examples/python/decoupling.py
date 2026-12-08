@@ -48,6 +48,7 @@ def create_states(fes: FES) -> None:
         temperature=298.15 * unit.kelvin,
         pressure=1.0 * unit.atmosphere,
         timestep=1.0 * unit.femtosecond,
+        shared_context=True,  # one System and Context for all windows: much faster
     )
 
 

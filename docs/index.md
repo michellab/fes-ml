@@ -33,6 +33,7 @@ dynamics:
   temperature: 298.15 K
   pressure: 1 atm
   timestep: 1 fs
+  shared_context: true              # one System and Context for all windows: much faster
 
 sampling:
   equilibration: {steps: 100_000}
@@ -76,6 +77,7 @@ fes.create_alchemical_states(
     groups=[ligand],
     smiles_ligand="c1ccccc1",
     smiles_solvent="O",
+    shared_context=True,   # one System and Context for all windows: much faster
 )
 fes.minimize(max_iterations=1000)
 fes.equilibrate(100_000)
