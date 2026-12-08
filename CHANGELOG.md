@@ -4,6 +4,12 @@ All notable changes to fes-ml are listed here.
 
 ## Unreleased
 
+### Added
+
+- `model_kwargs` on `EMLEPotential` passes other options to the emle-engine model (`EMLE`,
+  `ANI2xEMLE` or `MACEEMLE`), such as those of a newer emle-engine that fes-ml doesn't set
+  itself. It can't set the options that `EMLEPotential` sets.
+
 ### Changed
 
 - The examples and the quick starts in the README and the docs use `shared_context`, except

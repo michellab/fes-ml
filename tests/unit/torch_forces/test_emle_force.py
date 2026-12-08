@@ -202,6 +202,21 @@ def test_unknown_options_warn():
         EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, **OPTIONS, mesh_spacing=1.0)
 
 
+def test_model_kwargs_go_to_the_model():
+    """model_kwargs reach the emle-engine model: the energy is that of the model built with them."""
+    energy = _energy(_emle_context(1.0, model_kwargs={"qm_images": True}), {1})
+    reference, _ = _reference(1.0, electrostatics="pme", pme_cutoff=PME_CUTOFF_A, qm_images=True)
+    without, _ = _reference(1.0, electrostatics="pme", pme_cutoff=PME_CUTOFF_A)
+    assert energy == pytest.approx(reference, rel=1e-5, abs=1e-6)
+    assert reference != pytest.approx(without, rel=1e-5, abs=1e-6)
+
+
+def test_model_kwargs_cannot_override_options():
+    system, topology = _system()
+    with pytest.raises(ValueError, match="device"):
+        EMLEPotentialModification().apply(system, ML, 1.0, topology=topology, **OPTIONS, model_kwargs={"device": "cpu"})
+
+
 def test_cutoff_text():
     assert _angstrom("12A") == 12.0 and _angstrom("1.2nm") == pytest.approx(12.0) and _angstrom(9) == 9.0
     with pytest.raises(ValueError):

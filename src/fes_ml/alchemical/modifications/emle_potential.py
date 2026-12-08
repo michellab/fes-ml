@@ -20,7 +20,7 @@ The force is TorchScript, replayed from a CUDA graph on CUDA devices: no Python 
 
 import logging
 import warnings
-from typing import Any, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 import openmm as _mm
@@ -117,6 +117,7 @@ class EMLEPotentialModification(BaseModification):
         dense_aev: Optional[bool] = None,
         fused_ops: Optional[bool] = None,
         combine_ml: bool = True,
+        model_kwargs: Optional[Dict[str, Any]] = None,
         torch_force: str = "auto",
         forceGroup: Optional[int] = None,
         *args: Any,
@@ -172,6 +173,10 @@ class EMLEPotentialModification(BaseModification):
         combine_ml : bool, optional, default=True
             With an MLPotential of ANI-2x or MACE-OFF23 in the group, compute the ML energy in the
             same force, with one combined model. False keeps the two forces apart.
+        model_kwargs : dict, optional
+            Other options of the emle-engine model: ``EMLE``, or ``ANI2xEMLE`` or ``MACEEMLE``
+            for a combined model, with the names that model takes. They can't set the options
+            that EMLEPotential sets itself.
         torch_force : str, optional, default="auto"
             How OpenMM runs the model: "torchscript" (openmm-torch's ``TorchForce``), "compile"
             (``PythonTorchForce``, from openmm-torch on GitHub, with ``torch.compile``, the
@@ -273,6 +278,11 @@ class EMLEPotentialModification(BaseModification):
             use_fused_ops=fused_ops,
             **options,
         )
+        model_kwargs = dict(model_kwargs or {})
+        reserved = sorted(set(model_kwargs) & (set(common) | {"model", "method", "emle_model", "emle_method", "mace_model", "dtype"}))
+        if reserved:
+            raise ValueError(f"model_kwargs can't set {reserved}: they are set by EMLEPotential or its own options.")
+        common.update(model_kwargs)
         ml_model = combined_model(self.alchemical_context, group) if combine_ml else None
         if ml_model is None:
             emle = emle_models.EMLE(model=model, method=method, **common)

@@ -156,6 +156,7 @@ needs the torch forces in force groups of their own, which is the default (group
 | `fused_ops` | if they load | the fused CUDA operators of emle-engine |
 | `dense_aev` | `not fused_ops` | the dense features of emle-engine, which a CUDA graph can capture (the cost increases with the cube of the number of ML atoms) |
 | `combine_ml` | `True` | compute the ML energy in the same force, with ANI2xEMLE or MACEEMLE |
+| `model_kwargs` | `None` | other options of the emle-engine model (`EMLE`, `ANI2xEMLE` or `MACEEMLE`), with the names that model takes |
 | `torch_force` | `"auto"` | `"torchscript"`, `"compile"` or `"auto"` |
 | `forceGroup` | `1` | force group of the EMLE force |
 
