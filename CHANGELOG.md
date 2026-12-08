@@ -2,6 +2,14 @@
 
 All notable changes to fes-ml are listed here.
 
+## Unreleased
+
+### Changed
+
+- The example protocols `hydration_benzene.yaml` and `binding_boresch_template.yaml` use
+  `dynamics.shared_context: true`. For benzene in water, production is about 2.6 times faster
+  and each window builds its System once instead of once for each window.
+
 ## 1.0.0 (2026-12-07)
 
 Everything since 0.2.2. Versions 0.3.0 and 0.4.0 were never published; their changes are

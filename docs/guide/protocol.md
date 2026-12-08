@@ -102,7 +102,7 @@ A quantity is text with a unit, for example `298.15 K`, `1 fs` or `0.002 ps`, `1
 | `dynamics.nonbonded.ewald_error_tolerance` | OpenMM default (`0.0005`) | openmm. The error tolerance of PME. |
 | `dynamics.hydrogen_mass` | none | openmm and openff. Move mass from heavy atoms to their hydrogens, such as `3 amu`, for a longer time step. |
 | `dynamics.platform` | fastest | openmm and sire. The OpenMM platform, for example `CUDA`, in any case. With openff, choose the GPU with `CUDA_VISIBLE_DEVICES`. |
-| `dynamics.shared_context` | `false` | Run all windows in one Context (see [running](running.md#one-context-for-all-windows)). |
+| `dynamics.shared_context` | `false` | Run all windows in one Context (see [running](running.md#one-context-for-all-windows)). Usually much faster: fes-ml builds the System once, and evaluates each sample in all windows without copying positions between Contexts. |
 | `dynamics.mts.slow` | | Multiple time stepping: the modifications whose forces run once per time step, for example `[MLCorrection]` (see [below](#multiple-time-stepping)). |
 | `dynamics.mts.inner_steps` | `2` | How many times the other forces run in one time step. |
 | `sampling.minimisation.max_iterations` | `1000` | `0` minimises until the energy converges. |

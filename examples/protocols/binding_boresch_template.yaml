@@ -46,6 +46,7 @@ dynamics:
   timestep: 1 fs
   nonbonded: {method: pme, cutoff: 10 A, dispersion_correction: true}
   platform: CUDA                    # the name of an OpenMM platform
+  shared_context: true              # one System and Context for all windows: much faster
 
 sampling:
   minimisation: {max_iterations: 1000}
