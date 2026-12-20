@@ -606,6 +606,11 @@ class VdWEmbedding(torch.nn.Module):
     induction energy, so that the embedding modules above scale it with the lambda of the EMLE
     embedding, as the static and induction energies.
 
+    For an EMLE or ANI2xEMLE model whose EMLE has ``set_vdw`` (emle-engine with the van der Waals
+    energy in ``EMLE.forward``), ``vdw`` is installed in it and computed from the same TensorNet
+    pass and Thole matrix as the embedding, as a third EMLE component; otherwise ``vdw`` is called
+    on its own, with a second TensorNet pass.
+
     Parameters
     ----------
     model : torch.nn.Module
@@ -620,6 +625,10 @@ class VdWEmbedding(torch.nn.Module):
         super().__init__()
         self.model = model
         self.vdw = vdw
+        emle = getattr(model, "_emle", model)
+        self.shared = type(model).__name__ in ("EMLE", "ANI2xEMLE") and hasattr(emle, "set_vdw") and hasattr(vdw, "energy_from")
+        if self.shared:
+            emle.set_vdw(vdw)
 
     def forward(
         self,
@@ -643,6 +652,9 @@ class VdWEmbedding(torch.nn.Module):
             preprocess=preprocess,
             use_switching_function=use_switching_function,
         )
-        vdw = self.vdw(xyz_qm, xyz_mm, cell).to(energies.dtype)
         last = energies.shape[0] - 1
+        if self.shared:
+            # The van der Waals energy is the last component: fold it into the induction one
+            return torch.cat([energies[: last - 1], energies[last - 1 : last] + energies[last:]])
+        vdw = self.vdw(xyz_qm, xyz_mm, cell).to(energies.dtype)
         return torch.cat([energies[:last], energies[last:] + vdw.reshape(1)])
