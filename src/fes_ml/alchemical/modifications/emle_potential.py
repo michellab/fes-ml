@@ -126,6 +126,9 @@ class EMLEPotentialModification(BaseModification):
         model_kwargs: Optional[Dict[str, Any]] = None,
         torch_force: str = "auto",
         forceGroup: Optional[int] = None,
+        vdw: Optional[str] = None,
+        vdw_cutoff: Union[str, float] = "12A",
+        vdw_mm_parameters: Optional[Dict[str, Dict[str, List[float]]]] = None,
         *args: Any,
         **kwargs: Any,
     ) -> _mm.System:
@@ -195,6 +198,25 @@ class EMLEPotentialModification(BaseModification):
         forceGroup : int, optional
             The force group of the EMLE force. None puts it in group 1, with the other torch forces
             of fes-ml, so that windows that share a Context can reuse its energy.
+        vdw : str, optional
+            "contmie": replace the Lennard-Jones energy between the ML and MM atoms by the ContMie-XDM
+            energy of emle-engine (``emle.models.ContMieXDM``) at lambda = 1. Its dispersion uses the
+            screened Thole polarizabilities and folded C6 of the TensorNet model (which must have
+            an XDM head and the constants "wall_n", "wall_a" and "damping_b"), and the
+            Lennard-Jones parameters of the System set the wall. The ContMie-XDM energy is scaled
+            by lambda with the static and induction energies, and a CustomNonbondedForce
+            removes lambda times the Lennard-Jones energy between the ML and MM atoms within the
+            cutoff of the NonbondedForce (its long-range correction is kept). Needs a
+            ``tensornet_model`` (``emle_tensornet_model`` for a combined model) in
+            ``model_kwargs``. None keeps the Lennard-Jones energy at every lambda.
+        vdw_cutoff : str or float, optional, default="12A"
+            With ``vdw``, an MM molecule takes part if its heavy atom is within this distance of an
+            ML atom.
+        vdw_mm_parameters : dict, optional
+            With ``vdw``, the polarizabilities (bohr^3) and folded C6 (atomic units) of the atoms of
+            the MM residues, by residue name: ``{"name": {"alpha": [...], "c6": [...]}}``, in the
+            order of the atoms of the residue. Rigid three-site water needs none: its parameters
+            come from the TensorNet model at the geometry of its constraints.
         *args : Any
             Not used.
         **kwargs : Any
@@ -216,6 +238,8 @@ class EMLEPotentialModification(BaseModification):
             warnings.warn(f"EMLEPotential ignores the options {sorted(kwargs)}.", stacklevel=2)
         if topology is None:
             raise ValueError("EMLEPotential needs the topology, for the elements of the ML atoms.")
+        if vdw not in (None, "contmie"):
+            raise ValueError(f"vdw must be None or 'contmie', not {vdw!r}.")
         if lambda_zero not in ("mm", "decoupled"):
             raise ValueError(f"lambda_zero must be 'mm' or 'decoupled', not {lambda_zero!r}.")
         if not 0.0 < switch_width <= 1.0:
@@ -314,6 +338,16 @@ class EMLEPotentialModification(BaseModification):
             dtype = torch.float64 if potential.options.get("precision") == "double" else torch.float32
             emle = emle_models.MACEEMLE(emle_model=model, emle_method=method, mace_model=ml_model, dense_graph=True, dtype=dtype, **common)
 
+        if vdw is not None:
+            tensornet = getattr(getattr(emle, "_emle", emle), "_tensornet", None)
+            if tensornet is None:
+                raise ValueError("vdw='contmie' needs a TensorNet model: set its file in model_kwargs.")
+            contmie = _contmie(
+                tensornet, system, topology, nonbonded, list(alchemical_atoms), atomic_numbers, qm_charge,
+                _angstrom(vdw_cutoff), vdw_mm_parameters or {}, torch_device,
+            )
+            emle = models.VdWEmbedding(emle, contmie)
+
         from .ml_interpolation import MLInterpolationModification
 
         # The lambda of the in vacuo ML energy: that of MLInterpolation, or 1 without it
@@ -345,6 +379,8 @@ class EMLEPotentialModification(BaseModification):
         force.setForceGroup(TORCH_FORCE_GROUP if forceGroup is None else forceGroup)
         force.setName(self.modification_name)
         system.addForce(force)
+        if vdw is not None:
+            system.addForce(_lennard_jones_removal(nonbonded, list(alchemical_atoms), parameter, float(lambda_value)))
         if ml_model is not None:
             logger.debug(f"EMLE force also computes the in vacuo energy of '{ml_model}' (lambda in '{vacuum_parameter or 1}')")
         logger.debug(f"EMLE ({method}, {electrostatics}) on {len(alchemical_atoms)} atoms, lambda in '{parameter}' = {lambda_value}")
@@ -377,3 +413,201 @@ def _angstrom(cutoff: Union[str, float]) -> float:
         if text.lower().endswith(suffix.lower()):
             return float(text[: -len(suffix)]) * scale
     raise ValueError(f"cutoff {cutoff!r} is not a number in Angstrom or text such as '12A'.")
+
+
+def _water_geometry(system: _mm.System, atoms: List[int]) -> np.ndarray:
+    """
+    Return the positions (Angstrom) of a rigid three-site water (O, H, H) from its constraints.
+
+    Parameters
+    ----------
+    system : openmm.System
+        The System, with the O-H and H-H distances of the water as constraints.
+    atoms : list of int
+        The indices of O, H and H.
+
+    Returns
+    -------
+    numpy.ndarray
+        The positions, shape (3, 3): O at the origin, the first H on the x axis.
+    """
+    distances = {}
+    members = set(atoms)
+    for k in range(system.getNumConstraints()):
+        i, j, d = system.getConstraintParameters(k)
+        if i in members and j in members:
+            distances[frozenset((i, j))] = d.value_in_unit(_unit.angstrom)
+    o, h1, h2 = atoms
+    try:
+        r1, r2, r12 = (distances[frozenset(p)] for p in ((o, h1), (o, h2), (h1, h2)))
+    except KeyError:
+        raise ValueError(
+            f"Water {atoms} is not rigid: give the parameters of its residue in vdw_mm_parameters."
+        ) from None
+    cos = (r1**2 + r2**2 - r12**2) / (2 * r1 * r2)
+    return np.array([[0.0, 0.0, 0.0], [r1, 0.0, 0.0], [r2 * cos, r2 * np.sqrt(1 - cos**2), 0.0]])
+
+
+def _contmie(
+    tensornet: Any,
+    system: _mm.System,
+    topology: _mm.app.Topology,
+    nonbonded: _mm.NonbondedForce,
+    ml_atoms: List[int],
+    atomic_numbers: List[int],
+    qm_charge: int,
+    cutoff: float,
+    mm_parameters: Dict[str, Dict[str, List[float]]],
+    device: Any,
+) -> Any:
+    """
+    Return the ContMie-XDM energy of emle-engine between the ML atoms and the MM atoms.
+
+    Parameters
+    ----------
+    tensornet : emle.models.EMLETensorNet
+        The TensorNet model of the EMLE embedding.
+    system : openmm.System
+        The System.
+    topology : openmm.app.Topology
+        Its topology: the bonds give the heavy atom of each hydrogen, the residues the MM molecules.
+    nonbonded : openmm.NonbondedForce
+        The NonbondedForce, for the Lennard-Jones parameters of the wall.
+    ml_atoms : list of int
+        The ML atoms, in the order of the EMLE model.
+    atomic_numbers : list of int
+        Their atomic numbers.
+    qm_charge : int
+        The total charge of the ML atoms.
+    cutoff : float
+        The cutoff (Angstrom) of the MM molecules.
+    mm_parameters : dict
+        The polarizabilities and C6 of MM residues, by residue name (see EMLEPotential.apply).
+    device : torch.device
+        The device of the model.
+
+    Returns
+    -------
+    emle.models.ContMieXDM
+        The module.
+    """
+    from emle.models import ContMieXDM
+
+    atoms = list(topology.atoms())
+    ml_set = set(ml_atoms)
+    mm_atoms = [a.index for a in atoms if a.index not in ml_set]
+    mm_position = {index: k for k, index in enumerate(mm_atoms)}
+    ml_position = {index: k for k, index in enumerate(ml_atoms)}
+
+    # The heavy atom of each hydrogen (itself for a heavy atom)
+    parent = {a.index: a.index for a in atoms}
+    for bond in topology.bonds():
+        for h, x in (bond, bond[::-1]):
+            if h.element is not None and h.element.symbol == "H" and x.element is not None and x.element.symbol != "H":
+                parent[h.index] = x.index
+    for index in ml_atoms:
+        if parent[index] not in ml_set:
+            raise ValueError(f"The heavy atom of ML atom {index} is not an ML atom.")
+
+    def lennard_jones(index: int) -> tuple:
+        _, sigma, epsilon = nonbonded.getParticleParameters(index)
+        return sigma.value_in_unit(_unit.angstrom), epsilon.value_in_unit(_unit.kilocalorie_per_mole)
+
+    alpha = np.zeros(len(mm_atoms))
+    c6 = np.zeros(len(mm_atoms))
+    cache: Dict[tuple, tuple] = {}
+    for residue in topology.residues():
+        indices = [a.index for a in residue.atoms()]
+        if not indices or indices[0] in ml_set:
+            if any(i not in ml_set for i in indices) and any(i in ml_set for i in indices):
+                raise ValueError(f"Residue {residue.name} is partly ML: vdw needs whole ML residues.")
+            continue
+        symbols = [a.element.symbol for a in residue.atoms()]
+        if residue.name in mm_parameters:
+            values = mm_parameters[residue.name]
+            a_res, c_res = np.asarray(values["alpha"], float), np.asarray(values["c6"], float)
+            if len(a_res) != len(indices) or len(c_res) != len(indices):
+                raise ValueError(f"vdw_mm_parameters of {residue.name} must have {len(indices)} values.")
+        elif sorted(symbols) == ["H", "H", "O"]:
+            order = [indices[symbols.index("O")]] + [i for i, s in zip(indices, symbols) if s == "H"]
+            xyz = _water_geometry(system, order)
+            key = tuple(np.round(xyz, 6).ravel())
+            if key not in cache:
+                a_w, c_w = ContMieXDM.molecule_parameters(tensornet, [8, 1, 1], xyz)
+                cache[key] = (a_w.cpu().numpy(), c_w.cpu().numpy())
+            a_w, c_w = cache[key]
+            a_res, c_res = np.zeros(3), np.zeros(3)
+            for k, index in enumerate(order):
+                a_res[indices.index(index)], c_res[indices.index(index)] = a_w[k], c_w[k]
+        else:
+            raise ValueError(f"No polarizabilities and C6 for MM residue {residue.name}: give them in vdw_mm_parameters.")
+        for k, index in enumerate(indices):
+            alpha[mm_position[index]], c6[mm_position[index]] = a_res[k], c_res[k]
+
+    qm_lj = [lennard_jones(i) for i in ml_atoms]
+    mm_lj = [lennard_jones(i) for i in mm_atoms]
+    return ContMieXDM(
+        tensornet,
+        atomic_numbers,
+        [ml_position[parent[i]] for i in ml_atoms],
+        [s for s, _ in qm_lj],
+        [e for _, e in qm_lj],
+        [mm_position[parent[i]] for i in mm_atoms],
+        alpha,
+        c6,
+        [s for s, _ in mm_lj],
+        [e for _, e in mm_lj],
+        qm_charge=qm_charge,
+        cutoff=cutoff,
+        device=device,
+    )
+
+
+def _lennard_jones_removal(nonbonded: _mm.NonbondedForce, ml_atoms: List[int], parameter: str, lambda_value: float) -> _mm.CustomNonbondedForce:
+    """
+    Return a force with minus lambda times the Lennard-Jones energy of the NonbondedForce between the ML and MM atoms.
+
+    It has the cutoff and the switch of the NonbondedForce and no long-range correction, so that at
+    lambda = 1 it cancels the ML-MM Lennard-Jones energy within the cutoff.
+
+    Parameters
+    ----------
+    nonbonded : openmm.NonbondedForce
+        The NonbondedForce.
+    ml_atoms : list of int
+        The ML atoms.
+    parameter : str
+        The global parameter of lambda.
+    lambda_value : float
+        Its value.
+
+    Returns
+    -------
+    openmm.CustomNonbondedForce
+        The force.
+    """
+    force = _mm.CustomNonbondedForce(
+        f"-{parameter}*4*epsilon*((sigma/r)^12-(sigma/r)^6); sigma=0.5*(sigma1+sigma2); epsilon=sqrt(epsilon1*epsilon2)"
+    )
+    force.addGlobalParameter(parameter, lambda_value)
+    force.addPerParticleParameter("sigma")
+    force.addPerParticleParameter("epsilon")
+    for index in range(nonbonded.getNumParticles()):
+        _, sigma, epsilon = nonbonded.getParticleParameters(index)
+        force.addParticle([sigma, epsilon])
+    for k in range(nonbonded.getNumExceptions()):
+        i, j, _, _, _ = nonbonded.getExceptionParameters(k)
+        force.addExclusion(i, j)
+    methods = {
+        _mm.NonbondedForce.NoCutoff: _mm.CustomNonbondedForce.NoCutoff,
+        _mm.NonbondedForce.CutoffNonPeriodic: _mm.CustomNonbondedForce.CutoffNonPeriodic,
+    }
+    force.setNonbondedMethod(methods.get(nonbonded.getNonbondedMethod(), _mm.CustomNonbondedForce.CutoffPeriodic))
+    force.setCutoffDistance(nonbonded.getCutoffDistance())
+    force.setUseSwitchingFunction(nonbonded.getUseSwitchingFunction())
+    force.setSwitchingDistance(nonbonded.getSwitchingDistance())
+    force.setUseLongRangeCorrection(False)
+    ml_set = set(ml_atoms)
+    force.addInteractionGroup(sorted(ml_set), [i for i in range(nonbonded.getNumParticles()) if i not in ml_set])
+    force.setName("EMLEPotentialLennardJones")
+    return force

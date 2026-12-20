@@ -595,3 +595,54 @@ class VacuumCombined(_Embedding):
     def forward(self, positions: torch.Tensor, lambda_vac: torch.Tensor, lambda_emb: torch.Tensor) -> torch.Tensor:
         """Return the energy in kJ/mol."""
         return self.energy(positions, None, lambda_vac, lambda_emb)
+
+
+class VdWEmbedding(torch.nn.Module):
+    """
+    An emle-engine model with a van der Waals energy between the ML and MM atoms added to its
+    embedding energy.
+
+    The energy (Hartree) of ``vdw`` is added to the last component of the model's energies, the
+    induction energy, so that the embedding modules above scale it with the lambda of the EMLE
+    embedding, as the static and induction energies.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The emle-engine model (EMLE, ANI2xEMLE or MACEEMLE).
+    vdw : torch.nn.Module
+        The van der Waals energy, called with the ML and MM positions (Angstrom) and the box
+        vectors (Angstrom, or None), such as ``emle.models.ContMieXDM``.
+    """
+
+    def __init__(self, model: torch.nn.Module, vdw: torch.nn.Module) -> None:
+        """Register the two modules (see the class docstring for the parameters)."""
+        super().__init__()
+        self.model = model
+        self.vdw = vdw
+
+    def forward(
+        self,
+        atomic_numbers: torch.Tensor,
+        charges_mm: torch.Tensor,
+        xyz_qm: torch.Tensor,
+        xyz_mm: torch.Tensor,
+        cell: Optional[torch.Tensor] = None,
+        qm_charge: int = 0,
+        preprocess: bool = False,
+        use_switching_function: bool = False,
+    ) -> torch.Tensor:
+        """Return the energies of the model, with the van der Waals energy in the last one (Hartree)."""
+        energies = self.model(
+            atomic_numbers,
+            charges_mm,
+            xyz_qm,
+            xyz_mm,
+            cell=cell,
+            qm_charge=qm_charge,
+            preprocess=preprocess,
+            use_switching_function=use_switching_function,
+        )
+        vdw = self.vdw(xyz_qm, xyz_mm, cell).to(energies.dtype)
+        last = energies.shape[0] - 1
+        return torch.cat([energies[:last], energies[last:] + vdw.reshape(1)])
