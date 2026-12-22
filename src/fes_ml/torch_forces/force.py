@@ -468,15 +468,17 @@ class PythonComputation:
         static = self._split(*self._inputs)
         stream = torch.cuda.Stream()
         stream.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(stream):
-            self._energy_and_forces(static, self._compiled)  # warm the allocator on the capture stream
+        with _capture_mode(), torch.cuda.stream(stream):
+            # Warm the allocator on the capture stream, and compile the module as it runs in a capture
+            for _ in range(2):
+                self._energy_and_forces(static, self._compiled)
         torch.cuda.current_stream().wait_stream(stream)
         graph = torch.cuda.CUDAGraph()
         try:
-            # A compiled frame that checks torch.cuda.is_current_stream_capturing() (emle-engine
-            # does) would be compiled again inside the capture, which PyTorch 2.14 refuses: it runs
-            # without torch.compile there instead.
-            with _no_recompile(), torch.cuda.graph(graph, pool=torch.cuda.graph_pool_handle()):
+            # A compiled frame that checks torch.cuda.is_current_stream_capturing() would be compiled
+            # again inside the capture, which PyTorch 2.14 refuses: it runs without torch.compile
+            # there instead. The models of emle-engine are already compiled for it (_capture_mode).
+            with _capture_mode(), _no_recompile(), torch.cuda.graph(graph, pool=torch.cuda.graph_pool_handle()):
                 self._outputs = self._energy_and_forces(static, self._compiled)
         except Exception as error:
             logger.warning(
@@ -488,6 +490,23 @@ class PythonComputation:
             return
         self._graph = graph
         self._graph.replay()
+
+
+def _capture_mode() -> Any:
+    """
+    Return a context in which emle-engine's models run as in the capture of a CUDA graph.
+
+    Returns
+    -------
+    contextlib.AbstractContextManager
+        ``emle.models.capture_mode()``, or a context that does nothing if emle-engine is not
+        imported or does not have it.
+    """
+    import contextlib
+    import sys
+
+    capture_mode = getattr(sys.modules.get("emle.models"), "capture_mode", None)
+    return contextlib.nullcontext() if capture_mode is None else capture_mode()
 
 
 def _no_recompile() -> Any:
