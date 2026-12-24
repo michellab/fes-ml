@@ -91,7 +91,7 @@ class EMLEPotentialModification(BaseModification):
     LAMBDA_PARAMETER = "lambda_emle"
     LAMBDA_FROM = "MLInterpolation"
     phase = Phase.POTENTIALS
-    inputs = ("topology",)
+    inputs = ("topology", "mm_dispersion")
 
     # The ML-ML pairs move to a CustomBondForce, so that scaling the ML charges leaves them alone
     pre_dependencies = ["IntraMolecularNonBondedForces"]
@@ -130,6 +130,7 @@ class EMLEPotentialModification(BaseModification):
         vdw: Optional[str] = None,
         vdw_cutoff: Union[str, float] = "12A",
         vdw_mm_parameters: Optional[Union[str, Dict[str, Any]]] = None,
+        mm_dispersion: Optional[np.ndarray] = None,
         *args: Any,
         **kwargs: Any,
     ) -> _mm.System:
@@ -225,6 +226,9 @@ class EMLEPotentialModification(BaseModification):
 
             Rigid three-site water needs none (NaN in a file): its parameters come from the TensorNet
             model at the geometry of its constraints.
+        mm_dispersion : numpy.ndarray, optional
+            The same values, shape (2, n_atoms), given by the openff strategy if a force field has an
+            ``<XDMDispersion>`` section. ``vdw_mm_parameters`` goes before it.
         *args : Any
             Not used.
         **kwargs : Any
@@ -352,7 +356,8 @@ class EMLEPotentialModification(BaseModification):
                 raise ValueError("vdw='contmie' needs a TensorNet model: set its file in model_kwargs.")
             contmie = _contmie(
                 tensornet, system, topology, nonbonded, list(alchemical_atoms), atomic_numbers, qm_charge,
-                _angstrom(vdw_cutoff), vdw_mm_parameters or {}, torch_device,
+                _angstrom(vdw_cutoff), vdw_mm_parameters if vdw_mm_parameters or mm_dispersion is None else mm_dispersion,
+                torch_device,
             )
             emle = models.VdWEmbedding(emle, contmie)
 
@@ -495,7 +500,7 @@ def _contmie(
     atomic_numbers: List[int],
     qm_charge: int,
     cutoff: float,
-    mm_parameters: Union[str, Dict[str, Any]],
+    mm_parameters: Optional[Union[str, Dict[str, Any], np.ndarray]],
     device: Any,
 ) -> Any:
     """
@@ -519,9 +524,9 @@ def _contmie(
         The total charge of the ML atoms.
     cutoff : float
         The cutoff (Angstrom) of the MM molecules.
-    mm_parameters : dict or str
-        The polarizabilities and C6 of MM residues by residue name, or the file of those of each atom
-        (see EMLEPotential.apply).
+    mm_parameters : dict, str or numpy.ndarray, optional
+        The polarizabilities and C6 of MM residues by residue name, or those of each atom as a file or an
+        array (see EMLEPotential.apply).
     device : torch.device
         The device of the model.
 
@@ -552,8 +557,10 @@ def _contmie(
         _, sigma, epsilon = nonbonded.getParticleParameters(index)
         return sigma.value_in_unit(_unit.angstrom), epsilon.value_in_unit(_unit.kilocalorie_per_mole)
 
-    by_atom = _atom_parameters(mm_parameters, len(atoms)) if isinstance(mm_parameters, (str, os.PathLike)) else None
-    by_residue: Dict[str, Any] = {} if isinstance(mm_parameters, (str, os.PathLike)) else mm_parameters
+    by_residue: Dict[str, Any] = mm_parameters if isinstance(mm_parameters, dict) else {}
+    by_atom = _atom_parameters(mm_parameters, len(atoms)) if isinstance(mm_parameters, (str, os.PathLike)) else mm_parameters
+    if isinstance(by_atom, dict):
+        by_atom = None
     alpha = np.zeros(len(mm_atoms))
     c6 = np.zeros(len(mm_atoms))
     cache: Dict[tuple, tuple] = {}
@@ -583,7 +590,10 @@ def _contmie(
             for k, index in enumerate(order):
                 a_res[indices.index(index)], c_res[indices.index(index)] = a_w[k], c_w[k]
         else:
-            raise ValueError(f"No polarizabilities and C6 for MM residue {residue.name}: give them in vdw_mm_parameters.")
+            raise ValueError(
+                f"No polarizabilities and C6 for MM residue {residue.name}: give them in vdw_mm_parameters, "
+                "or use a force field with an <XDMDispersion> section (openff strategy)."
+            )
         for k, index in enumerate(indices):
             alpha[mm_position[index]], c6[mm_position[index]] = a_res[k], c_res[k]
 

@@ -6,6 +6,7 @@ import re as _re
 from copy import deepcopy as _deepcopy
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
+import numpy as _np
 import openmm as _mm
 import openmm.app as _app
 import openmm.unit as _unit
@@ -189,6 +190,28 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
             in_unit(friction, _unit.picosecond**-1, "friction"),
             in_unit(timestep, _unit.picosecond, "timestep"),
         )
+
+    @staticmethod
+    def _xdm_dispersion(interchange: Any) -> _np.ndarray:
+        """
+        Return the XDM parameters of the ``<XDMDispersion>`` section of a force field.
+
+        Parameters
+        ----------
+        interchange : openff.interchange.Interchange
+            The Interchange object, with the collection ``XDMDispersion`` of the plugin of the section.
+
+        Returns
+        -------
+        numpy.ndarray
+            The polarizability (bohr^3) and C6 (atomic units) of each atom, shape (2, n_atoms).
+        """
+        collection = interchange["XDMDispersion"]
+        values = _np.full((2, interchange.topology.n_atoms), _np.nan)
+        for key, potential in collection.key_map.items():
+            p = collection.potentials[potential].parameters
+            values[:, key.atom_indices[0]] = p["alpha"].m_as("bohr ** 3"), p["c6"].m_as("hartree * bohr ** 6")
+        return values
 
     @staticmethod
     def _create_ligand_molecule(sdf_file_ligand: Optional[str], smiles_ligand: Optional[str]) -> _Molecule:
@@ -508,7 +531,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         ffs = forcefields or self._DEFAULT_FORCEFIELDS
         # Use the ligand charges assigned above; without this the force field assigns its own
         charged = [molecules["ligand"]] if molecules["ligand"] is not None and molecules["ligand"].partial_charges is not None else None
-        interchange = _ForceField(*ffs).create_interchange(topology_off, charge_from_molecules=charged)
+        interchange = _ForceField(*ffs, load_plugins=True).create_interchange(topology_off, charge_from_molecules=charged)
 
         # Apply the MDConfig settings to the Interchange object
         mdconfig = _MDConfig()
@@ -553,6 +576,10 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         self._report_system_energy(system, positions)
 
         inputs: Dict[str, Any] = {"original_offxml": lambda group, atoms: ffs, "topology_off": lambda group, atoms: topology_off}
+        if "XDMDispersion" in interchange.collections:
+            # A force field with an <XDMDispersion> section: alpha and C6 of every atom, for EMLEPotential(vdw="contmie")
+            dispersion = self._xdm_dispersion(interchange)
+            inputs["mm_dispersion"] = lambda group, atoms: dispersion
 
         def write_files(state: AlchemicalState) -> None:
             """

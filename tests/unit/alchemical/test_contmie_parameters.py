@@ -88,3 +88,10 @@ def test_by_residue_needs_equal_residues(system):
     """By name, the second LIG has the wrong number of atoms."""
     with pytest.raises(ValueError, match="must have 3 values"):
         system({"LIG": {"alpha": [1.0, 2.0], "c6": [3.0, 4.0]}})
+
+
+def test_array_of_the_force_field(system):
+    """The array that the openff strategy gives."""
+    result = system(np.stack([np.arange(13.0), 10 + np.arange(13.0)]))
+    np.testing.assert_allclose(result.alpha, np.arange(5.0, 13.0))
+    np.testing.assert_allclose(result.c6, np.arange(15.0, 23.0))

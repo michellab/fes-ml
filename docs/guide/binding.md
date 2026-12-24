@@ -115,3 +115,20 @@ of `atoms` (see [selections](groups.md#atom-selections)). Then the complex leg n
 
 [`binding_boresch_template.yaml`](https://github.com/michellab/fes-ml/blob/main/examples/protocols/binding_boresch_template.yaml)
 is a complete template. You supply the input files.
+
+## A complex with the openff strategy
+
+The openff strategy also builds a complex. Give the PDB file of the full system (ligand, protein, water and ions, with
+a box) as the option `topology_pdb`, and a protein force field:
+
+```yaml
+system:
+  strategy: openff
+  ligand: {sdf: ligand.sdf}
+  solvent: {smiles: "[H:2][O:1][H:3]"}
+  force_fields: [ff14sb_off_impropers_0.0.4.offxml, openff_unconstrained-2.0.0.offxml, tip3p.offxml]
+  options: {topology_pdb: /path/to/complex.pdb}
+```
+
+`atoms` of the alchemical group are the atoms of the ligand in the PDB file. For `EMLEPotential` with `vdw: contmie`,
+add a force field with an `<XDMDispersion>` section: it gives the polarizability and C6 of each protein atom.

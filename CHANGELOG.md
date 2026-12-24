@@ -14,7 +14,8 @@ All notable changes to fes-ml are listed here.
   `ANI2xEMLE` or `MACEEMLE`), such as those of a newer emle-engine that fes-ml doesn't set
   itself. It can't set the options that `EMLEPotential` sets.
 - `vdw_mm_parameters` on `EMLEPotential` also takes a `.npz` file with the polarizability and C6 of
-  each atom, for MM molecules such as proteins.
+  each atom, for MM molecules such as proteins. With the openff strategy, a force field with an
+  `<XDMDispersion>` section gives these values itself.
 
 ### Changed
 
