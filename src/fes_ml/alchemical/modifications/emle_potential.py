@@ -23,6 +23,7 @@ The force is TorchScript, replayed from a CUDA graph on CUDA devices: no Python 
 """
 
 import logging
+import os
 import warnings
 from typing import Any, Dict, List, Optional, Union
 
@@ -128,7 +129,7 @@ class EMLEPotentialModification(BaseModification):
         forceGroup: Optional[int] = None,
         vdw: Optional[str] = None,
         vdw_cutoff: Union[str, float] = "12A",
-        vdw_mm_parameters: Optional[Dict[str, Dict[str, List[float]]]] = None,
+        vdw_mm_parameters: Optional[Union[str, Dict[str, Any]]] = None,
         *args: Any,
         **kwargs: Any,
     ) -> _mm.System:
@@ -212,11 +213,18 @@ class EMLEPotentialModification(BaseModification):
         vdw_cutoff : str or float, optional, default="12A"
             With ``vdw``, an MM molecule takes part if its heavy atom is within this distance of an
             ML atom.
-        vdw_mm_parameters : dict, optional
-            With ``vdw``, the polarizabilities (bohr^3) and folded C6 (atomic units) of the atoms of
-            the MM residues, by residue name: ``{"name": {"alpha": [...], "c6": [...]}}``, in the
-            order of the atoms of the residue. Rigid three-site water needs none: its parameters
-            come from the TensorNet model at the geometry of its constraints.
+        vdw_mm_parameters : dict or str, optional
+            With ``vdw``, the polarizabilities (bohr^3) and folded C6 (atomic units) of the MM atoms,
+            in one of two forms:
+
+            - by residue name: ``{"name": {"alpha": [...], "c6": [...]}}``, in the order of the atoms
+              of the residue;
+            - by atom: a NumPy ``.npz`` file with the arrays ``alpha`` and ``c6``, one value for each
+              atom of the System. The values of the ML atoms are not used. Residues with the same
+              name can then have different atoms, such as the terminal residues of a protein.
+
+            Rigid three-site water needs none (NaN in a file): its parameters come from the TensorNet
+            model at the geometry of its constraints.
         *args : Any
             Not used.
         **kwargs : Any
@@ -448,6 +456,36 @@ def _water_geometry(system: _mm.System, atoms: List[int]) -> np.ndarray:
     return np.array([[0.0, 0.0, 0.0], [r1, 0.0, 0.0], [r2 * cos, r2 * np.sqrt(1 - cos**2), 0.0]])
 
 
+def _atom_parameters(path: Union[str, "os.PathLike[str]"], n_atoms: int) -> np.ndarray:
+    """
+    Read the polarizabilities and C6 of each atom of a System from a file.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        A NumPy ``.npz`` file with the arrays ``alpha`` (bohr^3) and ``c6`` (atomic units).
+    n_atoms : int
+        The number of atoms of the System.
+
+    Returns
+    -------
+    numpy.ndarray
+        alpha and C6, shape (2, n_atoms). NaN: no value for this atom.
+
+    Raises
+    ------
+    ValueError
+        If an array is missing or does not have one value for each atom.
+    """
+    with np.load(path) as data:
+        if not {"alpha", "c6"} <= set(data.files):
+            raise ValueError(f"{path} must have the arrays alpha and c6.")
+        values = [np.asarray(data[name], dtype=float) for name in ("alpha", "c6")]
+    if any(v.shape != (n_atoms,) for v in values):
+        raise ValueError(f"alpha and c6 of {path} must have {n_atoms} values, one for each atom of the System.")
+    return np.stack(values)
+
+
 def _contmie(
     tensornet: Any,
     system: _mm.System,
@@ -457,7 +495,7 @@ def _contmie(
     atomic_numbers: List[int],
     qm_charge: int,
     cutoff: float,
-    mm_parameters: Dict[str, Dict[str, List[float]]],
+    mm_parameters: Union[str, Dict[str, Any]],
     device: Any,
 ) -> Any:
     """
@@ -481,8 +519,9 @@ def _contmie(
         The total charge of the ML atoms.
     cutoff : float
         The cutoff (Angstrom) of the MM molecules.
-    mm_parameters : dict
-        The polarizabilities and C6 of MM residues, by residue name (see EMLEPotential.apply).
+    mm_parameters : dict or str
+        The polarizabilities and C6 of MM residues by residue name, or the file of those of each atom
+        (see EMLEPotential.apply).
     device : torch.device
         The device of the model.
 
@@ -513,6 +552,8 @@ def _contmie(
         _, sigma, epsilon = nonbonded.getParticleParameters(index)
         return sigma.value_in_unit(_unit.angstrom), epsilon.value_in_unit(_unit.kilocalorie_per_mole)
 
+    by_atom = _atom_parameters(mm_parameters, len(atoms)) if isinstance(mm_parameters, (str, os.PathLike)) else None
+    by_residue: Dict[str, Any] = {} if isinstance(mm_parameters, (str, os.PathLike)) else mm_parameters
     alpha = np.zeros(len(mm_atoms))
     c6 = np.zeros(len(mm_atoms))
     cache: Dict[tuple, tuple] = {}
@@ -523,8 +564,10 @@ def _contmie(
                 raise ValueError(f"Residue {residue.name} is partly ML: vdw needs whole ML residues.")
             continue
         symbols = [a.element.symbol for a in residue.atoms()]
-        if residue.name in mm_parameters:
-            values = mm_parameters[residue.name]
+        if by_atom is not None and np.isfinite(by_atom[:, indices]).all():
+            a_res, c_res = by_atom[:, indices]
+        elif residue.name in by_residue:
+            values = by_residue[residue.name]
             a_res, c_res = np.asarray(values["alpha"], float), np.asarray(values["c6"], float)
             if len(a_res) != len(indices) or len(c_res) != len(indices):
                 raise ValueError(f"vdw_mm_parameters of {residue.name} must have {len(indices)} values.")

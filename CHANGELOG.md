@@ -13,6 +13,8 @@ All notable changes to fes-ml are listed here.
 - `model_kwargs` on `EMLEPotential` passes other options to the emle-engine model (`EMLE`,
   `ANI2xEMLE` or `MACEEMLE`), such as those of a newer emle-engine that fes-ml doesn't set
   itself. It can't set the options that `EMLEPotential` sets.
+- `vdw_mm_parameters` on `EMLEPotential` also takes a `.npz` file with the polarizability and C6 of
+  each atom, for MM molecules such as proteins.
 
 ### Changed
 
