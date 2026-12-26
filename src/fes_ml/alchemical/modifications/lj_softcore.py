@@ -4,6 +4,7 @@ import logging
 from typing import Any, Dict, List, Optional, Union
 
 import openmm as _mm
+import openmm.unit as _unit
 
 from .base_modification import BaseModification, Phase, boundary_exceptions, copy_nonbonded_exclusions, nonbonded_force
 from .intramolecular import IntraMolecularNonBondedExceptionsModification, IntraMolecularNonBondedForcesModification
@@ -84,6 +85,9 @@ class LJSoftCoreModification(BaseModification):
 
         # Read sigma and epsilon before this group's epsilon is zeroed in the NonbondedForce
         parameters = [nb_force.getParticleParameters(index)[1:] for index in range(system.getNumParticles())]
+        # sigma = 0 (hydroxyl hydrogens of ff14SB, always with epsilon = 0) gives NaN in the long-range correction
+        none = 0.0 * _unit.kilojoule_per_mole
+        parameters = [(sigma if epsilon > none else 1.0 * _unit.angstrom, epsilon) for sigma, epsilon in parameters]
 
         own_parameter = str(self.lambda_parameter)
         soft_core_force = self._softcore_force(nb_force, {own_parameter: lambda_value}, *options)

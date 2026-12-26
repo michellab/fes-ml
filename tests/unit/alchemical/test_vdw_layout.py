@@ -39,3 +39,23 @@ def test_ljpme_is_refused_with_a_clear_error():
     nonbonded.setNonbondedMethod(mm.NonbondedForce.LJPME)
     with pytest.raises(ValueError, match="does not support LJPME"):
         LJSoftCoreModification().apply(system, [0, 1], 0.5)
+
+
+def test_atoms_without_lennard_jones_can_have_a_zero_sigma():
+    """ff14SB gives sigma = epsilon = 0 to hydroxyl hydrogens; the long-range correction was NaN with them."""
+    energies = []
+    for sigma in (0.0, 0.1):
+        system = mm.System()
+        system.setDefaultPeriodicBoxVectors(mm.Vec3(3, 0, 0), mm.Vec3(0, 3, 0), mm.Vec3(0, 0, 3))
+        nonbonded = mm.NonbondedForce()
+        nonbonded.setNonbondedMethod(mm.NonbondedForce.CutoffPeriodic)
+        for parameters in ((0.0, 0.3, 0.5), (0.0, 0.3, 0.5), (0.0, sigma, 0.0), (0.0, sigma, 0.0)):
+            system.addParticle(12.0)
+            nonbonded.addParticle(*parameters)
+        system.addForce(nonbonded)
+        LJSoftCoreModification().apply(system, [0], 0.5)
+        context = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
+        context.setPositions([mm.Vec3(0.35 * i, 0, 0) for i in range(4)])
+        energies.append(context.getState(getEnergy=True).getPotentialEnergy()._value)
+    assert energies[0] == pytest.approx(energies[1])
+    assert energies[0] != 0
