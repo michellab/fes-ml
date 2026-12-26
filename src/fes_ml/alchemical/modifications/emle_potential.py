@@ -228,7 +228,8 @@ class EMLEPotentialModification(BaseModification):
             model at the geometry of its constraints.
         mm_dispersion : numpy.ndarray, optional
             The same values, shape (2, n_atoms), given by the openff strategy if a force field has an
-            ``<XDMDispersion>`` section. ``vdw_mm_parameters`` goes before it.
+            ``<XDMDispersion>`` section. ``vdw_mm_parameters`` goes before it. A third row has the amplitude
+            of the wall of each heavy atom, from an ``<XDMWall>`` section. NaN: "wall_a" of the model.
         *args : Any
             Not used.
         **kwargs : Any
@@ -563,6 +564,7 @@ def _contmie(
         by_atom = None
     alpha = np.zeros(len(mm_atoms))
     c6 = np.zeros(len(mm_atoms))
+    wall = np.full(len(mm_atoms), np.nan)
     cache: Dict[tuple, tuple] = {}
     for residue in topology.residues():
         indices = [a.index for a in residue.atoms()]
@@ -571,8 +573,10 @@ def _contmie(
                 raise ValueError(f"Residue {residue.name} is partly ML: vdw needs whole ML residues.")
             continue
         symbols = [a.element.symbol for a in residue.atoms()]
-        if by_atom is not None and np.isfinite(by_atom[:, indices]).all():
-            a_res, c_res = by_atom[:, indices]
+        if by_atom is not None and len(by_atom) > 2:
+            wall[[mm_position[i] for i in indices]] = by_atom[2, indices]
+        if by_atom is not None and np.isfinite(by_atom[:2, indices]).all():
+            a_res, c_res = by_atom[:2, indices]
         elif residue.name in by_residue:
             values = by_residue[residue.name]
             a_res, c_res = np.asarray(values["alpha"], float), np.asarray(values["c6"], float)
@@ -597,6 +601,9 @@ def _contmie(
         for k, index in enumerate(indices):
             alpha[mm_position[index]], c6[mm_position[index]] = a_res[k], c_res[k]
 
+    options = {}
+    if np.isfinite(wall).any():
+        options["a"] = np.where(np.isfinite(wall), wall, float(tensornet.constants["wall_a"]))
     qm_lj = [lennard_jones(i) for i in ml_atoms]
     mm_lj = [lennard_jones(i) for i in mm_atoms]
     return ContMieXDM(
@@ -613,6 +620,7 @@ def _contmie(
         qm_charge=qm_charge,
         cutoff=cutoff,
         device=device,
+        **options,
     )
 
 

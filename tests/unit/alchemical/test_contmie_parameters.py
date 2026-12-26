@@ -15,6 +15,12 @@ from fes_ml.alchemical.modifications.emle_potential import _contmie
 WATER = ([5.0, 1.0, 1.0], [30.0, 0.5, 0.5])
 
 
+class Model:
+    """In place of the TensorNet model."""
+
+    constants = {"wall_a": 1.04}
+
+
 class Recorder:
     """In place of ContMieXDM: keeps the parameters it is given."""
 
@@ -46,7 +52,7 @@ def system(monkeypatch):
         force.addParticle(0.0, 0.3, 0.5)
     for i, j, d in ((10, 11, 0.09572), (10, 12, 0.09572), (11, 12, 0.15139)):
         system.addConstraint(i, j, d)
-    return lambda parameters: _contmie(None, system, topology, force, list(range(5)), [6, 1, 1, 1, 1], 0, 12.0, parameters, None)
+    return lambda parameters: _contmie(Model, system, topology, force, list(range(5)), [6, 1, 1, 1, 1], 0, 12.0, parameters, None)
 
 
 def write(path, alpha, c6):
@@ -95,3 +101,22 @@ def test_array_of_the_force_field(system):
     result = system(np.stack([np.arange(13.0), 10 + np.arange(13.0)]))
     np.testing.assert_allclose(result.alpha, np.arange(5.0, 13.0))
     np.testing.assert_allclose(result.c6, np.arange(15.0, 23.0))
+
+
+def test_wall_of_the_force_field(system, monkeypatch):
+    """A third row has the amplitude of the wall; an atom without one gets that of the model."""
+    given = {}
+
+    class Wall(Recorder):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            given.clear()
+            given.update(kwargs)
+
+    monkeypatch.setattr(emle_models, "ContMieXDM", Wall)
+    values = np.stack([np.arange(13.0), 10 + np.arange(13.0), np.full(13, np.nan)])
+    system(values)
+    assert "a" not in given
+    values[2, [5, 7]] = 0.8, 0.9
+    system(values)
+    np.testing.assert_allclose(given["a"], [0.8, 1.04, 0.9, 1.04, 1.04, 1.04, 1.04, 1.04])

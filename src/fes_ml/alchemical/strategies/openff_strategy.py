@@ -194,7 +194,7 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
     @staticmethod
     def _xdm_dispersion(interchange: Any) -> _np.ndarray:
         """
-        Return the XDM parameters of the ``<XDMDispersion>`` section of a force field.
+        Return the XDM parameters of the ``<XDMDispersion>`` section of a force field, and the wall of ``<XDMWall>``.
 
         Parameters
         ----------
@@ -204,13 +204,18 @@ class OpenFFCreationStrategy(AlchemicalStateCreationStrategy):
         Returns
         -------
         numpy.ndarray
-            The polarizability (bohr^3) and C6 (atomic units) of each atom, shape (2, n_atoms).
+            The polarizability (bohr^3) and C6 (atomic units) of each atom, shape (2, n_atoms). With an ``<XDMWall>``
+            section there is a third row, the amplitude of the ContMie wall; it is NaN for an atom without a match.
         """
         collection = interchange["XDMDispersion"]
-        values = _np.full((2, interchange.topology.n_atoms), _np.nan)
+        wall = "XDMWall" in interchange.collections
+        values = _np.full((3 if wall else 2, interchange.topology.n_atoms), _np.nan)
         for key, potential in collection.key_map.items():
             p = collection.potentials[potential].parameters
-            values[:, key.atom_indices[0]] = p["alpha"].m_as("bohr ** 3"), p["c6"].m_as("hartree * bohr ** 6")
+            values[:2, key.atom_indices[0]] = p["alpha"].m_as("bohr ** 3"), p["c6"].m_as("hartree * bohr ** 6")
+        if wall:
+            for key, potential in interchange["XDMWall"].key_map.items():
+                values[2, key.atom_indices[0]] = interchange["XDMWall"].potentials[potential].parameters["a"].m
         return values
 
     @staticmethod

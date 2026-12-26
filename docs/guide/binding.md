@@ -126,9 +126,13 @@ system:
   strategy: openff
   ligand: {sdf: ligand.sdf}
   solvent: {smiles: "[H:2][O:1][H:3]"}
-  force_fields: [ff14sb_off_impropers_0.0.4.offxml, openff_unconstrained-2.0.0.offxml, tip3p.offxml]
+  force_fields: [openff_unconstrained-2.0.0.offxml, ff14sb_off_impropers_0.0.4.offxml, tip3p.offxml]
   options: {topology_pdb: /path/to/complex.pdb}
 ```
 
+The order matters: the last match wins. With ff14SB before OpenFF, the protein has the charges of ff14SB, but the
+Lennard-Jones and bonded terms of OpenFF.
+
 `atoms` of the alchemical group are the atoms of the ligand in the PDB file. For `EMLEPotential` with `vdw: contmie`,
-add a force field with an `<XDMDispersion>` section: it gives the polarizability and C6 of each protein atom.
+add a force field with an `<XDMDispersion>` section: it gives the polarizability and C6 of each protein atom. An
+`<XDMWall>` section gives the height of the ContMie wall for each atom type.
