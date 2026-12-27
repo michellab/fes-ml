@@ -130,6 +130,7 @@ class EMLEPotentialModification(BaseModification):
         vdw: Optional[str] = None,
         vdw_cutoff: Union[str, float] = "12A",
         vdw_mm_parameters: Optional[Union[str, Dict[str, Any]]] = None,
+        vdw_parameters: Optional[str] = None,
         mm_dispersion: Optional[np.ndarray] = None,
         *args: Any,
         **kwargs: Any,
@@ -226,8 +227,20 @@ class EMLEPotentialModification(BaseModification):
 
             Rigid three-site water needs none (NaN in a file): its parameters come from the TensorNet
             model at the geometry of its constraints.
+        vdw_parameters : str, optional
+            With ``vdw``, a NumPy ``.npz`` file with all parameters of the energy, in place of those of the
+            TensorNet model and of the force field. Arrays with one value for each atom of the System, ML atoms too:
+
+            - ``alpha`` (bohr^3), ``c6`` (atomic units) and ``ratio`` (bohr): the dispersion, with
+              C8_ij = 3 C6_ij ratio_i ratio_j, such as that of D4;
+            - ``wall``: the amplitude of the wall of each heavy MM atom;
+            - ``group`` (integer): the MM atoms of the three-body dispersion (``emle.models.ThreeBodyDispersion``).
+              Trios with two atoms of one group are left out, and atoms with a negative group take no part.
+
+            Numbers: ``n``, ``damping``, ``three_body_damping`` (1 / Angstrom), ``three_body_cutoff`` (Angstrom) and
+            ``three_body_atoms``, the length of the list of near MM atoms.
         mm_dispersion : numpy.ndarray, optional
-            The same values, shape (2, n_atoms), given by the openff strategy if a force field has an
+            The same values as ``vdw_mm_parameters``, shape (2, n_atoms), given by the openff strategy if a force field has an
             ``<XDMDispersion>`` section. ``vdw_mm_parameters`` goes before it. A third row has the amplitude
             of the wall of each heavy atom, from an ``<XDMWall>`` section. NaN: "wall_a" of the model.
         *args : Any
@@ -358,7 +371,7 @@ class EMLEPotentialModification(BaseModification):
             contmie = _contmie(
                 tensornet, system, topology, nonbonded, list(alchemical_atoms), atomic_numbers, qm_charge,
                 _angstrom(vdw_cutoff), vdw_mm_parameters if vdw_mm_parameters or mm_dispersion is None else mm_dispersion,
-                torch_device,
+                torch_device, vdw_parameters,
             )
             emle = models.VdWEmbedding(emle, contmie)
 
@@ -492,6 +505,65 @@ def _atom_parameters(path: Union[str, "os.PathLike[str]"], n_atoms: int) -> np.n
     return np.stack(values)
 
 
+def _all_parameters(path: Union[str, "os.PathLike[str]"], n_atoms: int) -> Dict[str, np.ndarray]:
+    """
+    Read all parameters of the ContMie-XDM energy from a file (``vdw_parameters`` of EMLEPotential.apply).
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The NumPy ``.npz`` file.
+    n_atoms : int
+        The number of atoms of the System.
+
+    Returns
+    -------
+    dict of numpy.ndarray
+        The arrays of the file.
+
+    Raises
+    ------
+    ValueError
+        If an array is missing or does not have one value for each atom.
+    """
+    by_atom = ("alpha", "c6", "ratio", "wall", "group")
+    numbers = ("n", "damping", "three_body_damping", "three_body_cutoff", "three_body_atoms")
+    with np.load(path) as data:
+        missing = [k for k in by_atom + numbers if k not in data.files]
+        if missing:
+            raise ValueError(f"{path} does not have {', '.join(missing)}.")
+        values = {k: np.asarray(data[k]) for k in by_atom + numbers}
+    wrong = [k for k in by_atom if values[k].shape != (n_atoms,)]
+    if wrong:
+        raise ValueError(f"{', '.join(wrong)} of {path} must have {n_atoms} values, one for each atom of the System.")
+    return values
+
+
+def _heavy_atom_values(values: np.ndarray, parent: Dict[int, int]) -> np.ndarray:
+    """Give each hydrogen the value of its heavy atom (``parent``: the heavy atom of each atom)."""
+    return values[[parent[i] for i in range(len(values))]]
+
+
+def _three_body(values: Dict[str, np.ndarray], ml_atoms: List[int], mm_atoms: List[int], device: Any) -> Any:
+    """Return the three-body dispersion for the parameters of ``_all_parameters``, or None if no MM atom takes part."""
+    group = values["group"][mm_atoms].astype(int)
+    if (group < 0).all():
+        return None
+    from emle.models import ThreeBodyDispersion
+
+    return ThreeBodyDispersion(
+        values["alpha"][ml_atoms],
+        values["c6"][ml_atoms],
+        values["alpha"][mm_atoms],
+        values["c6"][mm_atoms],
+        group,
+        b=float(values["three_body_damping"]),
+        cutoff=float(values["three_body_cutoff"]),
+        max_atoms=int(values["three_body_atoms"]),
+        device=device,
+    )
+
+
 def _contmie(
     tensornet: Any,
     system: _mm.System,
@@ -503,6 +575,7 @@ def _contmie(
     cutoff: float,
     mm_parameters: Optional[Union[str, Dict[str, Any], np.ndarray]],
     device: Any,
+    parameters: Optional[Union[str, "os.PathLike[str]"]] = None,
 ) -> Any:
     """
     Return the ContMie-XDM energy of emle-engine between the ML atoms and the MM atoms.
@@ -530,6 +603,8 @@ def _contmie(
         array (see EMLEPotential.apply).
     device : torch.device
         The device of the model.
+    parameters : str or os.PathLike, optional
+        A file with all parameters, which goes before the others (``vdw_parameters`` of EMLEPotential.apply).
 
     Returns
     -------
@@ -557,6 +632,39 @@ def _contmie(
     def lennard_jones(index: int) -> tuple:
         _, sigma, epsilon = nonbonded.getParticleParameters(index)
         return sigma.value_in_unit(_unit.angstrom), epsilon.value_in_unit(_unit.kilocalorie_per_mole)
+
+    def build(alpha: Any, c6: Any, **options: Any) -> Any:
+        qm_lj = [lennard_jones(i) for i in ml_atoms]
+        mm_lj = [lennard_jones(i) for i in mm_atoms]
+        return ContMieXDM(
+            tensornet,
+            atomic_numbers,
+            [ml_position[parent[i]] for i in ml_atoms],
+            [s for s, _ in qm_lj],
+            [e for _, e in qm_lj],
+            [mm_position[parent[i]] for i in mm_atoms],
+            alpha,
+            c6,
+            [s for s, _ in mm_lj],
+            [e for _, e in mm_lj],
+            qm_charge=qm_charge,
+            cutoff=cutoff,
+            device=device,
+            **options,
+        )
+
+    if parameters is not None:
+        values = _all_parameters(parameters, len(atoms))
+        return build(
+            values["alpha"][mm_atoms],
+            values["c6"][mm_atoms],
+            n=float(values["n"]),
+            b=float(values["damping"]),
+            a=_heavy_atom_values(values["wall"], parent)[mm_atoms],
+            qm_dispersion=tuple(values[k][ml_atoms] for k in ("alpha", "c6", "ratio")),
+            mm_ratio=values["ratio"][mm_atoms],
+            three_body=_three_body(values, ml_atoms, mm_atoms, device),
+        )
 
     by_residue: Dict[str, Any] = mm_parameters if isinstance(mm_parameters, dict) else {}
     by_atom = _atom_parameters(mm_parameters, len(atoms)) if isinstance(mm_parameters, (str, os.PathLike)) else mm_parameters
@@ -604,24 +712,7 @@ def _contmie(
     options = {}
     if np.isfinite(wall).any():
         options["a"] = np.where(np.isfinite(wall), wall, float(tensornet.constants["wall_a"]))
-    qm_lj = [lennard_jones(i) for i in ml_atoms]
-    mm_lj = [lennard_jones(i) for i in mm_atoms]
-    return ContMieXDM(
-        tensornet,
-        atomic_numbers,
-        [ml_position[parent[i]] for i in ml_atoms],
-        [s for s, _ in qm_lj],
-        [e for _, e in qm_lj],
-        [mm_position[parent[i]] for i in mm_atoms],
-        alpha,
-        c6,
-        [s for s, _ in mm_lj],
-        [e for _, e in mm_lj],
-        qm_charge=qm_charge,
-        cutoff=cutoff,
-        device=device,
-        **options,
-    )
+    return build(alpha, c6, **options)
 
 
 def _lennard_jones_removal(nonbonded: _mm.NonbondedForce, ml_atoms: List[int], parameter: str, lambda_value: float) -> _mm.CustomNonbondedForce:

@@ -52,7 +52,7 @@ def system(monkeypatch):
         force.addParticle(0.0, 0.3, 0.5)
     for i, j, d in ((10, 11, 0.09572), (10, 12, 0.09572), (11, 12, 0.15139)):
         system.addConstraint(i, j, d)
-    return lambda parameters: _contmie(Model, system, topology, force, list(range(5)), [6, 1, 1, 1, 1], 0, 12.0, parameters, None)
+    return lambda values, **options: _contmie(Model, system, topology, force, list(range(5)), [6, 1, 1, 1, 1], 0, 12.0, values, None, **options)
 
 
 def write(path, alpha, c6):
@@ -120,3 +120,40 @@ def test_wall_of_the_force_field(system, monkeypatch):
     values[2, [5, 7]] = 0.8, 0.9
     system(values)
     np.testing.assert_allclose(given["a"], [0.8, 1.04, 0.9, 1.04, 1.04, 1.04, 1.04, 1.04])
+
+
+def test_all_parameters(system, tmp_path, monkeypatch):
+    """A file with all parameters goes before the model and the force field."""
+    if not hasattr(emle_models, "ThreeBodyDispersion"):
+        pytest.skip("this emle-engine has no ThreeBodyDispersion")
+    given = {}
+
+    class All(Recorder):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            given.clear()
+            given.update(kwargs)
+
+    monkeypatch.setattr(emle_models, "ContMieXDM", All)
+    values = dict(
+        alpha=1 + np.arange(13.0), c6=10 + np.arange(13.0), ratio=2 + np.arange(13.0) / 10,
+        wall=np.where(np.isin(np.arange(13), [5, 7, 10]), 0.8 + np.arange(13) / 100, np.nan),
+        group=np.array([-1] * 5 + [0, 0, 1, 1, 1, -1, -1, -1]),
+        n=9.4, damping=6.28, three_body_damping=2.7, three_body_cutoff=9.0, three_body_atoms=4,
+    )
+    path = tmp_path / "all.npz"
+    np.savez(path, **values)
+    result = system(None, parameters=str(path))
+    np.testing.assert_allclose(result.alpha, values["alpha"][5:])
+    np.testing.assert_allclose(given["qm_dispersion"], [values[k][:5] for k in ("alpha", "c6", "ratio")])
+    np.testing.assert_allclose(given["mm_ratio"], values["ratio"][5:])
+    np.testing.assert_allclose(given["a"], [0.85, 0.85, 0.87, 0.87, 0.87, 0.9, 0.9, 0.9])
+    assert (given["n"], given["b"]) == (9.4, 6.28)
+    assert type(given["three_body"]).__name__ == "ThreeBodyDispersion"
+    np.savez(path, **{**values, "group": np.full(13, -1)})
+    system(None, parameters=str(path))
+    assert given["three_body"] is None
+    del values["ratio"]
+    np.savez(path, **values)
+    with pytest.raises(ValueError, match="ratio"):
+        system(None, parameters=str(path))
